@@ -23,6 +23,37 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_a_held_sharp_below_a_detached_eighth_note(self):
+        for case in ('displaced', 'shared stem', 'no beam', 'no sign', 'short group'):
+            with self.subTest(case=case):
+                ink = np.zeros((310, 520), np.uint8)
+                ink[90:103, 100:208] = 1
+                stroke = dict(x=100, y0=90, y1=161, slim=True)
+                layers = dict(ink=ink, strokes=[stroke])
+                first = head(80, -3, True, 1)
+                low = head(100, -5, False)
+                low.update(hollow=True, sign=1)
+                low['stems'][0].update(x=78, end=264)
+                rest = [head(x, -2, True, 1) for x in (190, 304, 420)]
+                rest[0]['stems'][0].update(x=207, end=91)
+                if case == 'shared stem':
+                    first.update(stems=low['stems'], tails={'down': 0})
+                if case == 'no beam':
+                    ink[:, 145:196] = 0
+                if case == 'no sign':
+                    low.pop('sign')
+                if case == 'short group':
+                    rest.pop()
+                beams._beam_above_half(layers, [first, low, *rest], 20)
+                if case in ('displaced', 'shared stem'):
+                    self.assertEqual(first['paired_attack'], low['paired_attack'])
+                    self.assertEqual(first['tails'], {'up': 1})
+                    self.assertEqual(first['stems'][0]['x'], 100)
+                    self.assertTrue(low['hollow'])
+                    self.assertEqual(low['tails'], {'down': 0})
+                else:
+                    self.assertNotIn('paired_attack', first)
+
     def test_lower_chords_need_a_band_and_an_aligned_pair_above(self):
         for case in ('aligned', 'separate stems', 'offset pair', 'missing band'):
             with self.subTest(case=case):

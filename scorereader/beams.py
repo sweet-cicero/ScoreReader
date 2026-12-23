@@ -845,6 +845,44 @@ def _inner_sixteenth(layers, staff, group):
                 stems=[dict(direction='down', x=sx, end=end, length=end - y, marks=[], beam_only=False)])
 
 
+def _beam_above_half(layers, row, space):
+    """Align four handwritten eighth notes with a displaced half note below the first stem."""
+    ink = layers.get('ink')
+    if ink is None or not layers.get('strokes'):
+        return
+    for j in range(len(row) - 4):
+        first, low, *rest = row[j:j + 5]
+        if (low.get('sign') is None or not low['hollow'] or low.get('tails') != {'down': 0}
+                or first['hollow'] or first.get('tails') not in ({'up': 1}, {'down': 0})
+                or not 0.7 * space < low['cx'] - first['cx'] < 1.25 * space
+                or not 0.65 * space < low['cy'] - first['cy'] < 1.2 * space
+                or any(n.get('dot') for n in row[j:j + 5])
+                or any(n['hollow'] or n.get('tails') != {'up': 1} or len(n['stems']) != 1 for n in rest)):
+            continue
+        next_stem = rest[0]['stems'][0]
+        if next_stem.get('x') is None or next_stem.get('end') is None:
+            continue
+        # A gap between the stem and the head can put both heads on the lower stem.
+        for stroke in layers['strokes']:
+            x, y = stroke['x'], stroke['y0']
+            if (not stroke.get('slim') or abs(x - low['cx']) > 0.45 * space
+                    or not 0.12 * space < first['cy'] - stroke['y1'] < 0.7 * space
+                    or not 2.5 * space < first['cy'] - y < 5 * space
+                    or not 2 * space < next_stem['x'] - x < 7 * space
+                    or abs(y - next_stem['end']) > 0.6 * space):
+                continue
+            # Require a continuous band between the first two stems.
+            xs = np.arange(round(x), round(next_stem['x']))
+            ys = np.rint(np.linspace(y, next_stem['end'], len(xs))).astype(int)
+            if (xs[0] < 0 or xs[-1] >= ink.shape[1] or ys.min() < 0 or ys.max() + space >= len(ink)
+                    or any(ink[ys + round(depth * space), xs].mean() < 0.88 for depth in (0.2, 0.4))):
+                continue
+            stem = dict(direction='up', x=x, end=y, length=first['cy'] - y, marks=[], beam_only=True)
+            first.update(stems=[stem], tails={'up': 1}, paired_attack=low['cx'])
+            low['paired_attack'] = low['cx']
+            break
+
+
 def _detached_band(bare, left, right, space):
     """Find a short, thick stroke between the ends of two stems."""
     if any(stem.get(k) is None for stem in (left, right) for k in ('x', 'end')):
@@ -939,6 +977,8 @@ def _unbarred(layers, heads, bars, rests):
                     notes = [h for h in group if a < h['cx'] < b]
                     if paired:
                         _detached_beams(layers['bare'], notes, staff['space'], above.setdefault(staff.get('system'), []))
+                        if layers.get('_handwritten_page'):
+                            _beam_above_half(layers, notes, staff['space'])
                     else:
                         _secondary_after_dot(notes, staff['space'])
         if paired:
