@@ -1029,6 +1029,24 @@ def _melody_with_breves(notes, held, rests, signs, strokes, beams, space):
         return events
 
 
+def _shared_quarter(notes, x, y, strokes, space):
+    """Match a small quarter to a full quarter with the opposite stem on a chant staff."""
+    matches = [(j, a) for j, (a, b, d) in enumerate(notes)
+               if 0.25 * space <= a - x < 0.45 * space and abs(b - y) < .06 * space and d == 1]
+    if len(matches) != 1:
+        return False
+    j, full = matches[0]
+    if (not any(0.3 * space < x - u < 0.52 * space and abs(t - y) < .15 * space
+                and 2 * space < end - t < 4 * space for u, t, end in strokes)
+            or not any(0.5 * space < u - full < 0.7 * space and abs(end - y) < .15 * space
+                       and 2 * space < end - t < 4 * space for u, t, end in strokes)):
+        return False
+    # Keep one head for each stem. The reader checks the shared accidental only once.
+    center = (x + full) / 2
+    notes[j:j + 1] = [(center, y, 1), (center, y, 1)]
+    return True
+
+
 def _cue_duet(notes, cues, strokes, beams, symbols, space):
     """Read the two sizes of notes when the smaller part doubles each rhythm."""
     if len(notes) < 2 or len(cues) != len(notes) or any(flag for _, _, flag in symbols):
@@ -1414,6 +1432,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if not start < x < end:
                 continue
             if ch == 'œ':
+                if not joined and not split and _shared_quarter(notes, x, y, strokes, space):
+                    continue
                 # A small quarter can share its left edge and pitch with the full quarter.
                 if not any(abs(a - x) < 0.25 * space and abs(y - b) < 0.1 * space and d == 1
                            for a, b, d in notes):

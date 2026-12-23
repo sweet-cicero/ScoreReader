@@ -267,6 +267,16 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual([(m['onset'], m['voice']) for m in labels], [(0, 2), (1, 1)])
         self.assertNotIn('grace', lower)
 
+    def test_two_sizes_of_quarter_notes_at_the_same_attack(self):
+        from bench.direction_reference import _shared_quarter
+
+        notes = [(84, 90, 1)]
+        strokes = [(80, 90, 103), (87, 73, 90)]
+        self.assertFalse(_shared_quarter(notes, 82, 90, strokes[:1], 5))
+        self.assertFalse(_shared_quarter(notes, 82, 87.5, strokes, 5))
+        self.assertTrue(_shared_quarter(notes, 82, 90, strokes, 5))
+        self.assertEqual(notes, [(83, 90, 1), (83, 90, 1)])
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

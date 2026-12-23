@@ -234,6 +234,19 @@ class PrintedIson(unittest.TestCase):
             self.assertEqual(_drones(plan, [68], 5), [[cue] if count else []])
             self.assertEqual(plan[0][-1], [note])
 
+    def test_mixed_engraving_sizes_with_opposite_stems(self):
+        from scorereader.vector import _unique_heads
+
+        cue = dict(staff=1, place=0, x0=60, x1=65, cx=62.5, cy=114, gap=6, small=16.8,
+                   hollow=False, whole=False, encore=True)
+        main = dict(cue, x0=61, x1=68.2, cx=64.6, small=24)
+        stems = [dict(kind='stem down', x=60, y=114, size=16.8), dict(kind='stem up', x=61, y=114, size=24)]
+        combined, = _unique_heads([cue, main], stems)
+        self.assertAlmostEqual(combined['cx'], 63.55)
+        self.assertEqual((combined['x0'], combined['x1']), (60, 68.2))
+        self.assertEqual(len(_unique_heads([cue, main], stems[:1])), 2)
+        self.assertEqual(len(_unique_heads([cue, dict(main, place=1)], stems)), 2)
+
     def test_engraved_unison_uses_the_center_of_two_stem_origins(self):
         from scorereader.vector import _unique_heads
 

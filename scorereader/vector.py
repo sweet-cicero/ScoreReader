@@ -3348,7 +3348,19 @@ def _paired_barline(stroke, staff, staves, upright, heads):
     return False
 
 
-def _unique_heads(heads):
+def _overprinted_quarters(first, second, signs):
+    """Check the two Encore stem origins when two voices use different note sizes."""
+    gap = first['gap']
+    if (first['hollow'] or not first.get('encore') or not second.get('encore')
+            or not 0.6 * second['small'] < first['small'] < 0.8 * second['small']
+            or abs(first['x0'] - second['x0']) > 0.2 * gap or abs(first['cy'] - second['cy']) > .05 * gap):
+        return False
+    return all(any(s['kind'] == kind and abs(s['x'] - h['x0']) < .05 * gap
+                   and abs(s['y'] - h['cy']) < .1 * gap and abs(s['size'] - h['small']) < .1
+                   for s in signs) for kind, h in [('stem down', first), ('stem up', second)])
+
+
+def _unique_heads(heads, signs=()):
     """Keep one head for two copies of a unison. Keep both stem origins in range."""
     unique = []
     for head in sorted(heads, key=lambda h: (h['staff'], h['place'], h['cx'])):
@@ -3358,6 +3370,9 @@ def _unique_heads(heads):
             if (first['staff'] == head['staff'] and first['place'] == head['place']
                     and first['hollow'] == head['hollow']):
                 if distance <= TWICE * head['gap']:
+                    continue
+                if distance < 0.45 * head['gap'] and _overprinted_quarters(first, head, signs):
+                    unique[-1] = dict(head, x0=first['x0'], cx=(head['cx'] + first['cx']) / 2)
                     continue
                 # Two Encore voices can print the same head at slightly different origins.
                 if (head.get('encore') and first.get('encore') and first['whole'] == head['whole']
@@ -3458,7 +3473,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                       'breve': sign['kind'] == 'head breve', 'stems': [], 'tails': {}, 'small': sign['size'], 'gap': gap})
         if sign.get('encore'):
             heads[-1]['encore'] = True
-    heads = _unique_heads(heads)
+    heads = _unique_heads(heads, signs)
     bars = {staff['index']: [] for staff in staves}
     stems = []
     short = _short_barlines(staves, upright, heads)
