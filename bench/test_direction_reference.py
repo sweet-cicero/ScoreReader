@@ -1068,6 +1068,32 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times([(100, 82, 2), *heads[2:]], [(97, 82, 98), *stems[2:]], lower), [0, 2])
         self.assertEqual(lower, {(100, 82): 100})
 
+    def test_rest_and_ison_share_a_column_before_two_evenly_spaced_quarters(self):
+        from bench.direction_reference import _before_chant
+
+        heads = [(80, 92, 4), (128, 92, 1), (175, 89, 1)]
+        self.assertEqual(list(_before_chant(heads, [(79, 1)], 5, {})), heads[1:])
+        for rests in ([], [(79, 2)], [(74, 1)]):
+            self.assertEqual(list(_before_chant(heads, rests, 5, {})), heads)
+        uneven = heads[:2] + [(158, 89, 1)]
+        self.assertEqual(list(_before_chant(uneven, [(79, 1)], 5, {})), uneven)
+
+    def test_rest_directly_under_a_dotted_chant_note_adds_no_time(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 80, 1), (110, 82, 1), (140, 85, 1)]
+        stems = [(83, 62, 79), (113, 64, 81), (143, 67, 84)]
+
+        def times(rest, marks, split=False):
+            return [beat for _, _, beat, _ in _attacks(
+                heads, stems, [], [], 5, split, [rest], marks, targets={}, top=70)]
+
+        dot = [(86, 78, 0)]
+        self.assertEqual(times((80, 2), dot), [0, 1.5, 2.5])
+        self.assertEqual(times((80, 2), []), [])
+        self.assertEqual(times((81, 2), dot), [])
+        self.assertEqual(times((80, 2), dot, True), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

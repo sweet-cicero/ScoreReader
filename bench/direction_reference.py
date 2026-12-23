@@ -671,7 +671,12 @@ def _before_chant(heads, rests, space, targets):
             # At a new entry the ison can precede an entire group of sung notes.
             entry = (not i and value == 1 and (rests or len(heads) >= 4 or abs(y - b) > 0.8 * space)
                      and 2.45 * space <= a - x < 5 * space and abs(y - b) <= 2 * space)
-            if value in (1, 2) and (together or entry or near_rest and a - x < 8 * space):
+            # The opening rest can share a column with the ison. Verify the next two quarter notes.
+            repeated = (not i and value == 1 and 8 * space <= a - x < 12 * space
+                        and len(heads) >= 3 and heads[2][2] == 1 and abs(b - y) < .15 * space
+                        and abs(heads[2][0] - a - (a - x)) < .6 * space
+                        and any(abs(u - x) < .4 * space and d == 1 for u, d in rests))
+            if value in (1, 2) and (together or entry or near_rest and a - x < 8 * space or repeated):
                 if targets is not None and not near_rest:
                     targets[round(x, 2), round(y, 2)] = a
                 continue
@@ -803,6 +808,17 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 return
         previous = x, duration
         if x >= columns[0] - 1.4 * space:
+            # A rest can lie under the first dotted note of a chant. The stem and dot fix its time.
+            if (not split and targets is not None and duration == 2 and top is not None
+                    and len(columns) >= 3 and abs(columns[0] - x) < .05 * space
+                    and len(onsets[columns[0]]) == 1 and columns[1] - x > 3 * space):
+                y, value = onsets[columns[0]][0]
+                if (value == 1 and abs(y - top - 2 * space) < .1 * space
+                        and any(space < u - x < 1.5 * space and abs(v - y) < .65 * space and not flag
+                                for u, v, flag in symbols)
+                        and any(.4 * space < u - x < .75 * space and abs(c - y) < .3 * space
+                                and 2 * space < c - b < 5 * space for u, b, c in strokes)):
+                    continue
             if split and targets is not None and top is not None and duration in (0.5, 1, 2):
                 # A central rest beside one outer pitch can silence the other part.
                 near = [a for a in columns if abs(a - x) < .25 * space]
