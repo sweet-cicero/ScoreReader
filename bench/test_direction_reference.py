@@ -1189,6 +1189,22 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times([(80, 95, 1)]), ([], {}))
         self.assertEqual(times([(80, 68, 1), (80, 97, 1)]), ([], {}))
 
+    def test_a_rest_in_the_shorter_part_does_not_extend_the_held_part(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 80, 1), (80, 91, 4), (130, 68, 1), (160, 70, 1)]
+        stems = [(83, 63, 80), (133, 50, 68), (163, 52, 70)]
+
+        def times(long):
+            notes = [heads[0], (80, 91, long), *heads[2:]]
+            lines = stems if long == 4 else stems + [(77, 91, 108)]
+            return [beat for _, _, beat, _ in _attacks(
+                notes, lines, [], [], 5, True, [(105, 1)], [], targets={}, chords={})]
+
+        self.assertEqual(times(4), [0, 2, 3])
+        self.assertEqual(times(2), [0])
+        self.assertEqual(times(1), [0])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

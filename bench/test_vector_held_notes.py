@@ -9,6 +9,29 @@ def _event(x, pitch, stem, *, lyric=None, whole=False, breve=False, voice=1):
                 head=dict(hollow=whole or breve, whole=whole or breve, breve=breve, lyric=lyric))
 
 
+def test_timed_rest_during_a_lower_whole_note():
+    def read(duration):
+        bar = [[_event(70, 4, 73), _event(70, -2, None, whole=True, voice=2)],
+               [_event(115, 3, 118)], [_event(145, 4, 148)]]
+        vector._rest_during_hold(bar, {92: duration}, 5)
+        return [(n['voice'], n['length']) for col in bar for n in col if n.get('rest')]
+
+    assert read(1) == [(1, 1)]
+    assert read(Fraction(1, 2)) == []
+
+
+def test_two_rests_complete_the_two_parts_at_different_positions():
+    def read(end):
+        first = dict(_event(70, 3, 73), length=Fraction(1, 2))
+        held = dict(_event(70, -1, 67, voice=2), length=2)
+        bar = [[first, held], [_event(120, 2, 123)], [_event(155, 3, 158)], [_event(185, 4, 188)]]
+        vector._rest_during_hold(bar, {93: Fraction(1, 2), end: 2}, 5)
+        return [(n['voice'], n['length']) for col in bar for n in col if n.get('rest')]
+
+    assert read(155) == [(1, Fraction(1, 2)), (2, 2)]
+    assert read(141) == []
+
+
 def test_short_stem_near_a_ledger_line():
     head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
     down = dict(x=60.4, top=101, bottom=109)

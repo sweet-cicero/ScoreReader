@@ -906,7 +906,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 # Two voices can share a rest between chords. Check their end times below.
                 shared = (before is not None and following is not None and duration in (0.5, 1)
                           and len(onsets[before]) == len(onsets[following]) == 2)
-                if (following is not None and (not split or shared)
+                during_hold = (split and targets is not None and before is not None and following is not None
+                               and duration in (.5, 1) and len(onsets[before]) == 2
+                               and len(onsets[following]) == 1)
+                if (following is not None and (not split or shared or during_hold)
                         and not any(x < a < following for a, _, _ in symbols)):
                     delays[following] += duration
                     continue
@@ -923,9 +926,16 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                           and not _beamed_neighbors(x, columns[i + 1], onsets, strokes, beams, space)):
             return
         if x in delays:
-            if next_onsets[0] != next_onsets[1]:
-                return
-            next_onsets = [time + delays[x] for time in next_onsets]
+            if split and len(group) == 1:
+                # Only the shorter part can rest and then sing before the other part releases.
+                moving = int(next_onsets[1] < next_onsets[0])
+                next_onsets[moving] += delays[x]
+                if next_onsets[moving] >= next_onsets[1 - moving]:
+                    return
+            else:
+                if next_onsets[0] != next_onsets[1]:
+                    return
+                next_onsets = [time + delays[x] for time in next_onsets]
         group.sort(key=lambda head: head[0])
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 1.25 < (c - b) / space < 5
@@ -1923,6 +1933,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if x not in limits:
                     continue
                 nearby = [(a, b, v) for a, b, v in notes if abs(a - x) < 1.4 * space]
+                if not nearby and split and duration == .5 and abs(y - top - 2 * space) < 1.2 * space:
+                    # An eighth rest in a moving part can sit one line above the center.
+                    if (notes and notes[0][0] < x < notes[-1][0]
+                            and all(abs(a - x) > 2 * space for a, _, _ in notes)):
+                        limits.remove(x)
+                        pauses.append((x, duration))
+                    continue
                 if len(nearby) != 1:
                     continue
                 a, b, value = nearby[0]

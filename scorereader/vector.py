@@ -2531,6 +2531,41 @@ def _entry_under_chord(bar: list, length: Fraction, voice: int) -> bool:
     return False
 
 
+def _rest_during_hold(bar, printed, space):
+    """Restore one rest when the shorter part fills the other part's sustained note."""
+    if (len(bar) < 3 or len(bar[0]) != 2 or any(len(col) != 1 for col in bar[1:])
+            or any(note.get('rest') for col in bar for note in col)):
+        return
+    moving, held = sorted(bar[0], key=lambda n: n['length'])
+    if (moving['voice'] == held['voice'] or held['length'] not in (2, 4)
+            or moving['length'] >= held['length']
+            or any(col[0]['voice'] != moving['voice'] for col in bar[1:])):
+        return
+    start, second = moving['x'], bar[1][0]['x']
+    pauses = [(x, length) for x, length in printed.items() if start + 2 * space < x < second - 2 * space]
+    if len(pauses) != 1:
+        return
+    x, length = pauses[0]
+    if length not in (Fraction(1, 2), 1):
+        return
+    total = moving['length'] + length
+    for i, (note,) in enumerate(bar[1:], 1):
+        total += note['length']
+        if total >= held['length']:
+            if total != held['length']:
+                return
+            if i + 1 < len(bar):
+                # A second rest in the held part must cover the remaining notes.
+                tail = bar[i + 1:]
+                duration = sum(col[0]['length'] for col in tail)
+                endings = [a for a, size in printed.items() if size == duration and abs(a - tail[0][0]['x']) < .4 * space]
+                if len(endings) != 1:
+                    return
+                tail[0].append(_voice_rest(endings[0], duration, held['voice']))
+            bar.insert(1, [_voice_rest(x, length, moving['voice'])])
+            return
+
+
 def _centered_entry(plan, centered, space):
     """Use a central rest when the opposite stem and the following notes confirm its voice."""
     for bar in plan:
@@ -4053,6 +4088,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 _add_voice_rests(plan, bars[index], index, gap, offsets[sys_id], peers, centered.get(index))
             if width > 1 and index in centered:
                 _centered_entry(plan, centered[index], gap)
+            if width > 1 and index in printed_rests:
+                for column_bar in plan:
+                    _rest_during_hold(column_bar, printed_rests[index], gap)
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             opening = []
             if len(sys_st) > 1 and melody and melody[0]:
