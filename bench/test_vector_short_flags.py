@@ -45,3 +45,19 @@ def test_offset_flag_requires_the_matching_stem_end():
     for offset, short in [(0.5, True), (1, False)]:
         heads = _score('down', offset, short)['heads']
         assert [h['tails']['down'] for h in heads if 'down' in h['tails']] == [0] * 4
+
+
+def test_two_petrucci_flags_form_a_sixteenth_only_on_the_same_stem():
+    from types import SimpleNamespace
+
+    def read(a, y, width=6.62):
+        chars = [dict(text=ch, fontname='Petrucci', x0=x, x1=x + w, size=20, y0=0,
+                      bottom=b, matrix=(1, 0, 0, 1, 0, 0))
+                 for ch, x, b, w in [('˚', a, y, width), ('j', 95, 80, 6.62)]]
+        signs, _, _ = vector._signs(SimpleNamespace(chars=chars))
+        return [(s['kind'], s['y']) for s in signs if s['kind'].startswith('flag')]
+
+    assert read(95, 75) == [('flag up 2', 75)]
+    assert read(95, 77) == [('flag up 1', 80)]
+    assert read(96, 75) == [('flag up 1', 80)]
+    assert read(95, 75, 7) == [('flag up 1', 80)]

@@ -1427,12 +1427,17 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
     music_fonts = set(glyph_maps) | set(codecs) | auto_smufl | auto_pua_sonata | auto_nwc
     parentheses = []
     frames = []
+    extra_flags = []
     pitch_descents = {}
     for char in page.chars:
         name, text = char['fontname'], char['text']
         y = char['bottom'] - (char['matrix'][5] - char['y0'])
         sign = {'x': float(char['x0']), 'y': float(y), 'wide': float(char['x1'] - char['x0']), 'size': float(char['size']),
                 'text': text}
+        if (name.split('+')[-1] == 'Petrucci' and text == '˚' and sign['size'] > 0
+                and abs(sign['wide'] / sign['size'] - .331) < .002):
+            extra_flags.append(sign)
+            continue
         if (name.split('+')[-1] == 'Petrucci' and text == '}' and sign['size'] > 0
                 and abs(sign['wide'] / sign['size'] - 0.597) < .002):
             # This glyph supplies both parentheses for an accidental in another font.
@@ -1604,6 +1609,14 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             if kind in HEADS and name.split('+')[-1] == 'Anastasia':
                 sign['encore'] = True
             music.append(dict(sign, kind=kind))
+    for upper in extra_flags:
+        # The upper flag uses the same origin on the stem, one staff space above the eighth flag.
+        size = upper['size']
+        lower = [s for s in music if s['kind'] == 'flag up 1' and s['text'] == 'j'
+                 and abs(s['x'] - upper['x']) < .015 * size and abs(s['size'] - size) < .01 * size
+                 and abs(s['wide'] - upper['wide']) < .01 * size and abs(s['y'] - upper['y'] - size / 4) < .025 * size]
+        if len(lower) == 1:
+            lower[0].update(kind='flag up 2', y=upper['y'])
     # Check both sides at the pitch of the accidental.
     if parentheses or frames:
         for s in music:

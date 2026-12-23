@@ -1321,7 +1321,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves, small_heads, accidentals, diamonds = [], [], [], []
     alternatives = []
-    frames, arrows = [], []
+    frames, arrows, extra_flags = [], [], []
     upper_rests, outer_rests, whole_rests = [], [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
@@ -1349,6 +1349,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 sign = 1 if code == 0xe240 else -1
                 if top - 6 * space < y < bottom + 6 * space:
                     symbols.append(((x + box[2]) / 2, y + sign * space, sign))
+                continue
+            if (font == 'Petrucci' and code == ord('˚') and abs(size / space - 4) < .15
+                    and abs((box[2] - x) / size - .331) < .002 and top - 6 * space < y < bottom + 3 * space):
+                extra_flags.append(((x + box[2]) / 2, y))
                 continue
             if font == 'Maestro' and chr(code) in ('r', 'R') and abs(size / space - 4) < 0.15:
                 # A sixteenth flag can extend outside the pitch band. Check the stem tip and the note end.
@@ -1512,6 +1516,16 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     blockers.append(center - 1.4 * space)
             elif top - space * 1.5 <= y <= bottom + space * 1.5 or ch in 'rR':
                 blockers.append(center)
+    # Petrucci can print the two flags of a sixteenth separately on one stem.
+    for x, y in extra_flags:
+        lower = [s for s in symbols if s[2] == 1 and abs(s[0] - x) < .06 * space
+                 and abs(s[1] - y - space) < .1 * space]
+        if len(lower) == 1:
+            symbols.remove(lower[0])
+            symbols.append((x, y - .2 * space, 2))
+        elif any(abs(a + .6 * space - x) < .15 * space and abs(b + space - y) < .15 * space
+                 for a, b, _ in vertical):
+            blockers.append(x - 1.4 * space)
     # The Petrucci glyph can surround an arrow accidental or a small alternative note.
     for x, y in frames:
         if (not any(abs(a - x) < .35 * space and abs(b - y) < .15 * space for a, b in arrows)

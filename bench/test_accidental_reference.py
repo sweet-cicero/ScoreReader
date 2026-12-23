@@ -604,6 +604,23 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(mark['onset'], 2.5)
         self.assertEqual(add_timing([mark], [*self.spans, breve, spans[-1]], paths), {'rhythm': 1})
 
+    def test_petrucci_sixteenth_with_two_flag_components(self):
+        from bench.test_direction_reference import _line
+
+        def check(y):
+            def flag(letter, height):
+                return dict(font='Petrucci', size=20, chars=[(ord(letter), 0, (83, height), (83, 55, 89.62, height))])
+
+            spans = self.spans + [flag('j', 67.5), flag('˚', y)]
+            paths = self.lines + [_line(83, 57.5, 83, 80), self.paths[-1]]
+            mark = dict(self.flat, clef_pitch='G4', clef_y=85)
+            add_timing([mark], spans, paths)
+            return mark.get('onset')
+
+        self.assertEqual(check(62.5), .25)
+        self.assertIsNone(check(66))
+        self.assertIsNone(check(70))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
