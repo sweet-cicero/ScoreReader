@@ -4725,6 +4725,21 @@ def _unison_above_ison(bar, marks, gap):
         bar[0].extend(bar.pop(1))
 
 
+def _ison_on_stem(column, gap):
+    """Check a stemless half note beside the right edge of a lower quarter note."""
+    if len(column) != 2:
+        return
+    sung, cue = sorted(column, key=lambda n: n['x'])
+    if (sung['stem_x'] is not None and sung['stem_x'] == cue['stem_x']
+            and sung['x'] < sung['stem_x'] < cue['x'] and sung['voice'] == cue['voice'] == 1
+            and gap < cue['x'] - sung['x'] < 1.35 * gap and cue['place'] - sung['place'] == 2
+            and sung.get('length') == 1 and sung['head'].get('lyric') and not sung['head'].get('hollow')
+            and cue.get('length') == 2 and cue['head'].get('hollow') and not cue['head'].get('whole')
+            and not cue['head'].get('lyric') and not cue['head'].get('lyrics_all')):
+        column.remove(cue)
+        return dict(cue, x=sung['x'], stem_x=None)
+
+
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
@@ -4761,6 +4776,9 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
         for place, column in enumerate(bar):
             bare = [event for event in column if event['stem_x'] is None and event['head'].get('hollow')]
             if not bare:
+                if melody and (cue := _ison_on_stem(column, gap)):
+                    found.append(cue)
+                    continue
                 if place in unisons and found and found[-1].get('head', {}).get('breve'):
                     found.append(dict(x=column[0]['x'], stop_ison=True))
                 continue
@@ -4799,6 +4817,14 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             alone = len(column) == 1 and not low['head'].get('lyric') and (
                 any(-DRONE_REST[1] * gap <= low['x'] - x <= DRONE_REST[0] * gap for x in rests)
                 or (after is not None and after - low['x'] <= DRONE_AHEAD * gap))
+            if (not alone and melody and len(column) == 1 and not low['head'].get('whole')
+                    and not low['head'].get('lyric') and not low['head'].get('lyrics_all')
+                    and not low['head'].get('tie_start') and not low['head'].get('tie_stop')
+                    and len(following) == 1 and DRONE_AHEAD * gap < after - low['x'] < 4.4 * gap):
+                # A printed accidental can separate a lower ison from its syllable.
+                next_note = following[0]
+                alone = (next_note['stem_x'] is not None and next_note['head'].get('lyric')
+                         and next_note['head'].get('local_signs') and 1 <= next_note['place'] - low['place'] <= 4)
             if (not alone and len(column) == 1 and low['head'].get('whole')
                     and not low['head'].get('lyric') and not low['head'].get('lyrics_all')
                     and after is not None and after - low['x'] < 8 * gap and following[0]['stem_x'] is not None):

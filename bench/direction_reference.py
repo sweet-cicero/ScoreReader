@@ -555,7 +555,7 @@ def _ison_positions(cues, notes, signs, space, targets):
             targets[round(x, 2), round(y, 2)] = adjacent[0]
 
 
-def _chant_halves(notes, strokes, space, targets):
+def _chant_halves(notes, strokes, space, targets, signs=()):
     """Find open ison heads below the melody or just before it on a single staff."""
     def stems(x, y):
         return [a for a, b, c in strokes if 0.25 * space < abs(x - a) < 0.95 * space
@@ -571,6 +571,13 @@ def _chant_halves(notes, strokes, space, targets):
                 # A stemless half can sit on either side of a unison with a quarter note.
                 melody = [a for a, b, value in notes if value == 1 and abs(b - y) < 0.1 * space
                           and space < abs(a - x) <= 1.3 * space and any(u > a for u in stems(a, b))]
+            if not melody:
+                # An open ison can sit above the first syllable. A sign can push that syllable to the right.
+                melody = [a for a, b, value in notes if value == 1 and (
+                    0.8 * space < b - y < 1.2 * space and space < abs(a - x) < 1.85 * space
+                    or 3 * space <= a - x < 4.4 * space and 0.4 * space < y - b < 2.1 * space
+                    and any(x < u < a and abs(v - b) < .15 * space for u, v in signs))
+                    and any(u > a for u in stems(a, b))]
             if len(melody) == 1:
                 if targets is not None:
                     targets[round(x, 2), round(y, 2)] = melody[0]
@@ -589,16 +596,30 @@ def _before_chant(heads, rests, space, targets):
                      and not any(abs(u - x) < space for u, _ in rests))
             unison = (i + 1 < len(heads) and heads[i + 1][0] - x > 6 * space
                       and abs(pitch - y) < 0.2 * space and space < x - prev < 1.9 * space)
-            if value in (1, 2) and (unison or below):
+            above = (value == 1 and 0.4 * space < pitch - y < 0.6 * space
+                     and space < x - prev < 1.45 * space and i + 1 < len(heads)
+                     and heads[i + 1][0] - x > 3 * space)
+            if value in (1, 2) and (unison or below or above):
                 if targets is not None:
                     targets[round(x, 2), round(y, 2)] = prev
+                continue
+        if duration == 4 and i + 1 < len(heads):
+            a, b, value = heads[i + 1]
+            if (value == 2 and abs(y - b) < .1 * space and 1.4 * space < a - x < 3.4 * space
+                    and (not i or x - heads[i - 1][0] > 2 * space)):
+                if targets is not None:
+                    targets[round(x, 2), round(y, 2)] = a
                 continue
         if duration == 4 and i + 1 < len(heads) and (not i or x - heads[i - 1][0] > 2.5 * space):
             a, b, value = heads[i + 1]
             # The ison can sit on either side of a quarter rest in the melody.
-            near_rest = any(abs(u - x) < 3.75 * space and u < a - 1.5 * space for u, _ in rests)
+            near_rest = any(abs(u - x) < 4 * space and u < a - 1.5 * space for u, _ in rests)
             # When the two pitches differ, the noteheads can sit closer together.
-            separation = 0.25 if y - b > 0.8 * space else 1.1
+            separation = 1.1
+            if y - b > 0.8 * space:
+                separation = 0.25
+            elif b - y > 0.8 * space:
+                separation = 1
             together = (separation * space < a - x < 2.45 * space and y >= b - 1.1 * space
                         and not any(abs(u - x) < 0.8 * space for u, _ in rests))
             # At a new entry the ison can precede an entire group of sung notes.
@@ -1642,7 +1663,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                         yield x, parts[0][0][1], bar, onset, start, len(parts)
                     continue
         if not joined and any(d == 2 for _, _, d in notes):
-            notes = list(_chant_halves(notes, strokes, space, ison_targets))
+            notes = list(_chant_halves(notes, strokes, space, ison_targets, accidentals))
         if not split and not joined and any(d == 4 for _, _, d in notes):
             notes = list(_before_chant(notes, pauses, space, ison_targets))
         if not joined and not split and ison_targets is not None and accidentals and (diamonds or cues):

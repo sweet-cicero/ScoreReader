@@ -476,6 +476,34 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(read(True, stem=False), ([0], {}))
         self.assertEqual(read(False, length=1), ([0], {}))
 
+    def test_stemless_half_above_or_before_a_signed_quarter(self):
+        from bench.direction_reference import _chant_halves
+
+        def read(x, y, signs):
+            targets = {}
+            heads = sorted([(80, 80, 1), (x, y, 2)])
+            list(_chant_halves(heads, [(83, 63, 80)], 5, targets, signs))
+            return targets
+
+        self.assertEqual(read(72, 75, []), {(72, 75): 80})
+        self.assertEqual(read(86, 75, []), {(86, 75): 80})
+        self.assertEqual(read(61, 85, [(74, 80)]), {(61, 85): 80})
+        self.assertFalse(read(61, 85, [(74, 85)]))
+        self.assertFalse(read(61, 85, []))
+
+    def test_whole_ison_at_a_half_note_or_above_a_quarter(self):
+        from bench.direction_reference import _before_chant
+
+        def read(heads):
+            targets = {}
+            list(_before_chant(heads, [], 5, targets))
+            return targets
+
+        self.assertEqual(read([(80, 80, 4), (96, 80, 2)]), {(80, 80): 96})
+        self.assertEqual(read([(68, 75, 1), (80, 80, 4), (89, 80, 2)]), {(80, 80): 89})
+        self.assertEqual(read([(80, 80, 1), (87, 77.5, 4), (115, 77.5, 1)]), {(87, 77.5): 80})
+        self.assertFalse(read([(80, 80, 4), (99, 80, 2)]))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

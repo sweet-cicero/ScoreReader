@@ -10,6 +10,36 @@ def _event(x, voice=1, place=3, *, whole=False, lyric=None, size=20):
 
 
 class PrintedIson(unittest.TestCase):
+    def test_upper_ison_touches_the_stem_of_a_quarter(self):
+        def read(dx, stem, lyric):
+            sung = dict(_event(80, place=-4, lyric='Let'), length=1)
+            ison = dict(_event(80 + dx, place=-2, lyric=lyric), stem_x=stem, length=2)
+            ison['head']['hollow'] = True
+            bar = [[sung, ison], [_event(120)], [_event(160)], [_event(200)]]
+            marks, = _drones([bar], [], 5)
+            return [m['x'] for m in marks], len(bar[0])
+
+        self.assertEqual(read(6, 83, None), ([80], 1))
+        self.assertEqual(read(6, 89, None), ([], 2))
+        self.assertEqual(read(6, 83, 'Hear'), ([], 2))
+        self.assertEqual(read(3, 83, None), ([], 2))
+
+    def test_accidental_between_a_stemless_half_and_its_syllable(self):
+        def read(dx, sign, lyric=None):
+            ison = _event(80, place=-3, lyric=lyric)
+            ison.update(stem_x=None, length=4)
+            ison['head']['hollow'] = True
+            note = _event(80 + dx, place=-1, lyric='save')
+            note['head']['local_signs'] = sign
+            bar = [[_event(50)], [ison], [note]]
+            marks, = _drones([bar], [], 5)
+            return marks == [ison], len(bar)
+
+        self.assertEqual(read(19, ['flat']), (True, 2))
+        self.assertEqual(read(24, ['flat']), (False, 3))
+        self.assertEqual(read(19, []), (False, 3))
+        self.assertEqual(read(19, ['flat'], 'on'), (False, 3))
+
     def test_ison_before_a_sung_breve(self):
         for case in ('label', 'full size', 'whole', 'word', 'missing verse'):
             cue = _event(60, whole=True, place=-6, lyric='Word' if case == 'word' else 'Ison',
