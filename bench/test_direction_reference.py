@@ -1036,6 +1036,20 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertIsNone(_beam_count(stems[0], stems, [(68, 82, 114, 94, 0)], 5))
         self.assertIsNone(_beam_count(stems[0], stems, [(76, 82, 81, 94, 12)], 5))
 
+    def test_two_voices_can_share_an_eighth_rest_before_a_chord(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 70, 2), (100, 85, 2), (150, 75, 1), (150, 85, 1)]
+        stems = [(103, 53, 70), (97, 85, 102), (153, 57, 75), (147, 85, 100)]
+
+        def times(notes, rests):
+            return [beat for _, _, beat, _ in _attacks(notes, stems, [], [], 5, True, rests, [])]
+
+        self.assertEqual(times(heads, [(125, .5)]), [0, 2.5])
+        self.assertEqual(times(heads, [(125, .5), (125.2, .5)]), [0, 2.5])
+        self.assertEqual(times(heads[:-1], [(125, .5)]), [0])
+        self.assertEqual(times([(100, 70, 1), *heads[1:]], [(125, .5)]), [0])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
