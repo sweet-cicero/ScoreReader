@@ -277,6 +277,24 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertTrue(_shared_quarter(notes, 82, 90, strokes, 5))
         self.assertEqual(notes, [(83, 90, 1), (83, 90, 1)])
 
+    def test_small_ison_after_a_sung_unison_before_a_flat(self):
+        from bench.direction_reference import _events, _staves
+        from bench.test_direction_reference import _line
+
+        small = [dict(symbol('˙', x, 80, 14), font='Anastasia') for x in (70, 122)]
+        voices = [symbol('œ', x, 80, 20) for x in (80, 81, 110, 111)]
+        end = [symbol('œ', 139, 77.5, 20), symbol('b', 133, 77.5, 20)]
+        stems = [_line(x + 3, 64, x + 3, 80) for x in (81, 111)]
+        stems += [_line(x - 3, 80, x - 3, 96) for x in (80, 110)]
+        staff, = _staves(self.lines + stems + [_line(142, 60, 142, 77.5)])
+
+        def beats(cues):
+            spans = [self.spans[0], *cues, *voices, *end]
+            return [e[3] for e in _events(spans, staff, 0)]
+
+        self.assertEqual(beats(small), [0, 1, 2])
+        self.assertEqual(beats(small[1:]), [0, 1])
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

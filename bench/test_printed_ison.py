@@ -247,6 +247,25 @@ class PrintedIson(unittest.TestCase):
         self.assertEqual(len(_unique_heads([cue, main], stems[:1])), 2)
         self.assertEqual(len(_unique_heads([cue, dict(main, place=1)], stems)), 2)
 
+    def test_labeled_ison_after_a_passage_in_unison(self):
+        def read(title, place):
+            legend = _event(50, place=-2, whole=True, size=14, lyric=title)
+            legend['head'].update(encore=True, whole=False)
+            cue = _event(110, place=place, whole=True, size=14)
+            cue['head'].update(encore=True, whole=False)
+            a = _event(67, place=-4)
+            b = _event(91, place=-2)
+            plan = [[[legend], [a, dict(a, voice=2)], [b, dict(b, voice=2)], [cue], [_event(129)]]]
+            marks, = _drones(plan, [], 5)
+            return plan[0], marks
+
+        bar, marks = read('Ison', -2)
+        self.assertEqual([len(c) for c in bar], [2, 2, 1])
+        self.assertTrue(marks[0]['stop_ison'])
+        self.assertEqual((marks[1]['x'], marks[1]['place']), (129, -2))
+        self.assertEqual(len(read('Word', -2)[0]), 5)
+        self.assertEqual(len(read('Ison', 0)[0]), 5)
+
     def test_engraved_unison_uses_the_center_of_two_stem_origins(self):
         from scorereader.vector import _unique_heads
 

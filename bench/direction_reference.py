@@ -1451,6 +1451,17 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 continue
             if ch == '˙' and with_sign and pitch_slash is not None and 0 < pitch_slash - x < 0.45 * space:
                 continue
+            # An open ison can repeat the pitch of two singers just before a signed entry.
+            if (ch == '˙' and not joined and not split
+                    and sum(0 < x - a < 3 * space and abs(b - y) < 0.1 * space
+                            and d == 1 for a, b, d in notes) == 2
+                    and any(0 < x - a and abs(b - y) < 0.1 * space and code == '˙'
+                            for a, b, code in cues)
+                    and any(0 < a - x < 4 * space and d == 1
+                            and any(0.5 * space < a - u < 1.8 * space and abs(v - b) < 0.15 * space
+                                    for u, v in accidentals) for a, b, d in notes)
+                    and not any(abs(a - x) < .6 * space and t < y < v for a, t, v in strokes)):
+                continue
             # On one chant staff a small half can precede its syllable.
             if (ch == '˙' and not joined and not split
                     and any(1.4 * space < a - x < 3 * space and d == 1 and abs(b - y) < 1.6 * space

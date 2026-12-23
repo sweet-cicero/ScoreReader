@@ -4686,6 +4686,29 @@ def _chant_with_open_heads(columns):
     return paired
 
 
+def _ison_after_unisons(bar, unisons, gap):
+    """Identify the labeled ison pitch that returns after a passage in unison."""
+    if len(bar) < 4 or len(bar[0]) != 1 or 1 not in unisons:
+        return
+    j = 1
+    while j in unisons:
+        j += 1
+    if j + 1 >= len(bar) or len(bar[j]) != 1 or len(bar[j + 1]) != 1:
+        return
+    legend, cue, next_note = bar[0][0], bar[j][0], bar[j + 1][0]
+    if ((legend['head'].get('lyric') or '').casefold() != 'ison'
+            or cue['head'].get('lyric') or cue['head'].get('lyrics_all')
+            or not all(n.get('stem_x') is None and n['head'].get('encore') and n['head'].get('hollow')
+                       and not n['head'].get('whole') and n['head']['small'] < 3.2 * gap for n in (legend, cue))
+            or not legend['place'] == cue['place'] == bar[j - 1][0]['place']
+            or next_note['stem_x'] is None or not 0 < next_note['x'] - cue['x'] < 4 * gap):
+        return
+    # The label identifies the pitch. The two printed stems supply the notes before the ison starts.
+    bar[0].clear()
+    bar[j].clear()
+    return [dict(x=bar[1][0]['x'], stop_ison=True), dict(cue, x=next_note['x'])]
+
+
 def _unison_above_ison(bar, marks, gap):
     """Join a quarter and a half on the same pitch above a breve ison."""
     if len(bar) < 3 or any(len(c) != 1 for c in bar[:3]):
@@ -4725,6 +4748,8 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
             _separate_last_sixteenth(bar, gap)
         else:
             _offset_half(bar, gap)
+        if resumed := _ison_after_unisons(bar, unisons, gap):
+            found.extend(resumed)
         if melody and len(bar) == 2 and all(len(c) == 1 for c in bar):
             # A final unison can have separate whole notes for the melody and the ison.
             first, second = bar[0][0], bar[1][0]
