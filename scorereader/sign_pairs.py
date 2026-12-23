@@ -334,6 +334,23 @@ def _broken_sharp(bare, x, y, space):
             and abs(y1 + y2) < 0.4 * space)
 
 
+def _staggered_sharps(bare, marks, x, y, space):
+    """Check for two separate sharps before notes a third apart."""
+    if len(marks) != 2:
+        return False
+    first, second = sorted(marks)
+    if not 0.95 < second[0] - first[0] < 1.8 or second[0] <= 2.6:
+        return False
+    for row, (dx, dy, width, height) in enumerate((first, second)):
+        if (abs(dy - row - 2) > 0.28 or not 0.8 < width < 1.5 or not 2.25 < height < 3.4):
+            return False
+        # The lower sharp can lie beyond the normal search area of a single sign.
+        center = dict(cx=x - dx * space, cy=y + row * space)
+        if row not in _sharp_rows(bare, center, x, y, space, dx):
+            return False
+    return True
+
+
 def _transfer(bare, staff, note, heads, all_heads):
     """Move a single sign to the pitch at the center of its ink."""
     space = staff['space']
@@ -343,6 +360,10 @@ def _transfer(bare, staff, note, heads, all_heads):
     x = note['cx']
     y = staff['rows'][2] - (place / 2 + 2) * space
     marks = _marks(bare, x, y, space, note['sign'], 4, 0.8)
+    if (note['sign'] == 1 and len(near) == 1 and near[0].get('sign') is None
+            and place - round(near[0]['place']) == 2 and _staggered_sharps(bare, marks, x, y + 2 * space, space)):
+        near[0]['sign'] = 1
+        return
     if not marks and note['sign'] == 0:
         # Exclude the stem when it touches the right stroke of a natural.
         marks = _marks(bare, x, y, space, 0, 4, 1.0)

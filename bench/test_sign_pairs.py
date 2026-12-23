@@ -77,6 +77,23 @@ def test_lower_crossbar_cannot_take_the_sharp_from_the_upper_voice():
     assert [h['sign'] for h in notes] == [1, None]
 
 
+@pytest.mark.parametrize('case', ['both', 'upper', 'lower', 'same pitch', 'closed'])
+def test_staggered_sharps_before_a_third(case):
+    layers = _scene()
+    ink = layers['bare']
+    if case != 'lower':
+        _sharp(ink, 148, 120)
+    if case != 'upper':
+        _sharp(ink, 118, 120 if case == 'same pitch' else 140)
+    if case == 'closed':
+        ink[134:147, 115:122] = 1
+    notes = [_head(120, 1), _head(140, None)]
+    resolve(layers, notes)
+    assert notes[1]['sign'] == (1 if case == 'both' else None)
+    if case == 'both':
+        assert notes[0]['sign'] == 1
+
+
 def test_one_crossbar_does_not_move_a_sharp():
     layers = _scene()
     _sharp(layers['bare'], 150, 120)
