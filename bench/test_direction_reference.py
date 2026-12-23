@@ -1116,6 +1116,30 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(voices[122, 95], 2)
         self.assertEqual(list(_attacks(heads[2:], [], [], [], 5, True, [], [], targets={}, chords={})), [])
 
+    def test_offset_second_on_a_lower_stem_keeps_all_three_pitches_together(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 88, 1), (86, 80, 1), (86, 85.5, 1), (115, 80, 1), (115, 89, 1)]
+        stems = [(83, 86, 102), (89, 63, 80), (118, 63, 80), (112, 89, 103)]
+        targets, voices = {}, {}
+        events = list(_attacks(heads, stems, [], [], 5, True, [], [], targets=targets, chords=voices))
+        self.assertEqual([n[2] for n in events], [0, 1])
+        self.assertEqual(voices, {(86, 80): 1, (86, 85.5): 2, (80, 88): 2})
+        self.assertEqual(targets[86, 80], 80)
+        self.assertEqual(list(_attacks(heads, stems[1:], [], [], 5, True, [], [], targets={}, chords={})), [])
+
+    def test_upper_pair_on_one_stem_over_a_displaced_half_note(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 75, 1), (80, 80, 1), (86, 82.5, 2), (110, 75, 1)]
+        stems = [(83, 63, 79), (83, 83, 96), (113, 58, 75)]
+        voices = {}
+        events = list(_attacks(heads, stems, [], [], 5, True, [], [], targets={}, chords=voices))
+        self.assertEqual([n[2] for n in events], [0, 1])
+        self.assertEqual(voices, {(80, 75): 1, (80, 80): 1, (86, 82.5): 2})
+        heads[1] = (80, 80, 2)
+        self.assertEqual(list(_attacks(heads, stems, [], [], 5, True, [], [], targets={}, chords={})), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

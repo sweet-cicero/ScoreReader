@@ -473,6 +473,59 @@ def _shared_half_notes(onsets, strokes, space):
     return result
 
 
+def _trio_stems(points, strokes, space):
+    """Find the two stems of a three-note chord with one displaced head."""
+    (a, high, h), (b, middle, m), (c, low, l) = points
+    if (a == c or any(value not in (1, 2) for value in (h, m, l))
+            or low - high < .75 * space):
+        return
+    # A chord on one stem can face a single pitch on the other stem.
+    if a < c:
+        upper = a == b
+        if upper and (middle - high < .75 * space or low - middle > .65 * space):
+            return
+        if not upper and (low - middle < .75 * space or middle - high > .65 * space):
+            return
+    else:
+        # A second on a shared stem puts its two heads on opposite sides of the stem.
+        upper = b == c
+        if not .4 < abs((high if upper else low) - middle) / space < .6:
+            return
+    if m != (h if upper else l):
+        return
+    up_x, down_x = min(a, b), max(b, c)
+    up_y, down_y = (middle if upper else high), (low if upper else middle)
+    up = [s for s in strokes if .32 < (s[0] - up_x) / space < .85 and abs(s[2] - up_y) < .32 * space
+          and 1.8 < (high - s[1]) / space < 5]
+    down = [s for s in strokes if .32 < (down_x - s[0]) / space < .85 and abs(s[1] - down_y) < .32 * space
+            and 1.8 < (s[2] - low) / space < 5]
+    if len(up) == len(down) == 1 and up[0] != down[0]:
+        return upper, [up[0], down[0]]
+
+
+def _offset_trios(onsets, strokes, space, targets, chords, offset, anchors):
+    columns = list(onsets)
+    for x, other in zip(columns, columns[1:]):
+        if (x not in onsets or x in offset or other in offset or not .95 < (other - x) / space < 1.35
+                or len(onsets[x]) + len(onsets[other]) != 3):
+            continue
+        # Treat rounding differences in the two copies of a unison as one pitch.
+        points = sorted(((a, y, value) for a in (x, other) for y, value in onsets[a]),
+                        key=lambda n: round(n[1], 2))
+        result = _trio_stems(points, strokes, space)
+        if result is None:
+            continue
+        upper, offset[x] = result
+        anchors[x] = [points[0][0], points[2][0]]
+        for j, (a, y, _) in enumerate(points):
+            key = round(a, 2), round(y, 2)
+            chords[key] = 1 if j == 0 or j == 1 and upper else 2
+            if a == other:
+                targets[key] = x
+        onsets[x] = [points[0][1:], points[2][1:]]
+        del onsets[other]
+
+
 def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, *, split=True):
     """Check both stem contacts independently for close notes on a divided staff."""
     columns = list(onsets)
@@ -805,6 +858,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     offset = _offset_heads(onsets, strokes, space, split, targets, anchors)
     if targets is not None and chords is not None:
         _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, split=split)
+        if split:
+            _offset_trios(onsets, strokes, space, targets, chords, offset, anchors)
     columns = list(onsets)
     triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
     if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):

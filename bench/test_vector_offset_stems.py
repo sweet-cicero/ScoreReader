@@ -32,6 +32,17 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read(1), (3, 2))
         self.assertEqual(read(2), (4, 1))
 
+    def test_lower_second_precedes_an_aligned_upper_head_in_the_same_chord(self):
+        def read(upper_x, stem):
+            first = [dict(note(60, 1, 2, -3), stem_x=63), dict(note(66, 1, 2, -2), stem_x=stem)]
+            bar = [first, [note(upper_x, 1, 1)], [note(100, 2, 1), note(100, 2, 2, -4)]]
+            vector_voices.align([bar], 6)
+            return [len(group) for group in bar]
+
+        self.assertEqual(read(66, 63), [3, 2])
+        self.assertEqual(read(75, 63), [2, 1, 2])
+        self.assertEqual(read(66, 64), [2, 1, 2])
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

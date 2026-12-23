@@ -185,6 +185,19 @@ def _close_chords(bar: list, gap: float) -> None:
         first, second, last = bar[i:i + 3]
         if len(first) != 2 or len(second) != 1 or any(e.get('rest') for e in first + second + last):
             continue
+        # A lower second uses one stem between its two heads. The upper pitch has its own stem.
+        if all(n['voice'] == 2 for n in first) and second[0]['voice'] == 1:
+            left, right = sorted(first, key=lambda n: n['x'])
+            top = second[0]
+            if (left.get('stem_x') is not None and left['stem_x'] == right.get('stem_x')
+                    and left['x'] < left['stem_x'] < right['x'] and right['place'] - left['place'] == 1
+                    and .9 * gap < right['x'] - left['x'] < 1.4 * gap
+                    and top.get('stem_x') is not None and top['stem_x'] > top['x']
+                    and abs(top['x'] - right['x']) < .12 * gap and top['place'] > right['place']
+                    and top['length'] == left['length'] == right['length'] and top['length'] in (1, 2)
+                    and {n['voice'] for n in last} == {1, 2}):
+                first.extend(bar.pop(i + 1))
+            continue
         high, low = sorted(first, key=lambda e: e['voice'])
         other = second[0]
         if (high['voice'] != 1 or low['voice'] != 2 or other['voice'] != 1
