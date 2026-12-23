@@ -435,6 +435,42 @@ def _joined_natural(bare, note, space):
     return False
 
 
+def _sharp_after_dot(bare, staff, row, edges):
+    """Find a missing flagged eighth between a dotted lower note and a barline."""
+    space = staff['space']
+    for note in row:
+        if not note.get('dot') or note['hollow'] or note.get('tails') != {'down': 0}:
+            continue
+        end = min((x for x in edges if x > note['cx']), default=None)
+        if (end is None or not 4 * space < end - note['cx'] < 10 * space
+                or any(note['cx'] + space < h['cx'] < end for h in row)):
+            continue
+        # A half note in the upper voice spans both lower notes.
+        if not any(abs(n['cx'] - note['cx']) < .5 * space and n.get('tails') == {'up': 0}
+                   and n['hollow'] and not n.get('dot') and n['cy'] < note['cy'] - space for n in row):
+            continue
+        center = dict(cx=end - 2.8 * space, cy=note['cy'])
+        for u, v, w, h, fill in _openings(bare, center, space):
+            if (not 2 * space < end - u < 4 * space or abs(v - note['cy']) > 1.5 * space
+                    or not .18 < w < .65 or not .2 < h < .85 or fill < .5
+                    or not _sharp_strokes(bare, u, v, space)):
+                continue
+            place = round(2 * (staff['rows'][2] - v) / space)
+            y = staff['rows'][2] - place * space / 2
+            stem = beams._flag(bare, u + 1.3 * space, y, space, False, 1)
+            if not stem or not .4 * space < stem['x'] - u < 1.1 * space:
+                continue
+            x = stem['x'] + .55 * space
+            core = bare[round(y - .2 * space):round(y + .2 * space),
+                        round(x - .25 * space):round(x + .25 * space)]
+            if not core.size or (core != 0).mean() < .8 or end - x < .75 * space:
+                continue
+            eighth = sign_consensus._filled_note(staff, note['staff'], x, y, place, stem['x'], stem['end'], 'down', 1)
+            eighth['sign'] = 1
+            yield eighth
+            break
+
+
 def _sharp_strokes(bare, sx, sy, space):
     """Check both uprights above and below the opening in a sharp."""
     strokes = bare[max(0, round(sy - 0.9 * space)):round(sy + 0.9 * space),
@@ -1199,6 +1235,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             if enclosures:
                 heads[:] = [h for h in heads if id(h) not in enclosures]
                 row = [h for h in row if id(h) not in enclosures]
+            heads.extend(_sharp_after_dot(bare, staff, row, (bars or {}).get(i, ())))
             _sharp_in_second(bare, staff, row)
             _displaced_flat(bare, staff, row)
             heads.extend(_octave_flats(bare, staff, row))

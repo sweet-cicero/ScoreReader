@@ -75,6 +75,35 @@ def test_shared_quarter_below_a_false_half_note():
     assert read(edges=[80]) == (False, {'down': 0})
 
 
+def test_flag_and_sharp_beside_a_dotted_quarter():
+    from scorereader.scan_signs import _sharp_after_dot
+
+    staff = dict(space=20, rows=[60, 80, 100, 120, 140])
+    for case in ('sharp', 'no flag', 'no sign', 'no dot', 'existing note', 'no upper note'):
+        ink = np.zeros((245, 320), np.uint8)
+        lower = dict(cx=90, cy=120, staff=1, tails={'down': 0}, hollow=False, dot=case != 'no dot')
+        row = [lower]
+        if case != 'no upper note':
+            row.append(dict(cx=90, cy=60, tails={'up': 0}, hollow=True))
+        if case == 'existing note':
+            row.append(dict(cx=200))
+        if case != 'no sign':
+            for x in (165, 175):
+                cv2.line(ink, (x, 84), (x, 137), 1, 2)
+            for y in (104, 116):
+                cv2.line(ink, (159, y + 2), (181, y - 2), 1, 3)
+        cv2.ellipse(ink, (196, 110), (12, 9), -20, 0, 360, 1, -1)
+        cv2.line(ink, (185, 110), (185, 164), 1, 2)
+        if case != 'no flag':
+            cv2.line(ink, (185, 161), (197, 141), 1, 5)
+        notes = list(_sharp_after_dot(ink, staff, row, [224]))
+        if case == 'sharp':
+            note, = notes
+            assert note['place'] == -1 and note['sign'] == 1 and note['tails'] == {'down': 1}
+        else:
+            assert not notes, case
+
+
 def test_capital_letter_under_an_altered_dotted_half():
     from scorereader.scan_signs import _lyrics_below_half
 
