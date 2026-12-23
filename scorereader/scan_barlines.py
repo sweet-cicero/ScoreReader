@@ -910,12 +910,14 @@ def _tilted_bars(strokes, heads, bars, i, upper, lower):
 def _shifted_bars(strokes, heads, bars, i, upper, lower):
     """Use matching barlines to measure the horizontal shift between two handwritten staves."""
     space = upper['space']
-    if min(len(bars[i]), len(bars[i + 1])) < 3 or abs(lower['space'] - space) > .08 * space:
+    thick = min(upper.get('thick', 0), lower.get('thick', 0)) > .3 * space
+    minimum = 2 if thick else 3
+    if min(len(bars[i]), len(bars[i + 1])) < minimum or abs(lower['space'] - space) > .08 * space:
         return
     if not any(n['staff'] in (i, i + 1) and n.get('sign') is not None for n in heads):
         return
     pairs = [(x, y) for x in bars[i] for y in bars[i + 1] if .4 * space < abs(x - y) < 1.3 * space]
-    if len(pairs) < 3:
+    if len(pairs) < minimum:
         return
     xs, ys = np.asarray(pairs).T
     if (np.ptp(xs) < 20 * space or np.ptp(xs - ys) > .55 * space
@@ -925,20 +927,23 @@ def _shifted_bars(strokes, heads, bars, i, upper, lower):
     if abs(scale - 1) > .025 or np.max(abs(xs * scale + shift - ys)) > .2 * space:
         return
 
+    # On a thick copy, check only the gap between two confirmed bars. Require clear space on both sides.
+    width, end, gap = (.55, .4, 2) if thick else (.25, .25, .6)
+
     def candidates(staff, j):
         top, bottom = staff['rows'][::4]
         notes = [n for n in heads if n['staff'] == j]
         for stroke in strokes:
             x = stroke['x']
-            if (not stroke.get('slim') or stroke.get('width', space) > .25 * space
-                    or abs(stroke['y0'] - top) > .25 * space or abs(stroke['y1'] - bottom) > .25 * space
+            if (not stroke.get('slim') or stroke.get('width', space) > width * space
+                    or abs(stroke['y0'] - top) > end * space or abs(stroke['y1'] - bottom) > end * space
                     or not any(n['cx'] < x for n in notes) or not any(n['cx'] > x for n in notes)
-                    or any(abs(n['cx'] - x) < .6 * space for n in notes)):
+                    or any(abs(n['cx'] - x) < gap * space for n in notes)):
                 continue
             used = [n for n in notes if any(abs(s['x'] - x) < .45 * space for s in n.get('stems', ()))]
             if used:
                 # The reader can use the bar as a down stem for the first note to its right.
-                if (len(used) != 1 or not used[0].get('from_handdet')
+                if (thick or len(used) != 1 or not used[0].get('from_handdet')
                         or not .6 * space < used[0]['cx'] - x < space
                         or not any(s['direction'] == 'down' for s in used[0]['stems'])
                         or not any(abs(x - y) < 1.3 * space for y in (bars[i] if j != i else bars[i + 1]))
@@ -948,6 +953,9 @@ def _shifted_bars(strokes, heads, bars, i, upper, lower):
             yield x
 
     for x in candidates(upper, i):
+        if thick and not (min(xs) < x < max(xs) and any(n['staff'] in (i, i + 1) and n.get('sign') is not None
+                                                     and 2 * space < abs(n['cx'] - x) < 5 * space for n in heads)):
+            continue
         for y in candidates(lower, i + 1):
             if abs(x * scale + shift - y) > .22 * space:
                 continue

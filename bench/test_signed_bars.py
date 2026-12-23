@@ -20,6 +20,27 @@ def test_keep_the_bar_before_an_ison_on_the_melody_pitch():
     assert edges[0] == [120, 280]
 
 
+def test_shift_between_two_thick_barlines():
+    from scorereader.scan_barlines import _shifted_bars
+
+    staves = [dict(space=20, thick=8, rows=list(range(y, y + 81, 20))) for y in (40, 280)]
+    strokes = [dict(x=360, y0=36, y1=127, width=10, slim=True),
+               dict(x=372, y0=278, y1=366, width=9, slim=True)]
+    notes = [dict(staff=i, cx=x, sign=1 if x == 435 else None) for i in (0, 1) for x in (272, 435)]
+
+    def read(lines, heads=notes):
+        edges = {0: [120, 600], 1: [130, 614]}
+        _shifted_bars(lines, heads, edges, 0, *staves)
+        return edges
+
+    empty = {0: [120, 600], 1: [130, 614]}
+    assert read(strokes) == {0: [120, 360, 600], 1: [130, 372, 614]}
+    assert read(strokes[:-1]) == empty
+    assert read(strokes, notes + [dict(staff=0, cx=379)]) == empty
+    assert read(strokes, [dict(h, sign=None) for h in notes]) == empty
+    assert read([strokes[0], dict(strokes[1], x=389)]) == empty
+
+
 def test_partial_barlines_on_shifted_staves():
     def stroke(x, y):
         return dict(x=x, slim=True, width=4, y0=y, y1=y + 80)
