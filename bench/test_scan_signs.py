@@ -71,6 +71,27 @@ def test_handwritten_flat_between_two_voices_of_a_unison():
         assert 'sign' not in low and 'paired_attack' not in half
 
 
+def test_flat_that_touches_a_dotted_half_note_chord():
+    from scorereader.scan_signs import _flat_on_shared_stem
+
+    for case in ('both', 'no dot', 'no shaft', 'other stem', 'no opening'):
+        layers = _scene()
+        ink = layers['bare']
+        low = dict(_note(layers, 220, 176, 'up', True), x0=159, x1=255)
+        high = dict(_note(layers, 220, 144, 'up', True), dot_near=True)
+        if case == 'other stem':
+            high['stems'][0]['x'] += 12
+        cv2.ellipse(ink, (220, 176), (20, 11), 0, 0, 360, 1, 4)
+        cv2.ellipse(ink, (180, 179), (7, 8), 0, 0, 360, 1, -1 if case == 'no opening' else 3)
+        if case != 'no shaft':
+            cv2.line(ink, (173, 145), (173, 199), 1, 4)
+        if case != 'no dot':
+            cv2.circle(ink, (280, 144), 9, 1, -1)
+        _flat_on_shared_stem(ink, [low, high], 32)
+        assert (low.get('sign') == -1) == (case == 'both')
+        assert all(bool(n.get('dot')) == (case == 'both') for n in (low, high))
+
+
 def test_small_flat_before_the_dotted_notes_of_a_chord():
     from scorereader.scan_signs import _dotted_flats
 

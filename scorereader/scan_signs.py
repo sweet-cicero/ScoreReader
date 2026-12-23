@@ -1265,6 +1265,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 row = [n for n in row if id(n) not in fragments]
             edges = (bars or {}).get(i, ())
             _dotted_flats(bare, row, staff['space'], edges)
+            if np.isfinite(staff['space']) and staff['space'] >= 10:
+                _flat_on_shared_stem(bare, row, staff['space'])
             if not edges and not staff.get('number', 0):
                 melody = _touching_melody(bare, staff, row)
                 if melody is not None:
@@ -2167,6 +2169,46 @@ def _flat_halves(bare, staff, row, edges):
             continue
         if found := _high_flat(bare, note, staff):
             yield found
+
+
+def _flat_on_shared_stem(bare, row, space):
+    """Read a small flat that touches the lower head of a dotted half-note chord."""
+    for low in row:
+        if (not low['hollow'] or low.get('sign') is not None or low.get('tails') != {'up': 0}
+                or len(low.get('stems', ())) != 1 or low.get('x1', 0) - low.get('x0', 0) < 2.2 * space):
+            continue
+        x, y = low['cx'], low['cy']
+        pair = [n for n in row if n['hollow'] and n.get('dot_near') and n.get('tails') == {'up': 0}
+                and len(n.get('stems', ())) == 1 and n['stems'][0].get('x') == low['stems'][0].get('x')
+                and abs(n['cx'] - x) < .45 * space and .8 * space < y - n['cy'] < 1.3 * space]
+        if len(pair) != 1:
+            continue
+        high = pair[0]
+        # Require the two openings of the flat and the lower notehead.
+        holes = list(_openings(bare, low, space))
+        if not any(.1 < w < .44 and .15 < h < .53 and .95 * space < x - u < 1.65 * space
+                   and abs(v - y) < .4 * space and fill > .5 for u, v, w, h, fill in holes):
+            continue
+        if not any(.62 < w < 1.5 and .28 < h < .82 and abs(x - u) < .55 * space
+                   and abs(v - y) < .32 * space for u, v, w, h, _ in holes):
+            continue
+        left, right = round(x - 2.05 * space), round(x - 1.4 * space)
+        top, bottom = round(y - 1.05 * space), round(y + .7 * space)
+        if left < 0 or top < 0 or bottom >= len(bare):
+            continue
+        shaft = bare[top:bottom, left:right]
+        if not shaft.size or np.count_nonzero(shaft, axis=0).max() < 1.4 * space:
+            continue
+        a, b = round(x + space), round(x + 2.9 * space)
+        t, u = round(high['cy'] - 1.2 * space), round(high['cy'] + space)
+        if t < 0 or b > bare.shape[1]:
+            continue
+        stats = cv2.connectedComponentsWithStats(bare[t:u, a:b].astype(np.uint8))[2][1:]
+        if any(dx and dy and dx + w < b - a and dy + h < u - t and .34 * space < min(w, h)
+               and max(w, h) < .92 * space and area > .5 * w * h
+               and abs(t + dy + h / 2 - high['cy']) < .38 * space for dx, dy, w, h, area in stats):
+            low.update(sign=-1, dot=True, dot_sure=True)
+            high.update(dot=True, dot_sure=True)
 
 
 def _dotted_flats(bare, row, space, edges):
