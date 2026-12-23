@@ -788,7 +788,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space
                  and (c - b > 2 * space or _beam_count((a, b, c), strokes, beams, space)
                       # Two opposing stems can leave a short stem at the edge of the staff.
-                      or (len(group) == 2 and top is not None and c - b >= 1.5 * space
+                      or ((len(group) == 2 or split and next_onsets[0] != next_onsets[1])
+                          and top is not None and c - b >= 1.5 * space
                           and (b < top - 2 * space if a > x else c > top + 6 * space)))]
         # A short outer stem can stop near ledger lines or text. Require a long stem on the other head.
         if (split and len(group) == 2 and len(stems) == 1 and top is not None
@@ -1492,7 +1493,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     if heads[0][0] <= clefs[0]:
         return
     strokes = [(a, b, c) for a, b, c in vertical if clefs[0] < a <= right + 1
-               and b < bottom + 3 * space and c > top - 3 * space]
+               and b < high and c > low]
     # A stem can span exactly four spaces. Check the contact at the side of its notehead.
     boundaries = [(x, y, end) for x, y, end in strokes if not (
         abs(y - top) < 0.2 * space and abs(end - bottom) < 0.2 * space

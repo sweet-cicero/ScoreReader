@@ -504,6 +504,24 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(read([(80, 80, 1), (87, 77.5, 4), (115, 77.5, 1)]), {(87, 77.5): 80})
         self.assertFalse(read([(80, 80, 4), (99, 80, 2)]))
 
+    def test_short_ledger_stem_in_the_moving_voice(self):
+        from bench.direction_reference import _attacks, _events
+
+        def moving(tip, top):
+            heads = [(80, 80, 1), (80, 95, 2), (110, 72.5, 1), (140, 80, 4), (140, 90, 4)]
+            stems = [(83, 65, 80), (77, 95, 110), (113, tip, 72)]
+            return [e[2] for e in _attacks(heads, stems, [], [], 5, True, [], [], top=top, targets={}, chords={})]
+
+        self.assertEqual(moving(63, 80), [0, 1, 2])
+        self.assertEqual(moving(63, 70), [0])
+        self.assertEqual(moving(66, 80), [0])
+
+        # The head can sit three spaces above the staff. The stem ends just above the head.
+        spans = [self.spans[0], symbol('œ', 80, 55, 20)]
+        staff = (70, 20, 410, 5, [(83, 42, 54.5)], [])
+        self.assertEqual([e[3] for e in _events(spans, staff, 0)], [0])
+        self.assertFalse(list(_events(spans, staff, 0, band=(56, 105))))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
