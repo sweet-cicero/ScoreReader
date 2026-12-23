@@ -1555,6 +1555,22 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read(85), [0, 1])
         self.assertEqual(read(82.5), [])
 
+    def test_moving_quarter_above_a_sustained_bass_half(self):
+        from bench.direction_reference import _attacks
+
+        def beats(x, high, signs):
+            heads = [(80, 70, high), (80, 75, 1), (80, 85, 2), (110, 75, 1), (140, 70, 1), (140, 80, 1)]
+            stems = [(83, 54, 70), (x, 75.5, 90), (77, 85.5, 99), (107, 75, 90), (143, 54, 70), (137, 80, 95)]
+            if high == 1:
+                heads.insert(3, (110, 70, 1))
+                stems.append((113, 54, 70))
+            return [e[2] for e in _attacks(heads, stems, [], [], 5, True, [], signs, targets={}, chords={})]
+
+        self.assertEqual(beats(77, 1, []), [0, 1, 2])
+        self.assertEqual(beats(77, 2, [(86, 85, 0)]), [0, 1, 2])
+        self.assertEqual(beats(77, 2, [(86, 75, 0)]), [0])
+        self.assertEqual(beats(76, 1, []), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

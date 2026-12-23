@@ -806,7 +806,8 @@ def _third_stem(x, group, stems, strokes, space):
             continue
         for edge, top, bottom in stems:
             if (abs(edge - a) < 0.08 * space and max(top, b) < min(bottom, c) + 0.25 * space
-                    and (value == (high if edge > x else low) or (high, value, low) == (1, 2, 2))):
+                    and (value == (high if edge > x else low) or (high, value, low) == (1, 2, 2)
+                         or (edge < x and high in (1, 2) and (value, low) == (1, 2)))):
                 matches.append((a, b, c))
     if len(matches) == 1:
         return matches[0]
@@ -1102,6 +1103,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         divided = None
         whole_chord = False
         held_pair = False
+        bass = None
         if octave:
             stems.append(octave)
             lower_y = group[-1][0]
@@ -1132,7 +1134,14 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 upper = divided[0] > x
                 # A trio can print two sustained half notes with opposite stem directions.
                 held_pair = upper and [d for _, d in group] == [1, 2, 2]
-                if held_pair:
+                if not upper and group[1][1] == 1 and group[2][1] == 2:
+                    # The lowest singer holds a half note under two moving parts.
+                    if i or len(columns) < 3 or any(_beam_count(s, strokes, beams, space) != 0
+                                                    for s in [*stems, divided]):
+                        return
+                    bass = group[2][0]
+                    stems = [max(stems), divided]
+                elif held_pair:
                     if _beam_count(divided, strokes, beams, space) != 0:
                         return
                     upper = False
@@ -1153,7 +1162,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                         head_x = next((a for a, b, _ in heads if b == y and x <= a <= x + 0.25 * space), x)
                         chords[round(head_x, 2), round(y, 2)] = 1 if j == 0 or j == 1 and upper else 2
             middle_y = group[1][0]
-            group = [group[0], group[2]]
+            group = group[:2] if bass is not None else [group[0], group[2]]
         held_below_rest = (top is not None and x in concurrent and concurrent[x][0] == 2
                            and concurrent[x][1] < top
                            and not i and not stems and len(group) == 1 and group[0][1] == 4
@@ -1330,6 +1339,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 if len(middle_flag) != 1:
                     return
                 signs.remove(middle_flag[0])
+        if bass is not None:
+            if signs and (len(signs) != 1 or signs[0][2] or abs(signs[0][1] - bass) >= .3 * space
+                          or not 1 < (signs[0][0] - x) / space < 1.5):
+                return
+            signs = []
         if divided:
             dots = sorted((s for s in signs if not s[2]), key=lambda s: s[1])
             if held_pair and len(dots) == 2:
