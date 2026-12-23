@@ -874,6 +874,29 @@ def _beamed_neighbors(first, second, onsets, strokes, beams, space):
                and all(b - 1 <= s[end] <= d + 1 for s in stems) for a, b, c, d, h in beams)
 
 
+def _after_dotted_quarter(positions, onsets, strokes, beams, symbols, space):
+    """Check a lower quarter and a late upper eighth between two chords."""
+    left, right, following = positions
+    if (not space < right - left < 1.4 * space or following - right < 2 * space
+            or len(onsets[following]) != 2 or any(len(onsets[x]) != 1 for x in (left, right))):
+        return
+    high, low = sorted((left, right), key=lambda x: onsets[x][0][0])
+    upper, lower = onsets[high][0], onsets[low][0]
+    if upper[1] != 1 or lower[1] != 1 or lower[0] - upper[0] < 1.5 * space:
+        return
+    stems = []
+    for (y, _), x, side in [(upper, high, 1), (lower, low, -1)]:
+        matches = [s for s in strokes if .35 * space < side * (s[0] - x) < .8 * space
+                   and 2 * space < s[2] - s[1] < 5 * space
+                   and abs(s[2 if side > 0 else 1] - y) < .25 * space]
+        if len(matches) != 1:
+            return
+        stems.extend(matches)
+    signs = [s for s in symbols if left - .1 * space <= s[0] < following - .1 * space]
+    if _lengths([upper, lower], stems, beams, strokes, signs, left, space, (high, low)) == [.5, 1]:
+        return high, low
+
+
 def _recited_prefix(columns, onsets, strokes, space):
     """Count a row of separated chant heads before the first stem."""
     stop = 0
@@ -979,7 +1002,22 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         recited = _recited_prefix(columns, onsets, strokes, space)
     unisons = None
     shared_stems = None
+    skip = None
     for i, (x, group) in enumerate(onsets.items()):
+        if x == skip:
+            continue
+        if (i and split and targets is not None and chords is not None and next_onsets[0] == next_onsets[1] + .5
+                and i + 2 < len(columns) and columns[i + 2] < limit and not triplets
+                and not any(u in delays or u in concurrent or u in offset for u in columns[i:i + 2])):
+            pair = _after_dotted_quarter(columns[i:i + 3], onsets, strokes, beams, symbols, space)
+            if pair:
+                for j, a in enumerate(pair):
+                    y = onsets[a][0][0]
+                    chords[round(a, 2), round(y, 2)] = j + 1
+                    yield a, y, float(next_onsets[j]), 1
+                next_onsets = [next_onsets[1] + 1] * 2
+                skip = columns[i + 1]
+                continue
         if x >= limit or (i + 1 < len(columns) and columns[i + 1] - x < 1.4 * space
                           and not _beamed_neighbors(x, columns[i + 1], onsets, strokes, beams, space)):
             return

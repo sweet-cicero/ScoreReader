@@ -154,6 +154,24 @@ def _attacks(bar: list, gap: float) -> None:
             second.append(first.pop())
 
 
+def _after_dotted_quarter(bar: list, gap: float) -> None:
+    """Keep the upper eighth after the lower quarter when their stems touch."""
+    for i in range(len(bar) - 2, 0, -1):
+        before, pair, after = bar[i - 1:i + 2]
+        if any(len(col) != 2 or {n['voice'] for n in col} != {1, 2} for col in (before, pair, after)):
+            continue
+        if any(n.get('rest') for n in before + pair + after):
+            continue
+        high, low = sorted(pair, key=lambda n: n['voice'])
+        if (sorted((n['voice'], n['length']) for n in before) == [(1, Fraction(3, 2)), (2, 1)]
+                and high['length'] == Fraction(1, 2) and low['length'] == 1 and high['place'] - low['place'] >= 3
+                and high.get('stem_x') is not None and low.get('stem_x') is not None
+                and high['x'] < high['stem_x'] and low['stem_x'] < low['x']
+                and gap < low['x'] - high['x'] < 1.4 * gap and abs(high['stem_x'] - low['stem_x']) < .3 * gap
+                and min(n['x'] for n in after) - low['x'] > 2 * gap):
+            bar[i:i + 1] = [[low], [high]]
+
+
 def _after_held_note(bar: list, gap: float) -> None:
     """Align the lower voice with the first upper note after a held pitch ends."""
     for i in range(1, len(bar) - 1):
@@ -371,6 +389,7 @@ def align(plan: list, gap: float) -> None:
         _dotted_unison(bar, gap)
         _staggered_entries(bar, gap)
         _attacks(bar, gap)
+        _after_dotted_quarter(bar, gap)
         _after_held_note(bar, gap)
         _close_chords(bar, gap)
         _whole_duration(bar, gap)

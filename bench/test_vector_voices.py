@@ -9,6 +9,19 @@ def _note(x, voice, place, length=1, **head):
 
 
 class VectorVoices(unittest.TestCase):
+    def test_dotted_upper_quarter_delays_the_touching_eighth(self):
+        def read(length, shift=6):
+            upper = dict(_note(100, 1, 3, .5), stem_x=103)
+            lower = dict(_note(100 + shift, 2, -1), stem_x=100 + shift - 3)
+            bar = [[_note(80, 1, 4, length), _note(80, 2, -1)], [upper, lower],
+                   [_note(130, 1, 2), _note(130, 2, -1)]]
+            align([bar], 5)
+            return [[n['voice'] for n in col] for col in bar]
+
+        self.assertEqual(read(1.5), [[1, 2], [2], [1], [1, 2]])
+        self.assertEqual(len(read(1)), 3)
+        self.assertEqual(len(read(1.5, 4)), 3)
+
     def test_close_sixteenths(self):
         head = dict(stems=[], tails={}, x0=100, x1=112, gap=10)
         add_stem(head, 'up', 98, 30, 2)

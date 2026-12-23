@@ -1400,6 +1400,20 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(stems[1:], beams), [])
         self.assertEqual(beats(stems, beams[1:]), [])
 
+    def test_eighth_after_a_dotted_quarter_can_touch_the_lower_stem(self):
+        from bench.direction_reference import _attacks
+
+        def beats(high, low, flag=True):
+            heads = [(80, 75, 1), (80, 87.5, 1), (high, 77.5, 1), (low, 87.5, 1), (135, 80, 1), (135, 90, 1)]
+            stems = [(83, 58, 75), (77, 87.5, 100), (high + 3, 60, 77.5), (low - 3, 87.5, 101),
+                     (138, 63, 80), (132, 90, 105)]
+            signs = [(86, 75, 0)] + ([(high + 6, 65, 1)] if flag else [])
+            return sorted(e[2] for e in _attacks(sorted(heads), stems, [], [], 5, True, [], signs, targets={}, chords={}))
+
+        self.assertEqual(beats(100, 106), [0, 1, 1.5, 2])
+        self.assertEqual(beats(106, 100), [0, 1, 1.5, 2])
+        self.assertEqual(beats(106, 100, False), [0])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
