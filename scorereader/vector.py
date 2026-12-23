@@ -1574,6 +1574,9 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
         if (kind == 'natural' and text in ('N', '\uf04e')
                 and any(abs(sign['wide'] - width * sign['size']) < 0.002 * sign['size'] for width in (0.435, 0.664))):
             sign['parentheses'] = True
+        if (name.split('+')[-1] == 'Anastasia' and text == '£'
+                and abs(sign['wide'] - .244 * sign['size']) < .002 * sign['size']):
+            kind = 'triplet number'
         if (name.split('+')[-1] == 'Anastasia' and text == 'Á'
                 and abs(sign['wide'] - 0.30 * sign['size']) < 0.01 * sign['size']):
             kind = 'pitch strokes'
@@ -4422,6 +4425,9 @@ def _plain_eighth(head, direction):
 def _triplets(heads, words, signs, shapes):
     """Use the printed 3 and the stem direction to limit each triplet to one voice."""
     numbers = [w for w in words if w['text'] == '3']
+    # Encore prints the number above the baseline of its music font.
+    numbers.extend(dict(x0=s['x'], x1=s['x'] + s['wide'], top=s['y'] - .3 * s['size'], bottom=s['y'])
+                   for s in signs if s['kind'] == 'triplet number')
     if not numbers:
         return words
     flags = [s for s in signs if s['kind'].startswith('flag ')]

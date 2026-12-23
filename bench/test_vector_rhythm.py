@@ -36,10 +36,20 @@ def _triplet(*, beam=True, number=True, extra=False):
     if beam:
         end = 147 if extra else 127
         shapes.append(dict(points=[(87, 70), (end, 68), (end, 71), (87, 73)]))
-    if number:
+    if number == 'encore':
+        signs.append(_sign('triplet number', 104, 66))
+    elif number:
         words.append(dict(text='3', x0=105, x1=109, top=58, bottom=66, fontname='Times-Italic', size=8))
     marks = [dict(mark='fermata', x=183, y=60)]
     return vector._read([_staff()], signs, [], lines, shapes, words, '', other_marks=marks)
+
+
+def test_encore_triplet_with_music_font_number():
+    score = _triplet(number='encore')
+    assert [n['length'] for n in score['parts'][0][0]['notes']] == [Fraction(1, 3)] * 3 + [1]
+    assert score['markings'][0]['onset'] == 1
+    assert not check_exports(score['parts'], score['names'], score['musicxml'])
+    assert _triplet(number='encore', extra=True)['markings'][0]['onset'] == 2
 
 
 def test_beamed_and_flagged_eighth_triplets():

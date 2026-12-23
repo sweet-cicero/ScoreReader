@@ -1611,6 +1611,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 continue
             elif kind == 'coda' and font == 'Maestro' and abs(width - .482) < .002:
                 continue
+            elif font == 'Anastasia' and ch == '£' and abs(width - .244) < .002:
+                threes.append((center, y))
             elif font == 'Maestro' and ch == 'ι' and abs(width - .330) < .002:
                 # The flag still needs a matching stem at its left edge.
                 symbols.append((center, y, 1))

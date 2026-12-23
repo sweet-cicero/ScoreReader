@@ -1286,6 +1286,19 @@ class DirectionReferenceTest(unittest.TestCase):
         for one in (half, equals):
             self.assertEqual(assignments([self.level], [*self.spans, one], self.paths), [])
 
+    def test_encore_three_requires_the_printed_width_and_beam(self):
+        spans = [self.spans[0]] + [_symbol('œ', x) for x in (80, 135, 190, 240)]
+        stems = self.lines + [_line(x + 3, 62, x + 3, 80) for x in (80, 135, 190, 240)]
+        beam = [_line(83, 61 + i / 10, 193, 61 + i / 10) for i in range(26)]
+        three = dict(font='Anastasia', size=20, chars=[(163, 0, (136, 59), (136, 50, 140.88, 59))])
+        level = dict(self.level, x=190)
+        mark, = assignments([level], spans + [three], stems + beam)
+        self.assertEqual(mark['onset'], 2 / 3)
+        mark, = assignments([level], spans + [three], stems)
+        self.assertEqual(mark['onset'], 2)
+        mark, = assignments([level], spans + [dict(three, size=18)], stems + beam)
+        self.assertEqual(mark['onset'], 1)
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
