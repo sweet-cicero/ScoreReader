@@ -445,15 +445,19 @@ def _shared_half_notes(onsets, strokes, space):
     return result
 
 
-def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols):
+def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top):
     """Check both stem contacts independently for close notes on a divided staff."""
     columns = list(onsets)
     for x, other in zip(columns, columns[1:]):
         gap = (other - x) / space
-        if not 0.85 < gap < 2.75 or len(onsets.get(x, ())) != 1 or len(onsets[other]) != 1:
+        if not 0.25 < gap < 2.75 or len(onsets.get(x, ())) != 1 or len(onsets[other]) != 1:
             continue
         left, right = onsets[x][0], onsets[other][0]
         step = abs(left[0] - right[0]) / space
+        # Aligned thirds can have a small offset between the two text runs.
+        close = gap <= 0.85
+        if close and not (left[1] in (1, 2) and right[1] in (1, 2) and 0.4 < step < 2.1):
+            continue
         unison = left[1] == right[1] == 4 and step < 0.1 and 1.3 < gap < 1.8
         # A wide whole note can displace a unison or a second in the moving voice.
         held = (left[1] in (1, 2) and right[1] == 4 and step < .1 and gap > 1.4
@@ -471,7 +475,7 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
                      and (0.4 < step or step < .05 and (left[1] != right[1] or any(
                          not sign and min(abs(u - a - 1.25 * space) for a in (x, other)) < .25 * space
                          for u, _, sign in symbols))))
-        if not (unison or held or second or separated or outward) and (gap >= 1.4 or not 0.4 < step < 1.1):
+        if not (close or unison or held or second or separated or outward) and (gap >= 1.4 or not 0.4 < step < 1.1):
             continue
         # Whole notes have no stems. A shorter value needs exactly one contact on its own side.
         pair = [(other, *right), (x, *left)] if outward else sorted(((x, *left), (other, *right)), key=lambda n: n[1])
@@ -479,6 +483,11 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
         for i, (a, y, value) in enumerate(pair):
             matches = [(u, t, b) for u, t, b in strokes if 0.3 < abs(u - a) / space < 0.9
                        and 2 < (b - t) / space < 5 and abs((b if u > a else t) - y) < 0.32 * space]
+            if (not matches and i and stems[0] and top is not None and gap < 1.4
+                    and y >= top + 5 * space and value in (1, 2)):
+                # The lower stem can stop early below a ledger line.
+                matches = [(u, t, b) for u, t, b in strokes if 0.4 < (a - u) / space < 0.72
+                           and 1.5 < (b - t) / space <= 2 and abs(t - y) < 0.2 * space]
             if value == 4 and not matches:
                 stems.append(None)
             elif value in (1, 2) and len(matches) == 1 and (matches[0][0] < a) == bool(i):
@@ -692,7 +701,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     anchors = {}
     offset = _offset_heads(onsets, strokes, space, split, targets, anchors)
     if split and targets is not None and chords is not None:
-        _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols)
+        _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top)
     columns = list(onsets)
     triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
     if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):

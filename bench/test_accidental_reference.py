@@ -415,6 +415,22 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(read(4, 1, [(83.5, 80, 94)]), ([0, 1, 2], {(80, 80): 1, (86.5, 80): 2}))
         self.assertEqual(read(4, 1, []), ([], {}))
 
+    def test_offset_heads_need_opposite_stems_at_their_own_edges(self):
+        from bench.direction_reference import _attacks
+
+        def read(y, x, tail, top=70):
+            heads = [(80, 95, 1), (x, y, 1), (120, 90, 4), (120, 100, 4)]
+            stems = [(83, 80, 95), (x - 3, y, y + tail)]
+            chords = {}
+            events = _attacks(heads, stems, [], [], 5, True, [], [], top=top, targets={}, chords=chords)
+            return [e[2] for e in events], chords
+
+        self.assertEqual(read(100, 81.6, 14), ([0, 1], {(80, 95): 1, (81.6, 100): 2}))
+        self.assertEqual(read(97.5, 84, 14), ([0, 1], {(80, 95): 1, (84, 97.5): 2}))
+        self.assertEqual(read(97.5, 85.2, 9), ([0, 1], {(80, 95): 1, (85.2, 97.5): 2}))
+        self.assertEqual(read(97.5, 85.2, 9, top=80), ([], {}))
+        self.assertEqual(read(95, 81.6, 14), ([], {}))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
