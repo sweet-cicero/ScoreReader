@@ -983,6 +983,13 @@ def _signed_thirds(bare, staff, row):
         if (not down and not upper['hollow'] and first['direction'] == 'up'
                 and all(n.get('sign') is not None for n in pair) and _outer_stem(bare, upper, space, 'up')):
             down = _outer_stem(bare, lower, space, 'down', reach=1.8)
+        # A cut edge can shorten both stems in the final third.
+        edge = staff.get('x1')
+        if (not down and edge and not staff.get('end_bar') and not upper['hollow']
+                and lower.get('sign') is not None and first['direction'] == 'up'
+                and all(0 <= edge - n.get('x1', 0) < .25 * space and .25 * space < edge - n['cx'] < .8 * space
+                        for n in pair)):
+            down = _outer_stem(bare, lower, space, 'down', reach=1.8)
         if down and not up:
             up = _clipped_upstem(bare, staff, row, upper, lower)
         if not up or not down or any(s.get('x') is None or s.get('end') is None for s in (up, down)):

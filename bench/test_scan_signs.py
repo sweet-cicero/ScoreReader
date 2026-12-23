@@ -29,6 +29,26 @@ def test_sharp_beside_a_dotted_third():
     assert _dotted_sharp(ink, row, low, 20) is None
 
 
+def test_clipped_lower_stem_on_the_last_third():
+    from scorereader.scan_signs import _signed_thirds
+
+    def read(edge=212, end_bar=False, length=45):
+        ink = np.zeros((240, 260), np.uint8)
+        staff = dict(space=20, x1=edge, end_bar=end_bar, rows=[40, 60, 80, 100, 120])
+        up = dict(direction='up', x=209, end=78, length=42)
+        high = dict(cx=200, cy=120, x1=212, place=-4, hollow=False, stems=[up], tails={'up': 0})
+        low = dict(high, cy=140, place=-6, sign=0)
+        cv2.line(ink, (209, 78), (209, 120), 1, 2)
+        cv2.line(ink, (190, 140), (190, 140 + length), 1, 2)
+        _signed_thirds(ink, staff, [high, low])
+        return high['tails'], low['tails']
+
+    assert read() == ({'up': 0}, {'down': 0})
+    assert read(edge=245)[1] == {'up': 0}
+    assert read(end_bar=True)[1] == {'up': 0}
+    assert read(length=24)[1] == {'up': 0}
+
+
 def test_capital_letter_under_an_altered_dotted_half():
     from scorereader.scan_signs import _lyrics_below_half
 
