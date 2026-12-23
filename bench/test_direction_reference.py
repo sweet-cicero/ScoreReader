@@ -1325,6 +1325,27 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(75, x=96)[0], [])
         self.assertEqual(beats(75, other='˙')[0], [])
 
+    def test_large_whole_ison_at_the_first_sung_pitch_or_rest(self):
+        from bench.direction_reference import _events, _staves
+
+        staff, = _staves(self.lines + [_line(x + 3, 62, x + 3, 80) for x in (80, 101)])
+        sung = [self.spans[0], _symbol('œ', 80), _symbol('œ', 101)]
+
+        def beats(x, y, rest=False):
+            dx = .421 * 11
+            whole = dict(font='Maestro', size=22, chars=[(0xf077, 0, (x - dx, y), (x - dx, y - 8, x + dx, y))])
+            spans = sung + [whole] + ([_symbol('Œ', 63)] if rest else [])
+            targets = {}
+            times = [e[3] for e in _events(spans, staff, 0, ison_targets=targets)]
+            if rest:
+                self.assertEqual(targets, {})
+            return times
+
+        self.assertEqual(beats(87, 80), [0, 1])
+        self.assertEqual(beats(64, 87.5, True), [1, 2])
+        self.assertEqual(beats(64, 87.5), [])
+        self.assertEqual(beats(87, 85), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

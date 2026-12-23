@@ -1516,7 +1516,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves, small_heads, accidentals, diamonds = [], [], [], []
-    cue_wholes = []
+    cue_wholes, large_wholes = [], []
     alternatives = []
     frames, arrows, extra_flags = [], [], []
     upper_rests, outer_rests, whole_rests = [], [], []
@@ -1652,6 +1652,9 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if (3.8 < size / space < 4.2
                         and abs(width - {'Maestro': .594, 'Petrucci': .637, 'Anastasia': .614}[font]) < .002):
                     full_breves.append((center, y))
+            elif (font == 'Maestro' and ch in ('w', '\uf077') and 4.3 < size / space < 4.5
+                  and abs(normal - 4) < .15 and abs(width - .421) < .002):
+                large_wholes.append((center, y))
             elif (font == 'Maestro' and ch in ('w', '\uf077') and 2.5 < size / space < 3.15
                   and abs(width - .421) < .002):
                 cue = True
@@ -1814,6 +1817,21 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if next_x is not None and space < next_x - x < 6 * space:
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
+        for x, y in large_wholes:
+            if not start < x < end:
+                continue
+            # A large whole ison can share the first pitch or sit below a quarter rest.
+            if not joined and not split and ison_targets is not None and len(notes) >= 2 and notes[0][2] == 1:
+                a, b, _ = notes[0]
+                unison = (abs(y - b) < .12 * space and 1.25 * space < x - a < 1.6 * space
+                          and notes[1][0] - x > 2.4 * space)
+                under_rest = (y - b > space and 2.5 * space < a - x < 5 * space
+                              and any(abs(x - u) < .4 * space and d == 1 for u, d in rests))
+                if unison:
+                    ison_targets[round(x, 2), round(y, 2)] = a
+                if unison or under_rest:
+                    continue
+            limits.append(x - 1.4 * space)
         for x, y in cue_wholes:
             if not start < x < end:
                 continue
