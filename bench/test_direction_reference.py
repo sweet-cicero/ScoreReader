@@ -99,6 +99,20 @@ class DirectionReferenceTest(unittest.TestCase):
         notes.insert(1, (80, 78, 2))
         self.assertFalse(solo())
 
+    def test_one_unison_with_opposite_stems_at_the_edges_of_the_head(self):
+        from bench.direction_reference import _attacks
+
+        def read(left, cue=True):
+            notes = [(80, 80, 1), (110, 85, 2)]
+            stems = [left, (83, 62, 79.5), (113, 69, 85)]
+            return [v[2:] for v in _attacks(notes, stems, [], [], 5, False, [], [], ison_cue=cue)]
+
+        self.assertEqual(read((77, 80.5, 95)), [(0, 2), (1, 1)])
+        self.assertFalse(read((77, 80.5, 95), cue=False))
+        self.assertFalse(read((78, 80.5, 95)))
+        self.assertFalse(read((77, 81.5, 95)))
+        self.assertFalse(read((77, 80.5, 91)))
+
     def test_short_stem_with_an_offset_flag_in_encore(self):
         from bench.direction_reference import _events, _staves
 

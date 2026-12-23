@@ -4728,8 +4728,12 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
                 # An octave pair can show the ison just after a unison on the upper pitch.
                 previous = bar[place - 1][0]
                 high = max(bare, key=lambda event: event['place'])
+                below = (previous['place'] == high['place'] + 1 and high['place'] == low['place'] + 7
+                         and abs(high['x'] - low['x']) < 0.5 * gap and high['x'] - previous['x'] < 2.2 * gap
+                         and place + 1 < len(bar) and len(bar[place + 1]) == 1
+                         and bar[place + 1][0]['stem_x'] is not None)
                 if (place - 2 in unisons and previous['stem_x'] is not None and previous['head'].get('lyric')
-                        and previous['place'] == high['place'] and high['place'] > low['place']
+                        and (previous['place'] == high['place'] or below) and high['place'] > low['place']
                         and all(not n['head'].get('lyrics_all') and 0 < n['x'] - previous['x'] < 3 * gap for n in bare)):
                     # After unison, the two ison pitches start on the next sung syllable.
                     found.append(dict(low, x=previous['x'], second_ison=high))

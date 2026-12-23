@@ -67,6 +67,23 @@ def test_one_syllable_for_two_whole_notes_in_unison():
     assert len(plan[0]) == 2
 
 
+def test_octave_ison_one_step_below_the_melody_after_a_unison():
+    first = _event(60, -4, 63, lyric='O')
+    unison = [first, dict(first, stem_x=57, voice=2)]
+    note = _event(84, -1, 87, lyric='let')
+    high = _event(94, -2, None, breve=True)
+    low = _event(93, -9, None, breve=True)
+    following = _event(116, -1, 119)
+    plan = [[unison, [note], [high, low], [following]]]
+    marks, = vector._drones(plan, [], 5)
+    assert marks[-1] == dict(low, x=84, second_ison=high)
+    assert plan == [[unison, [note], [following]]]
+    high['head']['lyric'] = 'word'
+    plan = [[unison, [note], [high, low], [following]]]
+    vector._drones(plan, [], 5)
+    assert high in plan[0][2]
+
+
 def test_octave_ison_below_the_opening_note():
     note = _event(80, -1, 83, lyric='O')
     high = _event(89, -2, None, breve=True)

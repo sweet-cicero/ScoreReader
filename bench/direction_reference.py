@@ -641,7 +641,7 @@ def _beamed_neighbors(first, second, onsets, strokes, beams, space):
 
 
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None, *, top=None,
-             chords=None):
+             chords=None, ison_cue=False):
     """Track both voices. Assign marks only where the two voices start together."""
     limit = min(blockers, default=float('inf'))
     onsets = {}
@@ -803,14 +803,23 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             stems = [None]
         elif (len(stems) == 2 and together and not split
               and min(a for a, _, _ in stems) < x < max(a for a, _, _ in stems)):
-            # Require a second shared head. A bracket can look like a second stem.
+            # Repeated unisons can confirm the stems even when one head has an offset.
             if unisons is None:
                 unisons = sum(len(chord) == 1 and all(
                     any(0.3 < side * (a - u) / space < 0.9 and 2 < (c - b) / space < 5
                         and abs((c if side > 0 else b) - chord[0][0]) < 0.32 * space for a, b, c in strokes)
                     for side in (1, -1)) for u, chord in onsets.items())
             if unisons < 2:
-                return
+                if not ison_cue:
+                    return
+                # Require long stems on opposite edges of the same head.
+                y = group[0][0]
+                left, right = sorted(stems)
+                if (not 0.44 * space < x - left[0] < 0.7 * space
+                        or abs(left[0] + right[0] - 2 * x) > 0.08 * space
+                        or max(abs(left[1] - y), abs(right[2] - y)) > 0.2 * space
+                        or min(left[2] - y, y - right[1]) < 2.25 * space):
+                    return
             group = group * 2
             stems.sort(reverse=True)
         elif len(stems) != 1:
@@ -1353,8 +1362,14 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             notes = list(_chant_halves(notes, strokes, space, ison_targets))
         if not split and not joined and any(d == 4 for _, _, d in notes):
             notes = list(_before_chant(notes, pauses, space, ison_targets))
+        # On a chant staff the two voices can share a single note near the ison cue.
+        ison_cue = not joined and (any(start < x < end for x in breves)
+                                   or any(start < x < end and ch == 'œ' and any(
+                                       abs(u - x) < 0.25 * space and abs(v - y) < 0.1 * space for u, v, _ in notes)
+                                       for x, y, ch in cues))
         for x, y, onset, count in _attacks(
-                notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets, top=top, chords=chord_targets):
+                notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets,
+                top=top, chords=chord_targets, ison_cue=ison_cue):
             yield x, y, bar, onset, start, count
 
 
