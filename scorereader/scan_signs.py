@@ -785,16 +785,27 @@ def _separate_ledger_half(bare, staff, row, upper, lower):
         return
     stem = lower['stems'][0]
     x, end = stem.get('x'), stem.get('end')
-    if (x is None or end is None or abs(x - lower['cx']) > 0.28 * space
-            or not upper['y0'] - 0.18 * space <= end <= upper['cy']):
+    if x is None or end is None:
         return
-    start, stop = round(upper['y1']), round(lower['y0'])
-    gap = bare[start:stop, round(x - 0.25 * space):round(x + 0.25 * space)]
-    if stop - start < 0.25 * space or not gap.size or gap.any(axis=1).mean() > 0.2:
-        return
+    other = upper['stems'][0]
+    shared = (lower.get('sign') == 1 and lower.get('ledgers') and x == other.get('x')
+              and end == other.get('end') and x > lower['cx'] + 0.45 * space)
+    if shared:
+        # A stem that stops at the upper head cannot join the two halves.
+        gap = bare[round(upper['cy'] + 0.24 * space):round(lower['cy'] - 0.25 * space),
+                   round(x - 0.2 * space):round(x + 0.2 * space)]
+        if not gap.size or np.count_nonzero(~gap.any(axis=1)) < 0.30 * space:
+            return
+    else:
+        if abs(x - lower['cx']) > 0.28 * space or not upper['y0'] - 0.18 * space <= end <= upper['cy']:
+            return
+        start, stop = round(upper['y1']), round(lower['y0'])
+        gap = bare[start:stop, round(x - 0.25 * space):round(x + 0.25 * space)]
+        if stop - start < 0.25 * space or not gap.size or gap.any(axis=1).mean() > 0.2:
+            return
     # The same two voices continue with opposing stems.
     following = sorted((n for n in row if n['cx'] > lower['cx'] + space), key=lambda n: n['cx'])[:2]
-    if (len(following) == 2 and following[1]['cx'] - following[0]['cx'] < 0.45 * space
+    if (len(following) == 2 and following[1]['cx'] - following[0]['cx'] < (0.75 if shared else 0.45) * space
             and following[0]['cx'] - lower['cx'] < 12 * space
             and all(len(n.get('stems', ())) == 1 for n in following)
             and {n['stems'][0]['direction'] for n in following} == {'up', 'down'}):
@@ -1218,6 +1229,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             continue
         if _natural_before_note(bare, note, staff, heads):
             note['sign'] = 0
+        elif abs(note['place']) >= 5.5 and note['hollow'] and note.get('ledgers') and _tilted_ledger_sharp(bare, note, space):
+            note['sign'] = 1
         elif abs(note['place']) >= 5.5 and not note['hollow'] and _ledger_sharp(layers, note, space):
             note['sign'] = 1
 
@@ -2697,6 +2710,42 @@ def _repeat_natural(layers, heads, staff):
                                   length=y - stem['end'], marks=[], beam_only=False)]
             lower['paired_attack'] = lower['cx']
             yield note
+
+
+def _tilted_ledger_sharp(bare, note, space):
+    """Check the four strokes around the opening of a tilted sharp on a ledger line."""
+    x, y = note['cx'], note['cy']
+    left, top = max(0, round(x - 5 * space)), max(0, round(y - 2 * space))
+    patch = bare[top:round(y + 2 * space), left:round(x - 0.9 * space)]
+    if patch.shape[1] < 2 * space or not patch.size:
+        return False
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(1 - patch, connectivity=4)
+    for num, ((a, b, w, h, area), (u, v)) in enumerate(zip(stats[1:], centers[1:]), 1):
+        if (not 0.10 * space ** 2 <= area <= 0.48 * space ** 2
+                or not 1.9 * space < x - left - u < 3.4 * space
+                or abs(y - top - v) > 0.32 * space):
+            continue
+        points = cv2.findNonZero((labels[b:b+h, a:a+w] == num).astype(np.uint8))
+        (cx, cy), (width, height), angle = cv2.minAreaRect(points)
+        if width < height:
+            angle += 90
+            width, height = height, width
+        angle = (angle + 90) % 180 - 90
+        if (not 6 < abs(angle) < 35 or not 0.6 * space < width < 1.1 * space
+                or not 0.2 * space < height < 0.5 * space):
+            continue
+        # Rotate the opening to the horizontal. Use 28 pixels per staff space.
+        cosine, sine = np.cos(np.deg2rad(angle)) * space / 28, np.sin(np.deg2rad(angle)) * space / 28
+        mat = np.float32([[cosine, -sine, a + cx - 50 * (cosine - sine)],
+                          [sine, cosine, b + cy - 50 * (cosine + sine)]])
+        ink = cv2.warpAffine(patch, mat, (101, 101), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
+        # A natural lacks two ends. A ledger line can extend only one crossbar.
+        if (all((ink[i:j, l:r].sum(axis=1) >= 2).mean() >= 0.60
+                for i, j in ((19, 39), (62, 79)) for l, r in ((33, 47), (57, 71)))
+                and all((ink[i:j, l:r].sum(axis=0) >= 3).mean() >= 0.65
+                        for i, j in ((38, 48), (53, 64)) for l, r in ((20, 36), (65, 80)))):
+            return True
+    return False
 
 
 def _ledger_sharp(layers, note, space):

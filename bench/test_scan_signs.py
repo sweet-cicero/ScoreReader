@@ -7,6 +7,47 @@ import pytest
 from scorereader.scan_signs import recover
 
 
+def test_dotted_half_with_a_sharp_and_a_separate_stem_above():
+    from scorereader.scan_signs import _separate_ledger_half
+
+    ink = np.zeros((320, 400), np.uint8)
+    ink[50:123, 118:122] = 1
+    stem = dict(x=120, end=50, direction='up')
+    pair = dict(stems=[stem], dot=True, tails={'up': 0}, hollow=True)
+    upper = dict(cx=96, cy=120, y0=110, y1=131, place=-3, **pair)
+    lower = dict(cx=101, cy=154, y0=142, ledgers=[153], place=-6, sign=1, **pair)
+    next_chord = [dict(cx=260, stems=[stem]), dict(cx=275, stems=[dict(direction='down')])]
+
+    def separate(following):
+        low = lower.copy()
+        _separate_ledger_half(ink, dict(space=28), [upper, low, *following], upper, low)
+        return low.get('half_stemless')
+
+    assert separate(next_chord)
+    assert not separate(next_chord[:1])
+    ink[122:155, 118:122] = 1
+    assert not separate(next_chord)
+
+
+def test_tilted_sharp_at_a_half_note_below_the_staff():
+    from scorereader.scan_signs import _tilted_ledger_sharp
+
+    for case in ('sharp', 'natural', 'one bar', 'distant', 'high'):
+        ink = np.zeros((200, 300), np.uint8)
+        for x in (87, 113):
+            top = 90 if case == 'natural' and x == 113 else 65
+            bottom = 110 if case == 'natural' and x == 87 else 135
+            cv2.line(ink, (x, top), (x, bottom), 1, 3)
+        for y in (92, 108):
+            end = 113 if case == 'one bar' and y == 108 else 132
+            cv2.line(ink, (68, y), (end, y), 1, 6)
+        note = dict(cx=204 if case == 'distant' else 169, cy=116 if case == 'high' else 100)
+        for angle in (15, -20):
+            rotated = cv2.warpAffine(ink, cv2.getRotationMatrix2D((100, 100), angle, 1), (300, 200),
+                                     flags=cv2.INTER_NEAREST)
+            assert _tilted_ledger_sharp(rotated, note, 28) == (case == 'sharp')
+
+
 def test_natural_in_the_space_above_two_ledger_lines():
     from scorereader.scan_signs import _ledger_naturals
 
