@@ -361,6 +361,38 @@ def _melody_to_chord(bar: list[dict]) -> None:
             note['voice'] = 1
 
 
+def _slur_over_held_note(bar):
+    """Keep the end of a slur in the moving voice above a held note."""
+    if len(bar) < 7 or any(n.get('rest') or _tied(n) or not n.get('head') for n in bar):
+        return
+    groups = [list(g) for _, g in groupby(bar, key=lambda n: n['onset'])]
+    for i, group in enumerate(groups[:-1]):
+        if (i < 2 or len(group) != 2 or any(n['voice'] != 2 or n['length'] != 1 for n in group)
+                or len(groups[i + 1]) != 2 or {n['voice'] for n in groups[i + 1]} != {1, 2}):
+            continue
+        low, high = sorted(group, key=lambda n: n['place'])
+        if not high.get('slur_stop') or low.get('slur_stop') or high['place'] - low['place'] < 3:
+            continue
+        for beats in (2, 3):
+            if (i < beats or len(groups[i - beats]) != 2
+                    or any(len(g) != 1 for g in groups[i - beats + 1:i])):
+                continue
+            held, first = sorted(groups[i - beats], key=lambda n: n['place'])
+            line = [first, *(g[0] for g in groups[i - beats + 1:i])]
+            if (held['voice'] != 2 or held['length'] not in (2, beats) or not held['head'].get('hollow')
+                    or not first.get('slur_start') or high['onset'] - first['onset'] != beats
+                    or any(n['voice'] != 1 or n['length'] != 1 or n['place'] <= held['place'] for n in line)
+                    or any(abs(a['place'] - b['place']) > 2 for a, b in pairwise([*line, high]))):
+                continue
+            if beats == 3 and held['length'] == 2:
+                if not held['head'].get('dot_near'):
+                    continue
+                held['length'] = Fraction(3)
+                held['head']['dot'] = True
+            high['voice'] = 1
+            break
+
+
 def _held_under_unisons(bar):
     """Time the moving voices over a half note below shared quarter notes."""
     if len(bar) not in (6, 8) or any(n.get('rest') or _tied(n) or not n.get('head') for n in bar):
@@ -416,6 +448,9 @@ def _divisi(bar):
 
 def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[tuple[int, int]]) -> None:
     """Separate choral parts and keep solo melodies in voice 1."""
+    if width == 1:
+        for bar in bars:
+            _slur_over_held_note(bar)
     if width == 4 and not piano_pairs:
         _solo_ending(bars)
     if width == 2 and not piano_pairs:

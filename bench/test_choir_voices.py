@@ -12,6 +12,20 @@ def note(onset, voice=2, length=1, direction='down', **flags):
     return dict(onset=onset, voice=voice, length=length, head=dict(stems=[stem]), **flags)
 
 
+def test_melody_ends_its_slur_on_a_downstem_above_the_lower_voice():
+    for case in ('slur', 'no dot', 'no slur', 'large leap', 'tie'):
+        held = note(0, length=2, place=-4)
+        held['head'].update(hollow=True, dot_near=case != 'no dot')
+        last = note(3, place=7 if case == 'large leap' else 0, slur_stop=case != 'no slur')
+        bar = [note(0, 1, place=1, slur_start=True), held, note(1, 1, place=2),
+               note(2, 1, place=1, tie_stop=case == 'tie'), note(3, place=-5), last,
+               note(4, 1, place=-1, direction='up'), note(4, place=-5)]
+        normalize([bar], 0, 1, [])
+        assert last['voice'] == (1 if case == 'slur' else 2)
+        assert held['length'] == (3 if case == 'slur' else 2)
+        assert bool(held['head'].get('dot')) == (case == 'slur')
+
+
 def rest(onset, voice, length):
     return dict(onset=onset, voice=voice, length=length, rest=True)
 
