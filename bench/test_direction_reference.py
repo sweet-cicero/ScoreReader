@@ -1242,6 +1242,30 @@ class DirectionReferenceTest(unittest.TestCase):
         heads[85] = [(77, 1)]
         self.assertEqual(_recited_prefix(list(heads), heads, [(123, 63, 80)], 5), 0)
 
+    def test_pitch_of_a_last_whole_note_requires_a_clear_column(self):
+        from bench.direction_reference import _attacks
+
+        def times(x):
+            notes = [(80, 75, 1), (x, 79, 4)]
+            return [n[2] for n in _attacks(notes, [(83, 58, 75)], [], [], 5, False, [], [], targets={})]
+
+        self.assertEqual(times(107), [0, 1])
+        self.assertEqual(times(95), [0])
+
+    def test_first_whole_in_a_measure_can_precede_two_printed_unisons(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(60, 80, 4), (92, 83, 1), (92, 83, 1), (110, 83, 1), (110, 83, 1)]
+        stems = [(95, 65, 83), (89, 83, 101), (113, 65, 83), (107, 83, 101)]
+
+        def times(cue):
+            return [e[2] for e in _attacks(heads, stems, [], [], 5, False, [], [], targets={}, ison_cue=cue)]
+
+        self.assertEqual(times(True), [0, 4, 5])
+        self.assertEqual(times(False), [])
+        heads.pop()
+        self.assertEqual(times(True), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

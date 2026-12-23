@@ -1144,11 +1144,21 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if stems:
                 return
             # A choir can hold one whole note before both voices enter on separate pitches.
-            if split and (i or targets is None or chords is None or rests or blockers
-                          or len(columns) < 3 or any(len(onsets[a]) != 2 for a in columns[1:3])):
+            sole = len(columns) == 1 and targets is not None and chords is not None and not rests and not blockers
+            if split and not sole and (i or targets is None or chords is None or rests or blockers
+                                       or len(columns) < 3 or any(len(onsets[a]) != 2 for a in columns[1:3])):
                 return
-            if len(onsets) > 1 and (i + 1 == len(columns) or columns[i + 1] - x < 7 * space):
-                return
+            if len(columns) > 1:
+                if i + 1 == len(columns):
+                    # The final note can be a whole after a long, distinct syllable.
+                    if targets is None or x - columns[i - 1] < 4.5 * space or rests or blockers:
+                        return
+                elif columns[i + 1] - x < 7 * space:
+                    # A written whole can precede two unison attacks in both parts.
+                    if (not ison_cue or i or len(columns) < 3 or columns[1] - x < 6 * space
+                            or not all(len(onsets[a]) == 2 and onsets[a][0] == onsets[a][1]
+                                       for a in columns[1:3])):
+                        return
             stems = [None]
         elif (len(stems) == 2 and together and not split
               and min(a for a, _, _ in stems) < x < max(a for a, _, _ in stems)):
@@ -1968,14 +1978,31 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     continue
         if not joined and any(d == 2 for _, _, d in notes):
             notes = list(_chant_halves(notes, strokes, space, ison_targets, accidentals))
-        if not split and not joined and any(d == 4 for _, _, d in notes):
-            notes = list(_before_chant(notes, pauses, space, ison_targets))
+        if not joined and any(d == 4 for _, _, d in notes):
+            if not split:
+                notes = list(_before_chant(notes, pauses, space, ison_targets))
+            elif ison_targets is not None and not pauses and not limits:
+                # A divided chant line can return to a single voice after an ison cue.
+                for a, b in zip(notes, notes[1:]):
+                    x, y, duration = a
+                    u, v, value = b
+                    if (duration == 4 and 1.4 * space < u - x < 2 * space
+                            and (value == 2 and abs(y - v) < .1 * space
+                                 or value == 1 and y - v > space and any(
+                                     x < p < u and abs(q - v) < .2 * space for p, q in accidentals))
+                            and any(.3 * space < p - u < .9 * space and abs(q - v) < .3 * space
+                                    for p, _, q in strokes)):
+                        ison_targets[round(x, 2), round(y, 2)] = u
+                        notes.remove(a)
+                        break
         if not joined and not split and ison_targets is not None and accidentals and (diamonds or cues):
             held = [(a, b) for a, b in diamonds if start < a < end]
             held.extend((a, b) for a, b, ch in cues if start < a < end and ch == 'w')
             _ison_positions(held, notes, accidentals, space, ison_targets)
         # On a chant staff the two voices can share a single note near the ison cue.
         ison_cue = not joined and (any(start < x < end for x in breves)
+                                   or any(ch == 'w' and notes and notes[0][2] == 4 and start < x < notes[0][0]
+                                          and notes[0][0] - x < 2 * space for x, _, ch in cues)
                                    or any(start < x < end and ch == 'œ' and any(
                                        abs(u - x) < 0.25 * space and abs(v - y) < 0.1 * space for u, v, _ in notes)
                                        for x, y, ch in cues))
