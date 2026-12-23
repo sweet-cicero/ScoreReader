@@ -1346,6 +1346,19 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(64, 87.5), [])
         self.assertEqual(beats(87, 85), [])
 
+    def test_very_close_seconds_need_two_stems_at_the_ends_of_a_beam(self):
+        from bench.direction_reference import _attacks
+
+        def read(end=86, second=86):
+            notes = [(80, 80, 1), (83, 82.5, 1), (110, 85, 1)]
+            stems = [(83, 62, 80), (second, 63, 82.5), (113, 67, 85)]
+            beams = [(83, 61, end, 64, 2.5)]
+            return [q for _, _, q, _ in _attacks(notes, stems, beams, [], 5, False, [], [])]
+
+        self.assertEqual(read(), [0, .5, 1])
+        self.assertEqual(read(end=87), [])
+        self.assertEqual(read(second=83), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

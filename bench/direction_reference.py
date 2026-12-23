@@ -820,7 +820,7 @@ def _lower_dot(group, columns, onsets, strokes, beams, symbols, space):
 
 def _beamed_neighbors(first, second, onsets, strokes, beams, space):
     """Confirm two close attacks from their separate stems on the same beam."""
-    if second - first < 0.75 * space or not beams:
+    if second - first < 0.5 * space or not beams:
         return False
     stems = []
     for x in (first, second):
@@ -837,6 +837,12 @@ def _beamed_neighbors(first, second, onsets, strokes, beams, space):
     left, right = stems
     if (left[0] > first) != (right[0] > second) or abs(right[0] - left[0] - (second - first)) > 0.18 * space:
         return False
+    if second - first < .75 * space:
+        # Overlapping seconds need separate stems at the two ends of a short beam.
+        if (abs(onsets[first][0][0] - onsets[second][0][0]) > .65 * space
+                or not any(abs(a - left[0]) < .12 * space and abs(c - right[0]) < .12 * space
+                           for a, _, c, _, _ in beams)):
+            return False
     end = 1 if left[0] > first else 2
     return any(a - 1 <= left[0] < right[0] <= c + 1 and 0.35 * space <= h <= 0.65 * space
                and all(b - 1 <= s[end] <= d + 1 for s in stems) for a, b, c, d, h in beams)

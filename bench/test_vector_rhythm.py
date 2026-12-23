@@ -44,6 +44,22 @@ def _triplet(*, beam=True, number=True, extra=False):
     return vector._read([_staff()], signs, [], lines, shapes, words, '', other_marks=marks)
 
 
+def test_overlapping_seconds_with_a_short_beam():
+    def count(end, stem=110):
+        notes = []
+        for x, y, place, edge in [(100, 92, 0, 107), (103, 95, -1, stem)]:
+            head = dict(stems=[dict(x=edge, direction='up', end=71)])
+            notes.append(dict(x=x, place=place, length=Fraction(1, 2), head=head))
+        measure = [notes]
+        beam = dict(points=[(107, 70), (end, 70), (end, 73), (107, 73)])
+        vector._split_short_beams(measure, [beam], 6)
+        return len(measure)
+
+    assert count(110) == 2
+    assert count(110, stem=107) == 1
+    assert count(130) == 1
+
+
 def test_encore_triplet_with_music_font_number():
     score = _triplet(number='encore')
     assert [n['length'] for n in score['parts'][0][0]['notes']] == [Fraction(1, 3)] * 3 + [1]

@@ -4053,6 +4053,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             silent = [] if tacet else _measure_rests(whole_rests.get(index, []), own, bars[index], halves)
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
             for measure in plan:
+                if width == 1:
+                    _split_short_beams(measure, shapes, gap)
                 _recited_halves(measure, gap)
             _shared_dot(plan, dot_sources)
             _displaced_wholes(plan, gap)
@@ -4393,14 +4395,15 @@ def _read(staves, signs, level, upright, shapes, words, title,
     return res_out
 
 
-def _triplet_group(stems, shapes, flags, gap):
-    """Require one common beam or a separate flag on each stem."""
-    left, _, right = stems
+def _common_beam(stems, shapes, gap):
+    """Check all stem tips against the ends and thickness of one beam."""
+    left, right = stems[0], stems[-1]
+    tolerance = (.15 if len(stems) == 2 else .35) * gap
     for shape in shapes:
         if shape.get('bow') or not shape['points']:
             continue
         points = shape['points']
-        if abs(min(points)[0] - left['x']) > 0.35 * gap or abs(max(points)[0] - right['x']) > 0.35 * gap:
+        if abs(min(points)[0] - left['x']) > tolerance or abs(max(points)[0] - right['x']) > tolerance:
             continue
         for stem in stems:
             span = _at(points, stem['x'])
@@ -4410,6 +4413,29 @@ def _triplet_group(stems, shapes, flags, gap):
                 break
         else:
             return True
+    return False
+
+
+def _split_short_beams(measure, shapes, gap):
+    """Separate two overlapping eighth notes when a short beam connects their stems."""
+    for i in range(len(measure) - 1, -1, -1):
+        column = measure[i]
+        if len(column) != 2 or any(n.get('rest') or n['length'] != Fraction(1, 2)
+                                   or len(n['head']['stems']) != 1 for n in column):
+            continue
+        first, second = column
+        if abs(first['place'] - second['place']) != 1 or not .5 * gap <= second['x'] - first['x'] < .9 * gap:
+            continue
+        left, right = (n['head']['stems'][0] for n in column)
+        if (left['direction'] == right['direction'] and right['x'] - left['x'] > .4 * gap
+                and _common_beam([left, right], shapes, gap)):
+            measure[i:i + 1] = [[first], [second]]
+
+
+def _triplet_group(stems, shapes, flags, gap):
+    """Require one common beam or a separate flag on each stem."""
+    if _common_beam(stems, shapes, gap):
+        return True
     # Finale draws brackets over three separate eighth notes. The stems can extend past the flags.
     return all(any(sign['kind'] == 'flag ' + stem['direction'] + ' 1'
                    and abs(sign['x'] - stem['x']) <= FLAG_NEAR[0] * gap
