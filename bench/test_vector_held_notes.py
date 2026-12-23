@@ -9,6 +9,18 @@ def _event(x, pitch, stem, *, lyric=None, whole=False, breve=False, voice=1):
                 head=dict(hollow=whole or breve, whole=whole or breve, breve=breve, lyric=lyric))
 
 
+def test_short_stem_near_a_ledger_line():
+    head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
+    down = dict(x=60.4, top=101, bottom=109)
+    up = dict(x=67.6, top=91, bottom=99)
+    assert vector._short_half_stem(head, down)
+    assert vector._short_half_stem(dict(head, place=7), up)
+    for changed in (dict(head, whole=True), dict(head, hollow=False), dict(head, place=-4)):
+        assert not vector._short_half_stem(changed, down)
+    for stroke in (dict(down, bottom=106), dict(down, top=97), dict(down, x=68)):
+        assert not vector._short_half_stem(head, stroke)
+
+
 def test_slashed_half_before_a_chant():
     def note(x, size, hollow, whole):
         return dict(cx=x, cy=105, staff=0, gap=5, encore=True, small=size, hollow=hollow, whole=whole,

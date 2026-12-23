@@ -3282,6 +3282,16 @@ def _encore_pitch_cues(heads, signs, bars):
             yield cue
 
 
+def _short_half_stem(head, stem):
+    """Check the edge of a half note when the stem stops near a lyric or ledger line."""
+    gap = head['gap']
+    if (not head['hollow'] or head['whole'] or abs(head['place']) < 6
+            or stem['bottom'] - stem['top'] < 1.2 * gap):
+        return False
+    return ((abs(stem['x'] - head['x0']) < 0.15 * gap and abs(stem['top'] - head['cy']) < 0.25 * gap)
+            or (abs(stem['x'] - head['x1']) < 0.15 * gap and abs(stem['bottom'] - head['cy']) < 0.25 * gap))
+
+
 def _grace_stems(heads, flags, stems, anchors, staff_norm_sz):
     """Separate a small flag and its stem from a nearby beam."""
     small = {}
@@ -3540,7 +3550,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if (grace is not None and head is not grace) or (grace is None and id(head) in grace_ids):
                 continue
             gap = head['gap']
-            if head['whole'] or stem['bottom'] - stem['top'] < STEM_LEAST * gap:
+            if head['whole'] or (stem['bottom'] - stem['top'] < STEM_LEAST * gap
+                                 and not _short_half_stem(head, stem)):
                 continue
             # A stem that passes a head holds it on either side. A stem that ends at a head stands at the head's
             # right edge and goes up, or at its left edge and goes down. Some fonts (e.g. Sibelius Opus) pad the

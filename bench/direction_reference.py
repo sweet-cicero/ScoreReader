@@ -706,6 +706,19 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                       # Two opposing stems can leave a short stem at the edge of the staff.
                       or (len(group) == 2 and top is not None and c - b >= 1.5 * space
                           and (b < top - 2 * space if a > x else c > top + 6 * space)))]
+        # A short outer stem can stop near ledger lines or text. Require a long stem on the other head.
+        if (split and len(group) == 2 and len(stems) == 1 and top is not None
+                and all(length in (1, 2) for _, length in group)
+                and group[1][0] - group[0][0] > 0.75 * space):
+            side = -1 if stems[0][0] > x else 1
+            contact = group[-1 if side < 0 else 0][0]
+            short = [(a, b, c) for a, b, c in strokes
+                     if 0.4 * space < (a - x) * side < 0.72 * space
+                     and 1.25 * space < c - b <= 2 * space
+                     and abs((c if side > 0 else b) - contact) < 0.2 * space
+                     and (b < top - 1.8 * space if side > 0 else c > top + 5.8 * space)]
+            if len(short) == 1:
+                stems.extend(short)
         # Two parts can print the same chant head on one stem.
         if not split and len(group) == 2 and group[0] == group[1] and len(stems) == 1:
             group = group[:1]

@@ -66,6 +66,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats([large[0], *self.spans[2:]]), [])
         self.assertEqual(beats([dict(s, size=26) for s in large]), [])
 
+    def test_a_short_outer_stem_opposite_a_long_stem(self):
+        from bench.direction_reference import _attacks
+
+        def beats(x, length, upper):
+            heads = [(80, 60, 2), (80, 82.5, 2), (110, 75, 1), (110, 90, 1)]
+            lines = [(x, 59.5 - length, 59.5), (113, 58, 75), (107, 90, 106)]
+            if upper:
+                lines.append((77, 83, 100))
+            return list(_attacks(heads, lines, [], [], 5, True, [], [], top=70))
+
+        self.assertEqual([r[2] for r in beats(83, 7, True)], [0, 2])
+        self.assertFalse(beats(83, 5, True))
+        self.assertFalse(beats(81, 7, True))
+        self.assertFalse(beats(83, 7, False))
+
     def test_short_stem_with_an_offset_flag_in_encore(self):
         from bench.direction_reference import _events, _staves
 
