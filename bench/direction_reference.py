@@ -1405,6 +1405,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     full_breves.append((center, y))
             elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
                 heads.append((center, y, _NOTES[ch]))
+            elif (font == 'Petrucci' and kind == 'head' and abs(width - 0.406) < 0.002
+                  and abs(size / space - normal) < 0.2):
+                # The subset keeps the width of the whole note when it changes the character code.
+                heads.append((center, y, 4))
             elif (font == 'Petrucci' and ch not in _NOTES and kind == 'head' and 0.28 < width < 0.30
                   and abs(size / space - normal) < 0.2):
                 # A remapped quarter note and a half note have equal widths.

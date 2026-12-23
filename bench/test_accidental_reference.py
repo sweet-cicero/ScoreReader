@@ -522,6 +522,25 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual([e[3] for e in _events(spans, staff, 0)], [0])
         self.assertFalse(list(_events(spans, staff, 0, band=(56, 105))))
 
+    def test_remapped_petrucci_whole_notes_between_chords(self):
+        from bench.test_direction_reference import _line
+
+        def read(width, stem=False):
+            spans = [*self.spans, symbol('œ', 80, 90, 20), symbol('œ', 140, 90, 20)]
+            paths = self.paths + [_line(77, 90, 77, 106), _line(137, 90, 137, 106)]
+            for y in (80, 90):
+                box = (110 - width / 2, y - 8, 110 + width / 2, y)
+                spans.append(dict(font='Petrucci', size=20, chars=[(36, 6, (box[0], y), box)]))
+            if stem:
+                paths.append(_line(113, 63, 113, 80))
+            mark = dict(self.flat, clef_pitch='G4', clef_y=85)
+            add_timing([mark], spans, paths)
+            return mark.get('onset')
+
+        self.assertEqual(read(8.12), 5)
+        self.assertIsNone(read(8.12, True))
+        self.assertIsNone(read(5.84))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
