@@ -907,6 +907,56 @@ def _tilted_bars(strokes, heads, bars, i, upper, lower):
         bars[i + 1].append(y)
 
 
+def _shifted_bars(strokes, heads, bars, i, upper, lower):
+    """Use matching barlines to measure the horizontal shift between two handwritten staves."""
+    space = upper['space']
+    if min(len(bars[i]), len(bars[i + 1])) < 3 or abs(lower['space'] - space) > .08 * space:
+        return
+    if not any(n['staff'] in (i, i + 1) and n.get('sign') is not None for n in heads):
+        return
+    pairs = [(x, y) for x in bars[i] for y in bars[i + 1] if .4 * space < abs(x - y) < 1.3 * space]
+    if len(pairs) < 3:
+        return
+    xs, ys = np.asarray(pairs).T
+    if (np.ptp(xs) < 20 * space or np.ptp(xs - ys) > .55 * space
+            or min(np.diff(sorted(xs))) < 4 * space):
+        return
+    scale, shift = np.polyfit(xs, ys, 1)
+    if abs(scale - 1) > .025 or np.max(abs(xs * scale + shift - ys)) > .2 * space:
+        return
+
+    def candidates(staff, j):
+        top, bottom = staff['rows'][::4]
+        notes = [n for n in heads if n['staff'] == j]
+        for stroke in strokes:
+            x = stroke['x']
+            if (not stroke.get('slim') or stroke.get('width', space) > .25 * space
+                    or abs(stroke['y0'] - top) > .25 * space or abs(stroke['y1'] - bottom) > .25 * space
+                    or not any(n['cx'] < x for n in notes) or not any(n['cx'] > x for n in notes)
+                    or any(abs(n['cx'] - x) < .6 * space for n in notes)):
+                continue
+            used = [n for n in notes if any(abs(s['x'] - x) < .45 * space for s in n.get('stems', ()))]
+            if used:
+                # The reader can use the bar as a down stem for the first note to its right.
+                if (len(used) != 1 or not used[0].get('from_handdet')
+                        or not .6 * space < used[0]['cx'] - x < space
+                        or not any(s['direction'] == 'down' for s in used[0]['stems'])
+                        or not any(abs(x - y) < 1.3 * space for y in (bars[i] if j != i else bars[i + 1]))
+                        or not any(1.8 * space < s['x'] - x < 2.6 * space and abs(s['y1'] - top) < .3 * space
+                                   and 1.5 * space < top - s['y0'] < 3 * space for s in strokes)):
+                    continue
+            yield x
+
+    for x in candidates(upper, i):
+        for y in candidates(lower, i + 1):
+            if abs(x * scale + shift - y) > .22 * space:
+                continue
+            for j, cx in ((i, x), (i + 1, y)):
+                if all(abs(cx - edge) > 4 * space for edge in bars[j]):
+                    bars[j].append(float(cx))
+                    bars[j].sort()
+
+
 def _connected_bars(layers, heads, bars):
     """Find a faded barline that connects two staves just before an accidental."""
     bare = layers.get('bare')
@@ -921,6 +971,7 @@ def _connected_bars(layers, heads, bars):
         start, bottom = map(round, lower['rows'][::4])
         if space < 10 or top < 0 or base >= start or bottom >= len(bare):
             continue
+        _shifted_bars(layers['strokes'], heads, bars, i, upper, lower)
         signed = [n['cx'] for n in heads if n['staff'] == i and n.get('sign') is not None]
         if not signed:
             continue

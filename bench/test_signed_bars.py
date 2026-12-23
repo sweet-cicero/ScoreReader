@@ -20,6 +20,34 @@ def test_keep_the_bar_before_an_ison_on_the_melody_pitch():
     assert edges[0] == [120, 280]
 
 
+def test_partial_barlines_on_shifted_staves():
+    def stroke(x, y):
+        return dict(x=x, slim=True, width=4, y0=y, y1=y + 80)
+
+    ink = np.zeros((410, 840), np.uint8)
+    staves = [dict(rows=list(range(y, y + 81, 20)), space=20, system=0) for y in (40, 280)]
+    notes = [dict(staff=i, cx=x) for i in (0, 1) for x in (44, 176, 422, 730)]
+    notes[-2]['sign'] = -1
+    strokes = [stroke(142, 40), stroke(122, 280), stroke(490, 40), stroke(474, 280)]
+
+    def read(lines, heads=notes):
+        edges = {0: [280, 490, 590, 700], 1: [262, 575, 686]}
+        layers = dict(ink=ink, bare=ink, strokes=lines, staves=staves, _handwritten_page=True)
+        restore_signed_bars(layers, heads, edges)
+        return edges
+
+    assert read(strokes) == {0: [142, 280, 490, 590, 700], 1: [122, 262, 474, 575, 686]}
+    assert read(strokes[:-1])[1] == [122, 262, 575, 686]
+    for change in (dict(x=465), dict(y0=310), dict(width=10)):
+        assert read(strokes[:-1] + [dict(strokes[-1], **change)])[1] == [122, 262, 575, 686]
+    extra = dict(staff=1, cx=454, stems=[dict(x=472)])
+    assert read(strokes, notes + [extra])[1] == [122, 262, 575, 686]
+    near = dict(staff=1, cx=488, stems=[dict(x=474, direction='down')], from_handdet=True)
+    assert read(strokes, notes + [near])[1] == [122, 262, 575, 686]
+    short = dict(x=518, y0=238, y1=279)
+    assert read(strokes + [short], notes + [near])[1] == [122, 262, 474, 575, 686]
+
+
 def test_faded_bars_on_two_tilted_staves():
     from scorereader.scan_barlines import _tilted_bars
 
