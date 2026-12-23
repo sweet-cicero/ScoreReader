@@ -675,6 +675,29 @@ def joining_lines(layers: dict, staff: dict, first: float, last: float) -> list[
     return found
 
 
+def _double_bar_clef(ink, staff, start, width):
+    """Find the right edge of a double bar that touches a treble clef."""
+    space = staff['space']
+    top, bottom = round(staff['rows'][0]), round(staff['rows'][4])
+    pad = round(0.75 * space)
+    if (space < 10 or not 4.5 * space < width < 6.5 * space or top < pad
+            or bottom + pad >= len(ink) or start < 0 or start + width > ink.shape[1]):
+        return None
+    strip = ink[:, start:start + width]
+    full = strip[top:bottom + 1].mean(axis=0) > 0.85
+    outside = ((strip[top - pad:top].mean(axis=0) > 0.8)
+               & (strip[bottom + 1:bottom + pad + 1].mean(axis=0) > 0.8))
+    # Both short strokes stop at the staff. The clef crosses both outer lines.
+    opening = np.flatnonzero((full & ~outside)[:round(1.3 * space)])
+    long = np.flatnonzero(full & outside)
+    if (len(opening) >= 4 and 0.4 * space < opening[-1] - opening[0] < 1.1 * space
+            and np.max(np.diff(opening)) > 0.2 * space and len(long) >= 2
+            and 3.4 * space < long[0] and long[-1] - long[0] < 0.5 * space
+            and 0.7 * space < width - long[-1] < 1.8 * space):
+        return start + int(opening[-1])
+    return None
+
+
 def clef_shape(layers: dict, staff: dict, joining: list | None = None) -> dict:
     """The clef of a staff from its shape: {'clef': 'G', 'F' or None, 'x0', 'x1', 'over', 'under', 'wide'}. The clef
     is the first high mark that touches the staff, after the line that opens the system; `over` and `under` say how
@@ -751,7 +774,13 @@ def clef_shape(layers: dict, staff: dict, joining: list | None = None) -> dict:
     x, y, wide, high, clef, over, under = best
     # Where the staff begins: at the line that opens the system, when the clef stands right after one.
     left = [end for _, begin, end in opening if 0 <= x0 + x - end <= OPENING * space] if OPENING else []
-    return {'clef': clef, 'x0': float(x0 + x), 'x1': float(x0 + x + min(wide, 3.4 * space)), 'over': over, 'under': under,
+    width = min(wide, 3.4 * space)
+    if clef == 'G' and min(over, under) > 1.1:
+        edge = _double_bar_clef(layers['ink'], staff, x0 + x, wide)
+        if edge is not None:
+            left.append(edge)
+            width = wide
+    return {'clef': clef, 'x0': float(x0 + x), 'x1': float(x0 + x + width), 'over': over, 'under': under,
             'wide': wide / space, 'left': float(max(left)) if left else float(staff['x0'])}
 
 

@@ -6,6 +6,21 @@ from scorereader import starts
 
 
 class SectionClefTest(unittest.TestCase):
+    def test_a_double_bar_can_touch_a_treble_clef(self):
+        import numpy as np
+
+        staff = dict(space=20, rows=list(range(60, 141, 20)))
+        ink = np.zeros((210, 210), np.uint8)
+        ink[60:141, 24:28] = 1
+        ink[60:141, 35:39] = 1
+        ink[22:184, 98:103] = 1
+        self.assertEqual(starts._double_bar_clef(ink, staff, 20, 108), 38)
+        ink[:60, 98:103] = 0
+        self.assertIsNone(starts._double_bar_clef(ink, staff, 20, 108))
+        ink[22:60, 98:103] = 1
+        ink[:, 35:39] = 0
+        self.assertIsNone(starts._double_bar_clef(ink, staff, 20, 108))
+
     def shapes(self, pattern):
         return [dict(clef='F' if c == 'F' else 'G', over=0.1 if c == 'F' else 0.9,
                      under={'G': 1.3, 'T': 2.3, 'F': -0.9}[c], wide=2.3, eight=c == 'T',
