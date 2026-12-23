@@ -25,6 +25,17 @@ class TickBarsTest(unittest.TestCase):
         for name in ('ink', 'bare'):
             self.layers[name][y:y + 41 + extra, x:x + 2] = 1
 
+    def test_short_barline_with_a_rough_edge(self):
+        for i in (0, 1):
+            self.short(i, 217)
+            self.short(i, 357)
+        # One edge has extra ink. The two central columns are continuous.
+        for name in ('ink', 'bare'):
+            self.layers[name][218:225, 219] = 1
+            self.layers[name][218:225, 359] = 1
+            self.layers[name][235, 357] = 0
+        self.assertEqual(bar_lines(self.layers, []), {0: [217.5], 1: [217.5]})
+
     def test_paired_strokes_to_the_middle_line(self):
         for i in (0, 1):
             self.short(i, 217 + i)

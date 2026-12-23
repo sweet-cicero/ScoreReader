@@ -28,7 +28,14 @@ def add_ticks(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> 
                 style = 'tick_barlines'
             # Staff removal can erase the ends of a thick stroke at both staff lines.
             elif (-0.12 * space < start < 0.24 * space
-                  and 1.76 * space < start + h - 1 < 2.12 * space and area >= 0.85 * w * h):
+                  and 1.76 * space < start + h - 1 < 2.12 * space):
+                if area < 0.85 * w * h:
+                    # Ignore one rough edge if at least two columns span the full stroke.
+                    solid = bare[y0 + b:y0 + b + h, a:a + w].all(axis=0)
+                    if w < 3 or solid.sum() != w - 1 or (solid[0] and solid[-1]):
+                        continue
+                    a += int(not solid[0])
+                    w -= 1
                 style = 'short_barlines'
             else:
                 continue
