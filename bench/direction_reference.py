@@ -1420,18 +1420,18 @@ def _upper_cue(note, full, strokes, space, chords):
     return True
 
 
-def _above_whole_rest(notes, strokes, x, y, start, end, space):
-    """Confirm one melody above the whole rest of a silent lower voice."""
+def _solo_with_rest(notes, strokes, x, y, start, end, space, *, lower=False):
+    """Check that every head and stem belongs to the same part beside a whole rest."""
     if not 0.32 < (x - start) / (end - start) < 0.68 or len(notes) < 2:
         return False
     previous = None
     for u, v, duration in notes:
-        if (duration not in (1, 2) or v > y - space
+        if (duration not in (1, 2) or (v < y + .42 * space if lower else v > y - space)
                 or previous is not None and u - previous < 1.5 * space):
             return False
         stems = [a for a, b, c in strokes if 0.3 * space < abs(a - u) < 0.9 * space
                  and 2 * space < c - b < 5 * space and abs((c if a > u else b) - v) < 0.32 * space]
-        if len(stems) != 1 or stems[0] < u:
+        if len(stems) != 1 or (stems[0] < u) != lower:
             return False
         previous = u
     return True
@@ -1618,7 +1618,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     center = edge + 0.6 * space
                     y = (start if sign > 0 else end) + sign * space
                 symbols.append((center, y, sign))
-            elif (ch == '∑' and font in ('Maestro', 'Petrucci') and abs(size / space - 4) < 0.12
+            elif (ch == '∑' and font in ('Maestro', 'Petrucci', 'EngraverFontSet') and abs(size / space - 4) < 0.12
                   and abs(width - (0.319 if font == 'Maestro' else 0.296)) < 0.002
                   and top - space <= y <= bottom + 1.5 * space):
                 whole_rests.append((center, y))
@@ -1732,10 +1732,22 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 limits.append(x)
             elif joined or split or not _chant_cue(x, y, code, notes, space):
                 limits.append(x)
-        if (joined and len(limits) == 1 and chord_targets is not None and not threes
-                and any(x == limits[0] and _above_whole_rest(notes, strokes, x, y, start, end, space)
-                        for x, y in whole_rests)):
-            limits.clear()
+        lower_solo = False
+        # A measure number before the first note cannot mark a triplet in the melody.
+        if (joined and len(limits) == 1 and chord_targets is not None and notes
+                and not any(notes[0][0] <= a <= notes[-1][0] for a, _ in threes)):
+            for x, y in whole_rests:
+                if x != limits[0]:
+                    continue
+                if _solo_with_rest(notes, strokes, x, y, start, end, space):
+                    limits.clear()
+                    break
+                if _solo_with_rest(notes, strokes, x, y, start, end, space, lower=True):
+                    lower_solo = True
+                    limits.clear()
+                    for a, b, _ in notes:
+                        chord_targets[round(a, 2), round(b, 2)] = 2
+                    break
         if joined and not split and chord_targets is not None and not limits and not threes:
             held = [(x, y) for x, y in full_breves if start < x < end]
             if (held and len(held) == sum(start < x < end for x in breves)
@@ -1896,7 +1908,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                                        abs(u - x) < 0.25 * space and abs(v - y) < 0.1 * space for u, v, _ in notes)
                                        for x, y, ch in cues))
         for x, y, onset, count in _attacks(
-                notes, strokes, beams, limits, space, split, pauses, signs, threes, lower_targets,
+                notes, strokes, beams, limits, space, split and not lower_solo, pauses, signs, threes, lower_targets,
                 top=top, chords=chord_targets, ison_cue=ison_cue):
             yield x, y, bar, onset, start, count
 

@@ -82,13 +82,13 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertFalse(beats(83, 7, False))
 
     def test_silent_lower_voice_below_a_melody(self):
-        from bench.direction_reference import _above_whole_rest
+        from bench.direction_reference import _solo_with_rest
 
         notes = [(80, 65, 2), (110, 70, 1)]
         strokes = [(83, 49, 65), (113, 54, 70)]
 
         def solo(x=95, y=80):
-            return _above_whole_rest(notes, strokes, x, y, 60, 130, 5)
+            return _solo_with_rest(notes, strokes, x, y, 60, 130, 5)
 
         self.assertTrue(solo())
         self.assertFalse(solo(x=65))
@@ -1154,6 +1154,24 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times(rest(95, 65), rest(95, 95)), [3.5])
         self.assertEqual(times(rest(95, 65)), [])
         self.assertEqual(times(rest(95, 65), rest(98, 95)), [])
+
+    def test_lower_voice_can_sing_under_a_centered_whole_rest(self):
+        from bench.direction_reference import _solo_with_rest
+
+        notes = [(78, 84, 1), (100, 82.5, 1), (122, 86, 2)]
+        stems = [(75, 84, 100), (97, 82.5, 98), (119, 86, 101)]
+
+        def below(x=98, y=80):
+            return _solo_with_rest(notes, stems, x, y, 60, 145, 5, lower=True)
+
+        self.assertTrue(below())
+        self.assertFalse(below(x=66))
+        self.assertFalse(below(y=82))
+        stems.append((103, 67, 82.5))
+        self.assertFalse(below())
+        stems.pop()
+        stems[0] = (81, 70, 84)
+        self.assertFalse(below())
 
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
