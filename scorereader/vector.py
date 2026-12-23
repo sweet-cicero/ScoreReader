@@ -2795,8 +2795,12 @@ def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, cente
     if unison or len({n['voice'] for n in notes}) == 1:
         # In one melody a short centered rest can separate phrases or complete a bar.
         first = min(n['x'] for n in notes)
+        # A half rest can separate a shared half note from the next phrase.
+        shared = unison and any(n['voice'] == 2 and not n['onset'] and n['length'] == 2 for n in notes)
+        following = min((n['x'] for n in notes if n['onset'] == 2), default=first)
         rests = {**rests, **{x: d for x, d in centered.items()
-                            if x + space < first or (d <= 1 and x > first + space)}}
+                            if x + space < first or (d <= 1 and x > first + space)
+                            or (shared and d == 2 and first + 3 * space < x < following - 3 * space)}}
     else:
         # The two voices can share the opening head or sing together after a solo entry.
         entry = [n for n in notes if not n['onset']]

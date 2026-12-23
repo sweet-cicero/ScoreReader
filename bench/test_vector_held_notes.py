@@ -55,6 +55,20 @@ def test_recited_halves_retain_their_shape_and_duration_beside_a_whole_note():
     assert read(95, None) == [4, 1, 4]
 
 
+def test_half_rest_between_a_shared_half_and_the_next_phrase():
+    def read(x, duplicate=True):
+        first = dict(_event(80, -5, 83), onset=0, length=2)
+        bar = [first, dict(_event(140, -1, 143), onset=2), dict(_event(165, 0, 168), onset=3)]
+        if duplicate:
+            bar.insert(1, dict(first, voice=2))
+        rests = vector._melody_rests(bar, [65, 185], {}, {x: 2}, 5)
+        return [r['onset'] for r in rests], bar[-1]['onset']
+
+    assert read(110) == ([2], 5)
+    assert read(85) == ([], 3)
+    assert read(110, False) == ([], 3)
+
+
 def test_short_stem_near_a_ledger_line():
     head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
     down = dict(x=60.4, top=101, bottom=109)

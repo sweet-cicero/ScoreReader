@@ -1073,9 +1073,13 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                      and (b < top - 1.8 * space if side > 0 else c > top + 5.8 * space)]
             if len(short) == 1:
                 stems.extend(short)
-        # Two parts can print the same chant head on one stem.
-        if not split and len(group) == 2 and group[0] == group[1] and len(stems) == 1:
+        # A chant can print one head for each part at the same pitch.
+        if (not split and len(group) == 2 and len(stems) == 1 and group[0][1] == group[1][1]
+                and abs(group[0][0] - group[1][0]) < .01 * space):
             group = group[:1]
+        elif (not split and len(group) == 3 and group[0] == group[1] == group[2] and group[0][1] == 2
+              and len(stems) == 2 and min(s[0] for s in stems) < x < max(s[0] for s in stems)):
+            group = group[:2]
         octave = _lower_octave(x, group, strokes, space)
         separate = None
         divided = None

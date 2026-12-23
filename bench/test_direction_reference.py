@@ -1503,6 +1503,19 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(len(_grace_symbols(spans, 70, 5, [(103.5, 70, 79.8)])), 2)
         self.assertFalse(_grace_symbols(spans, 70, 5, [(100, 80, 90)]))
 
+    def test_shared_chant_heads_with_one_or_two_stems(self):
+        from bench.direction_reference import _attacks
+
+        def read(heads, stems):
+            return [e[2] for e in _attacks(heads + [(135, 75, 1)], stems + [(138, 58, 75)],
+                                            [], [], 5, False, [(108, 2)], [])]
+
+        self.assertEqual(read([(80, 85, 1), (80, 85.001, 1)], [(83, 68, 85)]), [0, 3])
+        self.assertEqual(read([(80, 85, 1), (80, 87.5, 1)], [(83, 68, 85)]), [])
+        halves = [(80, 85, 2)] * 3
+        self.assertEqual(read(halves, [(83, 68, 85), (77, 85, 97)]), [0, 4])
+        self.assertEqual(read(halves, [(83, 68, 85)]), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
