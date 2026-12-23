@@ -87,26 +87,32 @@ def _half_upstems(bare: np.ndarray, heads: list[dict], staves: list[dict]) -> No
             high['tails'] = {'up': 0}
 
 
-def _repeated_quarters(row: list[dict], space: float):
-    """Find downstem pairs that have separate stems elsewhere on this staff."""
+def _repeated_quarters(row: list[dict], space: float, signed: bool = False):
+    """Check for repeated quarter notes or a chord with an accidental in the upper voice."""
     pairs = [sorted(col, key=lambda h: h['cy']) for col in _columns(row, space)
              if len(col) == 2 and all(len(h['stems']) == 1 for h in col)]
     split = {(round(high['place']), round(low['place'])) for high, low in pairs
              if high['stems'][0]['direction'] == 'up' and low['stems'][0]['direction'] == 'down'}
     for high, low in pairs:
-        if ((round(high['place']), round(low['place'])) in split
-                and all(not h['hollow'] and not h.get('dot') and not any(h['tails'].values())
-                        and h['stems'][0]['direction'] == 'down' for h in (high, low))):
+        pitches = round(high['place']), round(low['place'])
+        if signed:
+            if (high.get('sign') is None or not high.get('from_handdet') or pitches[0] - pitches[1] != 2
+                    or not any(a - b == 2 for a, b in split)):
+                continue
+        elif pitches not in split:
+            continue
+        if all(not h['hollow'] and not h.get('dot') and not any(h['tails'].values())
+               and h['stems'][0]['direction'] == 'down' for h in (high, low)):
             yield high, low
 
 
-def _opposed_quarters(layers: dict, row: list[dict], bars: list[float], space: float) -> None:
+def _opposed_quarters(layers: dict, row: list[dict], bars: list[float], space: float, *, signed=False) -> None:
     """Check both strokes before assigning a separate stem to the upper quarter note."""
     strokes = layers['strokes']
-    for high, low in _repeated_quarters(row, space):
+    for high, low in _repeated_quarters(row, space, signed):
         # Both heads took the lower stem. Its stroke starts at the lower head.
         a, b = high['stems'][0], low['stems'][0]
-        if (low['cy'] - high['cy'] < 1.2 * space
+        if (low['cy'] - high['cy'] < (.8 if signed else 1.2) * space
                 or a.get('x') is None or b.get('x') is None or abs(a['x'] - b['x']) > 0.2 * space
                 or not any(s['slim'] and abs(s['x'] - b['x']) < 0.2 * space
                            and abs(s['y0'] - low['cy']) < 0.45 * space
@@ -680,6 +686,8 @@ def recover(layers: dict, heads: list[dict], bars: dict, rests: list[dict] | Non
         top, bottom = staff, staves[i + 1]
         if space < 8:
             continue
+        if layers.get('strokes') and layers.get('bare') is not None:
+            _opposed_quarters(layers, [h for h in heads if h['staff'] == i], bars.get(i, []), space, signed=True)
         if final := _closing_unisons(layers, heads, bars, i):
             added.append(final)
         edges = [[s['x0']] + [x for x in sorted(bars.get(j, ())) if s['x0'] + 2 * space < x < s['x1'] - space] + [s['x1']]

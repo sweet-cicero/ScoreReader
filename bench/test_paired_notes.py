@@ -194,6 +194,23 @@ class PairedNotesTests(unittest.TestCase):
         row[3]['stems'][0].update(x=190, end=159)
         return row
 
+    def test_accidental_on_the_upper_note_of_a_third(self):
+        for case in ('third', 'no sign', 'barline', 'no other third'):
+            with self.subTest(case=case):
+                row = self.repeated_quarters()
+                row[1].update(place=-2, cy=120)
+                row[3].update(place=-2, cy=120)
+                row[2].update(sign=1, from_handdet=True)
+                self.layers['strokes'][1].update(y0=120)
+                if case == 'no sign':
+                    row[2]['sign'] = None
+                if case == 'no other third':
+                    row[1]['place'] = -4
+                edges = [213] if case == 'barline' else [240]
+                paired_notes._opposed_quarters(self.layers, row, edges, 20, signed=True)
+                self.assertEqual(row[2]['stems'][0]['direction'], 'up' if case == 'third' else 'down')
+                self.assertEqual(row[3]['stems'][0]['direction'], 'down')
+
     def test_upper_stem_on_repeated_quarters(self):
         from scorereader.markings import scan_holds
         from scorereader.music import staff_columns
