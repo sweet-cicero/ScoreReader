@@ -842,6 +842,29 @@ def _beamed_neighbors(first, second, onsets, strokes, beams, space):
                and all(b - 1 <= s[end] <= d + 1 for s in stems) for a, b, c, d, h in beams)
 
 
+def _recited_prefix(columns, onsets, strokes, space):
+    """Count a row of separated chant heads before the first stem."""
+    stop = 0
+    for i, x in enumerate(columns):
+        if (len(onsets[x]) != 1 or onsets[x][0][1] not in (1, 2, 4, 8)
+                or i and x - columns[i - 1] < 2.5 * space):
+            break
+        y = onsets[x][0][0]
+        if any(abs(a - x) < space and c - b > space and b - .5 * space < y < c + .5 * space
+               for a, b, c in strokes):
+            break
+        stop += 1
+    # Two repeated black heads can precede a stemmed quarter on the same pitch.
+    if stop == 2 and len(columns) >= 3:
+        first, second, third = columns[:3]
+        if (onsets[first] == onsets[second] == onsets[third] and onsets[first][0][1] == 1
+                and second - first > 4 * space and abs(third - second - (second - first)) < .2 * space):
+            return stop
+    if stop >= 3 and any(onsets[u][0][1] == 1 for u in columns[:stop]):
+        return stop
+    return 0
+
+
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None, *, top=None,
              chords=None, ison_cue=False, positioned=()):
     """Track both voices. Assign marks only where the two voices start together."""
@@ -919,6 +942,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     if triplets:
         onset = Fraction(onset)
     next_onsets = [onset, onset]
+    recited = 0
+    if targets is not None and chords is not None and not rests and not positioned and not offset:
+        recited = _recited_prefix(columns, onsets, strokes, space)
     unisons = None
     shared_stems = None
     for i, (x, group) in enumerate(onsets.items()):
@@ -1037,7 +1063,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             next_onsets[1 if above else 0] += duration
         together = next_onsets[0] == next_onsets[1]
         common = False
-        if held_below_rest:
+        if i < recited:
+            if stems or not together:
+                return
+            stems = [None]
+        elif held_below_rest:
             voice = 1
             stems = [None]
         elif x in offset:

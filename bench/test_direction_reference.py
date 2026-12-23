@@ -1221,6 +1221,27 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times((80, 65, 1)), ([], {}))
         self.assertEqual(times((80, 95, 2)), ([], {}))
 
+    def test_recited_passage_keeps_the_printed_head_values_before_a_sung_note(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(55, 77, 4), (86, 80, 1), (110, 75, 2), (140, 83, 1)]
+        stems = [(143, 65, 83)]
+
+        def read(notes, lines):
+            return [e[2] for e in _attacks(notes, lines, [], [], 5, True, [], [], targets={}, chords={})]
+
+        self.assertEqual(read(heads, stems), [0, 4, 5, 7])
+        self.assertEqual(read(heads[1:], stems), [])
+        self.assertEqual(read(heads, stems + [(89, 62, 80)]), [])
+
+    def test_two_repeated_black_heads_before_the_first_stem(self):
+        from bench.direction_reference import _recited_prefix
+
+        heads = {x: [(80, 1)] for x in (50, 85, 120)}
+        self.assertEqual(_recited_prefix(list(heads), heads, [(123, 63, 80)], 5), 2)
+        heads[85] = [(77, 1)]
+        self.assertEqual(_recited_prefix(list(heads), heads, [(123, 63, 80)], 5), 0)
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

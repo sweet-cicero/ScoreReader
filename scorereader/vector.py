@@ -2531,6 +2531,23 @@ def _entry_under_chord(bar: list, length: Fraction, voice: int) -> bool:
     return False
 
 
+def _recited_halves(bar, space):
+    """Keep the printed half-note value in an unstemmed chant passage."""
+    if len(bar) < 3 or any(len(column) != 1 for column in bar):
+        return
+    notes = [column[0] for column in bar]
+    if (any(n.get('rest') or n.get('stem_x') is not None or n['head'].get('dot') for n in notes)
+            or any(b['x'] - a['x'] < 2.5 * space for a, b in zip(notes, notes[1:]))
+            or not any(n['length'] == 1 for n in notes)):
+        return
+    # The open sloped head and the wide whole note have different font codes.
+    for n in notes:
+        head = n['head']
+        if n['length'] == 4 and head.get('hollow') and not head.get('whole'):
+            head['half_stemless'] = True
+            n['length'] = Fraction(2)
+
+
 def _rest_during_hold(bar, printed, space):
     """Restore one rest when the shorter part fills the other part's sustained note."""
     if (len(bar) < 3 or len(bar[0]) != 2 or any(len(col) != 1 for col in bar[1:])
@@ -4032,6 +4049,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             tacet = width == 1 and not own and not printed_rests.get(index)
             silent = [] if tacet else _measure_rests(whole_rests.get(index, []), own, bars[index], halves)
             plan = staff_columns(staff, own, bars[index], gap, rests=silent)
+            for measure in plan:
+                _recited_halves(measure, gap)
             _shared_dot(plan, dot_sources)
             _displaced_wholes(plan, gap)
             if width > 1:

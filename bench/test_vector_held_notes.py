@@ -43,6 +43,18 @@ def test_lower_half_rest_has_an_upper_whole_rest_in_the_same_measure():
     assert [n['onset'] for n in bar['notes']] == [2, 3]
 
 
+def test_recited_halves_retain_their_shape_and_duration_beside_a_whole_note():
+    def read(x, stem):
+        half = dict(_event(x, 3, None), length=4, head={'hollow': True, 'whole': False})
+        bar = [[_event(50, 1, None, whole=True)], [_event(90, 2, stem)], [half]]
+        vector._recited_halves(bar, 5)
+        return [column[0]['length'] for column in bar]
+
+    assert read(120, None) == [4, 1, 2]
+    assert read(120, 93) == [4, 1, 4]
+    assert read(95, None) == [4, 1, 4]
+
+
 def test_short_stem_near_a_ledger_line():
     head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
     down = dict(x=60.4, top=101, bottom=109)
