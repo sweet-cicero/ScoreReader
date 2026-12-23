@@ -1299,6 +1299,32 @@ class DirectionReferenceTest(unittest.TestCase):
         mark, = assignments([level], spans + [dict(three, size=18)], stems + beam)
         self.assertEqual(mark['onset'], 1)
 
+    def test_small_whole_note_belongs_to_the_aligned_chord(self):
+        from bench.direction_reference import _events, _staves
+
+        staff, = _staves(self.lines + [_line(20, 70, 20, 130)])
+
+        def beats(y, x=98.5, other='w', third=False):
+            dx = .421 * 13 / 2
+            small = dict(font='Maestro', size=13, chars=[(119, 0, (x - dx, y), (x - dx, y - 5, x + dx, y))])
+            spans = [self.spans[0], _symbol(other, 100, 80), small, _symbol('w', 160, 80), _symbol('w', 160, 90)]
+            if third:
+                spans.append(_symbol('w', 100, 90))
+            lower, voices = {}, {}
+            times = [e[3] for e in _events(spans, staff, 0, lower_targets=lower, chord_targets=voices)]
+            return times, lower, voices
+
+        for y, voice in [(75, 1), (85, 2)]:
+            times, lower, voices = beats(y)
+            self.assertEqual(times, [0, 4])
+            self.assertEqual(lower[98.5, y], 100)
+            self.assertEqual(voices[98.5, y], voice)
+            self.assertEqual(voices[100, 80], 3 - voice)
+        self.assertEqual(beats(75, third=True)[0], [0, 4])
+        self.assertEqual(beats(80)[0], [])
+        self.assertEqual(beats(75, x=96)[0], [])
+        self.assertEqual(beats(75, other='˙')[0], [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

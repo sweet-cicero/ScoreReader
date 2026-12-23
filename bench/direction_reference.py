@@ -1516,6 +1516,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     cue = False
     previous, printed, cues, breves, slashes = set(), set(), [], [], []
     full_breves, small_heads, accidentals, diamonds = [], [], [], []
+    cue_wholes = []
     alternatives = []
     frames, arrows, extra_flags = [], [], []
     upper_rests, outer_rests, whole_rests = [], [], []
@@ -1651,6 +1652,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if (3.8 < size / space < 4.2
                         and abs(width - {'Maestro': .594, 'Petrucci': .637, 'Anastasia': .614}[font]) < .002):
                     full_breves.append((center, y))
+            elif (font == 'Maestro' and ch in ('w', '\uf077') and 2.5 < size / space < 3.15
+                  and abs(width - .421) < .002):
+                cue = True
+                cue_wholes.append((center, y))
             elif font in _READABLE and ch in _NOTES and abs(size / space - normal) < 0.15:
                 heads.append((center, y, _NOTES[ch]))
             elif (font == 'Petrucci' and kind == 'head' and abs(width - 0.406) < 0.002
@@ -1809,6 +1814,25 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if next_x is not None and space < next_x - x < 6 * space:
                     grace_targets[round(x, 2), round(y, 2)] = next_x
         limits = [x for x in blockers if start <= x < end]
+        for x, y in cue_wholes:
+            if not start < x < end:
+                continue
+            # A small whole note can share a beat with one or two full-size whole notes.
+            near = [(a, b, d) for a, b, d in notes if abs(a - x) < .4 * space]
+            if (joined and lower_targets is not None and chord_targets is not None and 1 <= len(near) <= 2
+                    and near[-1][0] - near[0][0] < .1 * space
+                    and all(d == 4 and abs(y - b) > .7 * space for _, b, d in near)
+                    and (len(near) == 1 or y < min(b for _, b, _ in near))):
+                a, b, _ = near[0]
+                key = round(x, 2), round(y, 2)
+                lower_targets[key] = a
+                chord_targets[key] = 1 if y < b else 2
+                if len(near) == 1:
+                    chord_targets[round(a, 2), round(b, 2)] = 2 if y < b else 1
+                notes.append((a, y, 4))
+                notes.sort()
+            else:
+                limits.append(x - 1.4 * space)
         for x, y, code in alternatives:
             if not start < x < end:
                 continue
