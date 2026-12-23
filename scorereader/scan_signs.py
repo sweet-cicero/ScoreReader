@@ -1259,6 +1259,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 heads[:] = [h for h in heads if id(h) not in fragments]
                 row = [n for n in row if id(n) not in fragments]
             edges = (bars or {}).get(i, ())
+            _dotted_flats(bare, row, staff['space'], edges)
             if not edges and not staff.get('number', 0):
                 melody = _touching_melody(bare, staff, row)
                 if melody is not None:
@@ -2126,6 +2127,54 @@ def _flat_halves(bare, staff, row, edges):
             continue
         if found := _high_flat(bare, note, staff):
             yield found
+
+
+def _dotted_flats(bare, row, space, edges):
+    """Check small flats beside the first chord of a handwritten measure."""
+    if space < 10 or not np.isfinite(space):
+        return
+    limits = [-np.inf, *sorted(edges), np.inf]
+    for left, right in zip(limits, limits[1:]):
+        notes = sorted((n for n in row if left < n['cx'] < right), key=lambda n: n['cx'])
+        if len(notes) < 4:
+            continue
+
+        def pair(group, flags):
+            return (all(any(h.get('tails') == {d: flags} for h in group) for d in ('up', 'down'))
+                    and group[1]['cx'] - group[0]['cx'] < .5 * space)
+
+        top, low = sorted(notes[:2], key=lambda n: n['cy'])
+        if (top.get('tails') == {'up': 0} and low.get('tails') == {'down': 0}
+                and abs(low['cx'] - top['cx']) < .5 * space
+                and all(n.get('dot') and not n['hollow'] for n in (top, low))
+                and pair(notes[2:4], 1)):
+            for n in (top, low):
+                if n.get('sign') is None and _small_flat(bare, n, space, ledger=True):
+                    n['sign'] = -1
+
+        # A flat can separate a dotted half note from the first of four quarters.
+        if len(notes) != 6:
+            continue
+        half, first, second, third = notes[:4]
+        if (not half['hollow'] or half.get('tails') != {'up': 0}
+                or first.get('sign') is not None or round(half['place']) != round(first['place'])
+                or not 1.6 * space < first['cx'] - half['cx'] < 2.6 * space
+                or any(n['hollow'] or n.get('dot') for n in notes[1:])
+                or any(n.get('tails') != {'down': 0} for n in (first, second, third))
+                or not pair(notes[4:], 0)
+                or not _small_flat(bare, first, space)):
+            continue
+        # The dot must be separate from the bowl of the flat.
+        x, y = half['cx'], half['cy']
+        a, b = round(x + .37 * space), round(x + .9 * space)
+        u, v = round(y - .97 * space), round(y - .1 * space)
+        if u < 0 or a < 0 or v > len(bare) or b > bare.shape[1]:
+            continue
+        stats = cv2.connectedComponentsWithStats(bare[u:v, a:b].astype(np.uint8))[2][1:]
+        if any(dx and dy and dx + w < b - a and dy + h < v - u and area > .52 * w * h
+               and .12 * space < min(w, h) <= max(w, h) < .32 * space for dx, dy, w, h, area in stats):
+            half.update(dot=True, dot_sure=True, paired_attack=first['cx'])
+            first.update(sign=-1, paired_attack=first['cx'])
 
 
 def _small_flat(bare, note, space, *, ledger=False):

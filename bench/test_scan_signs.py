@@ -45,6 +45,46 @@ def test_natural_in_the_space_above_two_ledger_lines():
         assert not read(case)
 
 
+def test_handwritten_flat_between_two_voices_of_a_unison():
+    from scorereader.scan_signs import _dotted_flats
+
+    def read(case):
+        ink = np.zeros((260, 570), np.uint8)
+        if case != 'no dot':
+            cv2.circle(ink, (118, 136), 3, 1, -1)
+        if case != 'no flat':
+            cv2.line(ink, (129, 128), (129, 166), 1, 2)
+            cv2.ellipse(ink, (135, 158), (6, 7), 0, 0, 360, 1, 2)
+        half = dict(cx=100, cy=150, place=5, tails={'up': 0}, hollow=True)
+        low = [dict(cx=x, cy=150, place=5, tails={'down': 0}, hollow=False) for x in (170, 260, 350, 460)]
+        high = dict(cx=462, cy=150, place=5, tails={'up': 0}, hollow=False)
+        if case == 'third':
+            half['place'] = 7
+        _dotted_flats(ink, [half, *low, high], 34, [120] if case == 'bar' else [])
+        return half, low[0]
+
+    half, low = read('unison')
+    assert low['sign'] == -1 and half['dot']
+    assert half['paired_attack'] == low['paired_attack']
+    for case in ('no dot', 'no flat', 'bar', 'third'):
+        half, low = read(case)
+        assert 'sign' not in low and 'paired_attack' not in half
+
+
+def test_small_flat_before_the_dotted_notes_of_a_chord():
+    from scorereader.scan_signs import _dotted_flats
+
+    ink = np.zeros((270, 370), np.uint8)
+    cv2.line(ink, (107, 131), (107, 169), 1, 3)
+    cv2.ellipse(ink, (115, 159), (7, 7), 0, 0, 360, 1, 3)
+    notes = [dict(cx=x, cy=y, tails={direction: flags}, dot=not flags, hollow=False)
+             for x, flags in ((170, 0), (297, 1)) for y, direction in ((116, 'up'), (150, 'down'))]
+    _dotted_flats(ink, notes, 34, [230])
+    assert all('sign' not in n for n in notes)
+    _dotted_flats(ink, notes, 34, [])
+    assert [n.get('sign') for n in notes] == [None, -1, None, None]
+
+
 def test_sharp_beside_a_dotted_third():
     from scorereader.scan_signs import _dotted_sharp
 
