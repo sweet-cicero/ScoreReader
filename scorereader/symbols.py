@@ -10391,12 +10391,42 @@ def _row_marks(layers: dict, head: dict) -> tuple[int, int]:
     return before, after
 
 
+def _heading_letter(layers: dict, head: dict) -> bool:
+    """Check for two large printed characters above the top line."""
+    if (head['hollow'] or round(head['place']) != 6 or len(head['stems']) != 1
+            or not head.get('ledgers') or head.get('flag_ink') or head.get('sign') is not None):
+        return False
+    stem = head['stems'][0]
+    staff = layers['staves'][head['staff']]
+    space, top = staff['space'], staff['rows'][0]
+    if (stem['direction'] != 'up' or stem.get('slim', 0) <= .65 * space
+            or not 2 * space < head['cy'] - stem['end'] < 3 * space or top < 4 * space):
+        return False
+    left, start = max(0, round(head['cx'] - 5 * space)), round(top - 4 * space)
+    ink = layers['ink'][start:round(top - .12 * space), left:round(head['cx'] + 5 * space)]
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink)
+    letters = [(x, y, w, h) for x, y, w, h, area in stats[1:]
+               if y > 0 and y + h < ink.shape[0] and 2.25 * space < h < 3.6 * space
+               and .55 * h < w < 1.25 * h and area > .35 * w * h]
+    for x, y, w, h in letters:
+        if not (x < head['cx'] - left < x + w and abs(start + y - stem['end']) < .25 * space
+                and 0 < start + y + h - head['cy'] < .7 * space):
+            continue
+        # The adjacent character must have the same height and baseline.
+        if any(0 < max(a - x - w, x - a - width) < space and abs(y - b) < .2 * space
+               and abs(y + h - b - height) < .2 * space for a, b, width, height in letters):
+            return True
+    return False
+
+
 def without_row_letters(layers: dict, heads: list[dict]) -> list[dict]:
     """The heads without the letters of a row of words beside the staff that were read as whole notes (ROW_LETTER)."""
     if not ROW_LETTER:
         return heads
     out = []
     for head in heads:
+        if _heading_letter(layers, head):
+            continue
         if head['hollow'] and not head['stems'] and not head.get('thin') and abs(head['place']) > 4.6:
             before, after = _row_marks(layers, head)
             if before and after and before + after >= ROW_LETTER[0]:

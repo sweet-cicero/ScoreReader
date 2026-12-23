@@ -9,6 +9,22 @@ from scorereader.ledger import flat_quarter, remove_line_tips, restore_sharp_hal
 
 
 class LedgerTipTest(unittest.TestCase):
+    def test_heading_above_a_staff(self):
+        from scorereader.symbols import without_row_letters
+
+        ink = np.zeros((260, 340), np.uint8)
+        layers = dict(ink=ink, staves=[dict(rows=[140, 160, 180, 200, 220], space=20)])
+        stem = dict(x=132, direction='up', end=81, slim=18)
+        head = dict(staff=0, place=6, hollow=False, ledgers=[121], cx=111, cy=124, stems=[stem])
+        cv2.putText(ink, 'G', (85, 127), cv2.FONT_HERSHEY_TRIPLEX, 2.25, 1, 4)
+        self.assertEqual(without_row_letters(layers, [head]), [head])
+        cv2.putText(ink, '2', (140, 127), cv2.FONT_HERSHEY_TRIPLEX, 2.25, 1, 4)
+        self.assertEqual(without_row_letters(layers, [head]), [])
+        stem['slim'] = 4
+        self.assertEqual(without_row_letters(layers, [head]), [head])
+        stem.update(slim=18, direction='down')
+        self.assertEqual(without_row_letters(layers, [head]), [head])
+
     def test_the_ledger_line_extends_past_the_down_stem(self):
         for case in ('tip', 'tall', 'separate stem', 'no opening', 'accidental'):
             with self.subTest(case=case):
