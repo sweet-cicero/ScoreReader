@@ -7,6 +7,28 @@ import pytest
 from scorereader.scan_signs import recover
 
 
+def test_sharp_beside_a_dotted_third():
+    from scorereader.scan_signs import _dotted_sharp
+
+    def quarter(x, y, direction):
+        return dict(cx=x, cy=y, dot=True, hollow=False, tails={direction: 0},
+                    stems=[dict(x=x - 16, end=y + 33, direction=direction)])
+
+    part = quarter(87, 110, 'down')
+    low = dict(quarter(100, 110, 'down'), sign=1)
+    high = quarter(100, 90, 'up')
+    ink = np.zeros((200, 200), np.uint8)
+    row = [part, low, high]
+    cv2.line(ink, (92, 110), (92, 164), 1, 2)
+    cv2.line(ink, (71, 90), (71, 143), 1, 2)
+    assert _dotted_sharp(ink, row, low, 20) is None
+    cv2.line(ink, (80, 83), (80, 135), 1, 2)
+    assert _dotted_sharp(ink, row, low, 20) is part
+    assert _dotted_sharp(ink, [part, low], low, 20) is None
+    cv2.line(ink, (71, 140), (71, 170), 1, 2)
+    assert _dotted_sharp(ink, row, low, 20) is None
+
+
 def test_capital_letter_under_an_altered_dotted_half():
     from scorereader.scan_signs import _lyrics_below_half
 

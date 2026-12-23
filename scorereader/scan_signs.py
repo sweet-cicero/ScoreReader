@@ -1430,9 +1430,37 @@ def _split_upper_head(bare, row, note, space):
     return None
 
 
+def _dotted_sharp(bare, row, low, space):
+    """Find a second detection on the sharp beside the lower note of a dotted third."""
+    if (low.get('sign') != 1 or not low.get('dot') or low['hollow']
+            or low.get('tails') != {'down': 0} or len(low['stems']) != 1):
+        return None
+    x, y = low['cx'], low['cy']
+    if not any(abs(h['cx'] - x) < .25 * space and .75 * space < y - h['cy'] < 1.25 * space
+               and h.get('dot') and not h['hollow'] and h.get('tails') == {'up': 0} for h in row):
+        return None
+    for part in row:
+        if (not .4 * space < x - part['cx'] < space or abs(part['cy'] - y) > .35 * space
+                or not part.get('dot') or part.get('sign') is not None or part['hollow']
+                or part.get('tails') != {'down': 0} or len(part['stems']) != 1):
+            continue
+        stem = part['stems'][0]
+        if (stem.get('x') is None or stem.get('end') is None or stem['end'] - y >= 1.9 * space
+                or not 1.2 * space < x - stem['x'] < 2 * space):
+            continue
+        # A real downstem continues below the two uprights of the sharp.
+        if (_sharp_strokes(bare, stem['x'] + .25 * space, y, space)
+                and _outer_stem(bare, low, space, 'down', reach=1.4)
+                and not _outer_stem(bare, part, space, 'down', reach=1.4)):
+            return part
+    return None
+
+
 def _signed_overlaps(bare, row, space):
     """Check two detections of a handwritten note with an accidental."""
     for note in row:
+        if part := _dotted_sharp(bare, row, note, space):
+            yield part
         if duplicate := _split_upper_head(bare, row, note, space):
             yield duplicate
             continue
