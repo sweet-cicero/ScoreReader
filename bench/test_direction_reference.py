@@ -1439,6 +1439,20 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read([(86, 58, 1), (111, 55, 1)]), [0, .5, 1])
         self.assertEqual(read([(111, 55, 1)]), [])
 
+    def test_reduced_petrucci_flag_matches_the_staff_note_size(self):
+        from bench.direction_reference import _events, _staves
+
+        staff, = _staves(self.lines + [_line(83, 43, 83, 59.5), _line(118, 48, 118, 65)])
+        notes = [dict(_symbol('œ', x, y), size=18.4, font='Petrucci') for x, y in [(80, 60), (115, 65)]]
+
+        def read(size, x=83):
+            flag = dict(font='Petrucci', size=size, chars=[(106, 0, (x, 48), (x, 43, x + .331 * size, 58))])
+            return [e[3] for e in _events([self.spans[0], *notes, flag], staff, 0)]
+
+        self.assertEqual(read(18.4), [0, .5])
+        self.assertEqual(read(18.4, 86), [0, 1])
+        self.assertEqual(read(16), [0, 1])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

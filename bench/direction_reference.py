@@ -1653,7 +1653,9 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     symbols.append(((x + box[2]) / 2, y, 2 if up else -2))
                     continue
             # An eighth flag can extend past either edge of the pitch band.
-            if (font in ('Maestro', 'Petrucci') and abs(size / space - 4) < .15
+            if (font in ('Maestro', 'Petrucci')
+                    and (abs(size / space - 4) < .15
+                         or font == 'Petrucci' and 3.5 < normal < 3.85 and abs(size / space - normal) < .1)
                     and ((code == ord('J') and y >= high) or (code == ord('j') and y <= low))
                     and abs((box[2] - x) / size - .330) < .002):
                 up = code == ord('j')
