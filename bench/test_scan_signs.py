@@ -1595,6 +1595,30 @@ def test_centered_flat_shaft_before_a_chord_does_not_add_a_beat():
     assert not fragments()
 
 
+def test_extra_detection_between_a_flat_and_an_eighth_above_a_half_note():
+    from scorereader.scan_signs import _extra_flat_attacks
+
+    layers = _scene()
+    ink = layers['bare']
+    part = dict(_note(layers, 208, 144, 'up'), tails={'up': 1}, from_handdet=True)
+    part['stems'][0]['handdet_stem'] = True
+    note = dict(_note(layers, 240, 144, 'up'), sign=-1, tails={'up': 1})
+    half = _note(layers, 240, 222, 'down', hollow=True)
+    row = [part, half, note]
+
+    def extras(edges=()):
+        return list(_extra_flat_attacks(ink, row, 32, edges))
+
+    cv2.line(ink, (260, 144), (260, 61), 1, 4)
+    assert not extras()
+    cv2.ellipse(ink, (178, 144), (7, 9), 0, 0, 360, 1, 3)
+    assert extras() == [part]
+    assert not extras([226])
+    assert not list(_extra_flat_attacks(ink, [part, note], 32, []))
+    cv2.line(ink, (226, 144), (226, 61), 1, 4)
+    assert not extras()
+
+
 def test_flat_shaft_next_to_a_barline_or_a_beamed_head():
     from scorereader.scan_signs import _merged_flats
 

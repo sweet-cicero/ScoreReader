@@ -1258,6 +1258,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
                 fragments.update(id(h) for h in _merged_flats(layers['strokes'], staff, row))
             fragments.update(id(h) for h in _lyrics_below_half(bare, staff, row, (bars or {}).get(i, ())))
             fragments.update(id(h) for h in _slur_under_chord(row, (bars or {}).get(i, ()), staff['space']))
+            fragments.update(id(h) for h in _extra_flat_attacks(bare, row, staff['space'], (bars or {}).get(i, ())))
             fragments.update(id(h) for h in _flat_strokes(bare, row, staff['space'], (bars or {}).get(i, ())))
             if fragments:
                 heads[:] = [h for h in heads if id(h) not in fragments]
@@ -1580,6 +1581,32 @@ def _signed_overlaps(bare, row, space):
             if down and fill(other['cx'], other['cy']) < 0.2 and fill(x, y) > 0.8:
                 note.update(stems=other['stems'], tails=other['tails'])
                 yield other
+
+
+def _extra_flat_attacks(bare, row, space, edges):
+    """Reject an extra eighth note between a flat and a beamed head."""
+    for note in row:
+        if (note.get('sign') != -1 or note['hollow'] or note.get('tails') != {'up': 1}
+                or len(note.get('stems', ())) != 1 or note.get('dot')):
+            continue
+        x, y = note['cx'], note['cy']
+        for part in row:
+            if (not part.get('from_handdet') or part.get('tails') != {'up': 1}
+                    or not .65 * space < x - part['cx'] < 1.3 * space or abs(part['cy'] - y) > .2 * space
+                    or part['hollow'] or part.get('dot') or part.get('sign') not in (None, -1)
+                    or len(part.get('stems', ())) != 1 or not part['stems'][0].get('handdet_stem')
+                    or any(part['cx'] < edge < x for edge in edges)):
+                continue
+            if not any(n['hollow'] and n.get('tails') == {'down': 0} and abs(n['cx'] - x) < .45 * space
+                       and n['cy'] > y + 1.5 * space for n in row):
+                continue
+            if (_outer_stem(bare, part, space, 'up', reach=1.4)
+                    or not _outer_stem(bare, note, space, 'up', reach=1.4)):
+                continue
+            if any(.15 < w < .5 and .23 < h < .72 and 1.3 * space < x - a < 2.6 * space
+                   and abs(y - b) < .35 * space and a < part['cx']
+                   for a, b, w, h, _ in _openings(bare, note, space)):
+                yield part
 
 
 def _merged_flats(strokes, staff, row):
