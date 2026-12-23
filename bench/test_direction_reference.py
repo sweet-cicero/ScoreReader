@@ -1173,6 +1173,22 @@ class DirectionReferenceTest(unittest.TestCase):
         stems[0] = (81, 70, 84)
         self.assertFalse(below())
 
+    def test_shifted_rest_above_a_lower_half_note_delays_the_upper_part(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 82, 2), (110, 65, 1), (140, 66, 1), (140, 85, 1)]
+        stems = [(77, 82, 98), (113, 47, 65), (143, 50, 66), (137, 85, 101)]
+
+        def times(positioned):
+            targets = {}
+            events = list(_attacks(heads, stems, [], [], 5, True, [], [], targets=targets,
+                                   top=70, positioned=positioned))
+            return [event[2] for event in events], targets
+
+        self.assertEqual(times([(80, 68, 1)]), ([0, 1, 2], {(80, 82): 80}))
+        self.assertEqual(times([(80, 95, 1)]), ([], {}))
+        self.assertEqual(times([(80, 68, 1), (80, 97, 1)]), ([], {}))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

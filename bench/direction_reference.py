@@ -843,7 +843,7 @@ def _beamed_neighbors(first, second, onsets, strokes, beams, space):
 
 
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None, *, top=None,
-             chords=None, ison_cue=False):
+             chords=None, ison_cue=False, positioned=()):
     """Track both voices. Assign marks only where the two voices start together."""
     limit = min(blockers, default=float('inf'))
     onsets = {}
@@ -869,6 +869,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     previous = None
     delays = Counter()
     concurrent = {}
+    for x, y, duration in positioned:
+        if x in concurrent or x not in onsets or len(onsets[x]) != 1:
+            return
+        concurrent[x] = duration, y
     for x, duration in sorted(set(rests)):
         if previous is not None:
             if x - previous[0] < 0.2 * space and duration == previous[1]:
@@ -892,7 +896,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 # A central rest beside one outer pitch can silence the other part.
                 near = [a for a in columns if abs(a - x) < .25 * space]
                 if len(near) == 1 and len(onsets[near[0]]) == 1:
-                    concurrent[near[0]] = duration
+                    if near[0] in concurrent:
+                        return
+                    concurrent[near[0]] = duration, top + 2 * space
                     continue
             if not any(abs(a - x) <= 2 * space for a in columns):
                 following = next((a for a in columns if a > x), None)
@@ -1008,9 +1014,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 return
             # Check the pitch and stem direction before extending the silent part.
             above = stems[0][0] > x
-            if (group[0][0] - top - 2 * space) * (1 if above else -1) > -1.25 * space:
+            duration, rest_y = concurrent[x]
+            if (group[0][0] - rest_y) * (1 if above else -1) > -1.25 * space:
                 return
-            next_onsets[1 if above else 0] += concurrent[x]
+            next_onsets[1 if above else 0] += duration
         together = next_onsets[0] == next_onsets[1]
         common = False
         if x in offset:
@@ -1452,7 +1459,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     alternatives = []
     frames, arrows, extra_flags = [], [], []
     upper_rests, outer_rests, whole_rests = [], [], []
-    eighth_rests = []
+    eighth_rests, side_rests = [], []
     graces = _grace_symbols(spans, top, space, vertical)
     # A printer can change all notehead sizes without changing the clef or staff.
     sizes = [s['size'] / space for s in spans if s['font'] in _READABLE
@@ -1514,6 +1521,9 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if not left <= center <= right or y <= low:
                 continue
             ch = chr(code)
+            if (font in ('Maestro', 'Petrucci') and ch in ('Œ', 'Ó', '‰')
+                    and abs(size / space - 4) < .12 and .85 < abs(y - top - 2 * space) / space < 3.6):
+                side_rests.append((center, y, _RESTS[ch]))
             line = 4 if font in ('Sonata', 'Vivo', 'NWC2STDA') else (3 if kind == 'treble' else 1)
             if kind in ('treble', 'bass') and abs(y - top - line * space) < 0.25 * space:
                 # NoteWorthy can print a clef for each voice on the same staff.
@@ -1907,9 +1917,24 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                                    or any(start < x < end and ch == 'œ' and any(
                                        abs(u - x) < 0.25 * space and abs(v - y) < 0.1 * space for u, v, _ in notes)
                                        for x, y, ch in cues))
+        positioned = []
+        if joined and chord_targets is not None and not lower_solo:
+            for x, y, duration in side_rests:
+                if x not in limits:
+                    continue
+                nearby = [(a, b, v) for a, b, v in notes if abs(a - x) < 1.4 * space]
+                if len(nearby) != 1:
+                    continue
+                a, b, value = nearby[0]
+                # A rest above the first half note can sit to the right of the stem.
+                shifted = (duration == 1 and value == 2 and a == notes[0][0]
+                           and y < top and .3 * space <= x - a < 1.4 * space)
+                if value in (1, 2) and abs(y - b) > 1.25 * space and (abs(a - x) < .3 * space or shifted):
+                    limits.remove(x)
+                    positioned.append((a, y, duration))
         for x, y, onset, count in _attacks(
                 notes, strokes, beams, limits, space, split and not lower_solo, pauses, signs, threes, lower_targets,
-                top=top, chords=chord_targets, ison_cue=ison_cue):
+                top=top, chords=chord_targets, ison_cue=ison_cue, positioned=positioned):
             yield x, y, bar, onset, start, count
 
 
