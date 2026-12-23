@@ -39,6 +39,36 @@ def _offset_stems(bar: list, gap: float) -> None:
         beats[note['voice']] += note['length']
 
 
+def _dotted_unison(bar: list, gap: float) -> None:
+    """Join outward stems when the moving notes confirm a sustained unison."""
+    for i in reversed(range(len(bar) - 3)):
+        if len(bar[i]) != 1 or len(bar[i + 1]) != 1:
+            continue
+        low, high = bar[i][0], bar[i + 1][0]
+        if (low.get('stem_x') is None or high.get('stem_x') is None or low.get('rest') or high.get('rest')
+                or high['voice'] != 1 or low['place'] != high['place'] or low['length'] != 1
+                or high['length'] not in (Fraction(3, 2), 3) or not gap < high['x'] - low['x'] < 1.45 * gap
+                or not low['stem_x'] < low['x'] < high['x'] < high['stem_x']
+                or low['head'].get('lyric') and high['head'].get('lyric')):
+            continue
+        if i and (len(bar[i - 1]) != 2 or {n['voice'] for n in bar[i - 1]} != {1, 2}
+                  or bar[i - 1][0]['length'] != bar[i - 1][1]['length']):
+            continue
+        ends = {1: high['length'], 2: low['length']}
+        for column in bar[i + 2:]:
+            if len(column) != 1 or column[0].get('rest') or column[0].get('stem_x') is None:
+                break
+            n = column[0]
+            voice = n['voice']
+            if voice not in ends or ends[voice] >= ends[3 - voice]:
+                break
+            ends[voice] += n['length']
+            if ends[1] == ends[2]:
+                low['voice'] = 2
+                bar[i].extend(bar.pop(i + 1))
+                break
+
+
 def _staggered_entries(bar: list, gap: float) -> None:
     """Join two voices when a sign or dot separates their first notes."""
     for i in reversed(range(len(bar) - 1)):
@@ -282,6 +312,7 @@ def _divided_unison(bar: list, gap: float) -> None:
 def align(plan: list, gap: float) -> None:
     for bar in plan:
         _offset_stems(bar, gap)
+        _dotted_unison(bar, gap)
         _staggered_entries(bar, gap)
         _attacks(bar, gap)
         _after_held_note(bar, gap)

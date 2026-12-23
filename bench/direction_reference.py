@@ -456,7 +456,14 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
         step = abs(left[0] - right[0]) / space
         unison = left[1] == right[1] == 4 and step < 0.1 and 1.3 < gap < 1.8
         # A wide whole note can displace a unison or a second in the moving voice.
-        held = left[1] in (1, 2) and right[1] == 4 and step < .1 and gap > 1.4
+        held = (left[1] in (1, 2) and right[1] == 4 and step < .1 and gap > 1.4
+                or step < .04 and 1.2 < gap < 1.5 and 4 in (left[1], right[1]) and left[1] != right[1])
+        # A dotted upper note can sit to the right of the lower note on the same pitch.
+        outward = (1 < gap < 1.4 and step < .04 and left[0] >= right[0] and left[1] == 1 and right[1] in (1, 2)
+                   and any(not sign and 1 < (a - other) / space < 1.5 and abs(y - right[0]) < .7 * space
+                           for a, y, sign in symbols)
+                   and any(0.3 < (x - a) / space < 0.9 and abs(b - left[0]) < .32 * space
+                           and 2 < (c - b) / space < 5 for a, b, c in strokes))
         second = 4 in (left[1], right[1]) and .4 < step < .6 and gap < 1.6
         # A dot or accidental can push one voice past the normal width of a second.
         separated = (1.35 < gap < 2.75 and left[1] in (1, 2) and right[1] in (1, 2)
@@ -464,10 +471,10 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
                      and (0.4 < step or step < .05 and (left[1] != right[1] or any(
                          not sign and min(abs(u - a - 1.25 * space) for a in (x, other)) < .25 * space
                          for u, _, sign in symbols))))
-        if not (unison or held or second or separated) and (gap >= 1.4 or not 0.4 < step < 1.1):
+        if not (unison or held or second or separated or outward) and (gap >= 1.4 or not 0.4 < step < 1.1):
             continue
         # Whole notes have no stems. A shorter value needs exactly one contact on its own side.
-        pair = sorted(((x, *left), (other, *right)), key=lambda n: n[1])
+        pair = [(other, *right), (x, *left)] if outward else sorted(((x, *left), (other, *right)), key=lambda n: n[1])
         stems = []
         for i, (a, y, value) in enumerate(pair):
             matches = [(u, t, b) for u, t, b in strokes if 0.3 < abs(u - a) / space < 0.9
@@ -482,7 +489,10 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
             continue
         offset[x] = stems
         anchors[x] = [a for a, _, _ in pair]
-        onsets[x].extend(onsets.pop(other))
+        if outward:
+            onsets[x] = onsets.pop(other) + onsets[x]
+        else:
+            onsets[x].extend(onsets.pop(other))
         if not unison:
             targets[round(other, 2), round(right[0], 2)] = x
             for voice, (a, y, _) in enumerate(pair, 1):

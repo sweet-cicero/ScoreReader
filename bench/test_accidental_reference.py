@@ -397,6 +397,24 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(read([(86, 83, 0)])[0], [0])
         self.assertEqual(read([(86, 88, 0)])[0], [0])
 
+    def test_offset_unisons_with_a_sustained_upper_part(self):
+        from bench.direction_reference import _attacks
+
+        def read(first, second, stems, signs=()):
+            heads = [(80, 80, first), (86.5, 80, second), (110, 85, 1), (130, 90, 1)]
+            strokes = stems + [(107, 85, 100), (127, 90, 105)]
+            targets, chords = {}, {}
+            events = _attacks(heads, strokes, [], [], 5, True, [], signs, targets=targets, chords=chords)
+            return [e[2] for e in events], chords
+
+        outward = [(77, 80, 95), (89.5, 65, 80)]
+        dot = [(92.5, 80, 0)]
+        self.assertEqual(read(1, 2, outward, dot), ([0, 1, 2], {(86.5, 80): 1, (80, 80): 2}))
+        self.assertEqual(read(1, 2, outward[:1], dot), ([], {}))
+        self.assertEqual(read(1, 1, outward), ([], {}))
+        self.assertEqual(read(4, 1, [(83.5, 80, 94)]), ([0, 1, 2], {(80, 80): 1, (86.5, 80): 2}))
+        self.assertEqual(read(4, 1, []), ([], {}))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

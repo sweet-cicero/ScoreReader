@@ -22,6 +22,33 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read(1), [1] * 7)
         self.assertEqual(read(Fraction(1, 2), 20), [1] * 7)
 
+    def test_dotted_unison_after_a_chord(self):
+        def read(place=0, last=1, dx=8):
+            bar = [[note(35, 1, 1), note(35, 1, 2)], [note(60, 1, 2)], [note(60 + dx, 3, 1, place)],
+                   [note(85, 1, 2)], [note(108, last, 2)], [note(130, 1, 1), note(130, 1, 2)]]
+            vector_voices.align([bar], 6)
+            return [len(col) for col in bar]
+
+        self.assertEqual(read(), [2, 2, 1, 1, 2])
+        self.assertEqual(read(place=1), [2, 1, 1, 1, 1, 2])
+        self.assertEqual(read(last=2), [2, 1, 1, 1, 1, 2])
+        self.assertEqual(read(dx=12), [2, 1, 1, 1, 1, 2])
+
+    def test_dotted_unison_with_an_outward_stem_on_the_lyric(self):
+        low = note(60, 1, 2)
+        low['voice'] = 1
+        low['head']['lyric'] = 'Lord'
+        bar = [[low], [note(68, 3, 1)], [note(90, 1, 2)], [note(110, 1, 2)], [note(130, 1, 2)]]
+        vector_voices.align([bar], 6)
+        self.assertEqual([n['voice'] for n in bar[0]], [2, 1])
+        self.assertEqual([len(col) for col in bar], [2, 1, 1, 1])
+
+    def test_dotted_quarter_over_a_moving_lower_voice(self):
+        bar = [[note(60, 1, 2)], [note(68, Fraction(3, 2), 1)], [note(90, 1, 2)],
+               [note(102, Fraction(1, 2), 1)], [note(130, 1, 1), note(130, 1, 2)]]
+        vector_voices.align([bar], 6)
+        self.assertEqual([len(col) for col in bar], [2, 1, 1, 2])
+
     def test_lower_accidental_displaces_a_quarter_between_chords(self):
         def read(sign):
             bar = [[note(50, 1, 1), note(50, 1, 2)], [note(80, 1, 1)],
