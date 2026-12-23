@@ -366,6 +366,37 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(read(64), [0, 1, 2])
         self.assertEqual(read(67), [0])
 
+    def test_two_half_notes_over_an_octave_of_whole_notes(self):
+        from bench.direction_reference import _attacks
+
+        def read(y, stem=(), signs=()):
+            heads = [(80, 70, 2), (80, 85, 4), (80, y, 4), (110, 72.5, 2), (144, 80, 4), (144, 90, 4)]
+            stems = [(83, 57, 70), (113, 58, 72)] + list(stem)
+            chords = {}
+            events = _attacks(heads, stems, [], [], 5, True, [], signs, targets={}, chords=chords)
+            return [e[2] for e in events], chords
+
+        self.assertEqual(read(102.5), ([0, 2, 4], {(80, 70): 1, (80, 85): 2, (80, 102.5): 2}))
+        self.assertEqual(read(102.5, signs=[(87, 85, 0)])[0], [0])
+        self.assertEqual(read(102.5, stem=[(77, 102.5, 118)]), ([], {}))
+        self.assertEqual(read(100), ([], {}))
+
+    def test_two_dotted_halves_under_a_moving_upper_voice_in_a_trio(self):
+        from bench.direction_reference import _attacks
+
+        def read(dots):
+            heads = [(80, 75, 1), (80, 82.5, 2), (80, 87.5, 2), (100, 72.5, 1),
+                     (120, 70, 1), (145, 75, 4), (145, 95, 4)]
+            stems = [(83, 58, 75), (83, 65, 82), (77, 88, 103), (103, 56, 72), (123, 55, 70)]
+            chords = {}
+            events = _attacks(heads, stems, [], [], 5, True, [], dots, targets={}, chords=chords)
+            return [e[2] for e in events], chords
+
+        self.assertEqual(read([(86, 83, 0), (86, 88, 0)]),
+                         ([0, 1, 2, 3], {(80, 75): 1, (80, 82.5): 2, (80, 87.5): 2}))
+        self.assertEqual(read([(86, 83, 0)])[0], [0])
+        self.assertEqual(read([(86, 88, 0)])[0], [0])
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

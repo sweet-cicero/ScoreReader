@@ -613,7 +613,7 @@ def _third_stem(x, group, stems, strokes, space):
             continue
         for edge, top, bottom in stems:
             if (abs(edge - a) < 0.08 * space and max(top, b) < min(bottom, c) + 0.25 * space
-                    and value == (high if edge > x else low)):
+                    and (value == (high if edge > x else low) or (high, value, low) == (1, 2, 2))):
                 matches.append((a, b, c))
     if len(matches) == 1:
         return matches[0]
@@ -753,9 +753,18 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         separate = None
         divided = None
         whole_chord = False
+        held_pair = False
         if octave:
             stems.append(octave)
             lower_y = group[-1][0]
+            group = group[:2]
+        elif (split and len(group) == 3 and chords is not None and len(stems) == 1 and stems[0][0] > x
+              and [d for _, d in group] == [2, 4, 4] and group[1][0] - group[0][0] > 0.75 * space
+              and abs(group[2][0] - group[1][0] - 3.5 * space) < 0.15 * space):
+            # One upper half note starts above an octave of sustained whole notes.
+            whole_chord = True
+            for j, (y, _) in enumerate(group):
+                chords[round(x, 2), round(y, 2)] = 1 if j == 0 else 2
             group = group[:2]
         elif (split and len(group) == 3 and chords is not None and not stems
               and group[-1][0] - group[0][0] > 0.75 * space and all(d == 4 for _, d in group)):
@@ -772,8 +781,15 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 divided = _third_stem(x, group, stems, strokes, space)
                 if not divided:
                     return
-                separate = divided
                 upper = divided[0] > x
+                # A trio can print two sustained half notes with opposite stem directions.
+                held_pair = upper and [d for _, d in group] == [1, 2, 2]
+                if held_pair:
+                    if _beam_count(divided, strokes, beams, space) != 0:
+                        return
+                    upper = False
+                else:
+                    separate = divided
             else:
                 upper = stems[0][0] < x
                 pair = group[:2] if upper else group[1:]
@@ -916,7 +932,14 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 signs.remove(middle_flag[0])
         if divided:
             dots = sorted((s for s in signs if not s[2]), key=lambda s: s[1])
-            if len(dots) == 3:
+            if held_pair and len(dots) == 2:
+                if (abs(dots[0][1] - middle_y) > 0.4 * space or abs(dots[1][1] - group[-1][0]) > 0.4 * space
+                        or abs(dots[0][0] - dots[1][0]) > 0.25 * space):
+                    return
+                signs.remove(dots[0])
+            elif held_pair and len(dots) == 1 and abs(dots[0][1] - group[0][0]) > 0.7 * space:
+                return
+            elif len(dots) == 3:
                 if (abs(dots[1][1] - middle_y) > 0.7 * space
                         or abs(dots[1][0] - dots[0 if upper else 2][0]) > 0.25 * space):
                     return
