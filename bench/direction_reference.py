@@ -794,6 +794,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     onset = 0
     previous = None
     delays = Counter()
+    concurrent = {}
     for x, duration in sorted(set(rests)):
         if previous is not None:
             if x - previous[0] < 0.2 * space and duration == previous[1]:
@@ -802,6 +803,12 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 return
         previous = x, duration
         if x >= columns[0] - 1.4 * space:
+            if split and targets is not None and top is not None and duration in (0.5, 1, 2):
+                # A central rest beside one outer pitch can silence the other part.
+                near = [a for a in columns if abs(a - x) < .25 * space]
+                if len(near) == 1 and len(onsets[near[0]]) == 1:
+                    concurrent[near[0]] = duration
+                    continue
             if not any(abs(a - x) <= 2 * space for a in columns):
                 following = next((a for a in columns if a > x), None)
                 before = next((a for a in reversed(columns) if a < x), None)
@@ -910,6 +917,15 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                         chords[round(head_x, 2), round(y, 2)] = 1 if j == 0 or j == 1 and upper else 2
             middle_y = group[1][0]
             group = [group[0], group[2]]
+        if x in concurrent:
+            if (len(stems) != 1 or group[0][1] not in (1, 2) or x in offset
+                    or next_onsets[0] != next_onsets[1]):
+                return
+            # Check the pitch and stem direction before extending the silent part.
+            above = stems[0][0] > x
+            if (group[0][0] - top - 2 * space) * (1 if above else -1) > -1.25 * space:
+                return
+            next_onsets[1 if above else 0] += concurrent[x]
         together = next_onsets[0] == next_onsets[1]
         common = False
         if x in offset:

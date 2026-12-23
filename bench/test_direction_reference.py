@@ -1050,6 +1050,24 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times(heads[:-1], [(125, .5)]), [0])
         self.assertEqual(times([(100, 70, 1), *heads[1:]], [(125, .5)]), [0])
 
+    def test_one_singer_can_rest_as_the_other_singer_moves(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(100, 58, 1), (120, 60, 1), (145, 59, 2), (145, 80, 2)]
+        stems = [(103, 42, 58), (123, 43, 60), (148, 43, 59), (142, 80, 98)]
+
+        def times(notes, lines=stems, targets=None):
+            return [beat for _, _, beat, _ in _attacks(
+                notes, lines, [], [], 5, True, [(100, 2)], [], targets=targets, top=60)]
+
+        self.assertEqual(times(heads, targets={}), [0, 1, 2])
+        self.assertEqual(times(heads), [])
+        self.assertEqual(times([(100, 70, 1), *heads[1:]], [(103, 53, 70), *stems[1:]], {}), [])
+        self.assertEqual(times(heads, [(97, 58, 74), *stems[1:]], {}), [])
+        lower = {}
+        self.assertEqual(times([(100, 82, 2), *heads[2:]], [(97, 82, 98), *stems[2:]], lower), [0, 2])
+        self.assertEqual(lower, {(100, 82): 100})
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
