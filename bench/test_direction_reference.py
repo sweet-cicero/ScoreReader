@@ -1516,6 +1516,18 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read(halves, [(83, 68, 85), (77, 85, 97)]), [0, 4])
         self.assertEqual(read(halves, [(83, 68, 85)]), [])
 
+    def test_cue_and_lower_voice_share_the_stem_below_a_beamed_eighth(self):
+        from bench.direction_reference import _attacks
+
+        def beats(end):
+            notes = [(80, 80, 1)] * 2 + [(112, 77.5, 1), (145, 75, 1)]
+            stems = [(77, 80.1, 92), (77, 80.1, end), (83, 63, 80), (115, 62, 77.5), (148, 58, 75)]
+            beams = [(82.6, 60, 115.2, 64, 2.5)]
+            return [e[2] for e in _attacks(notes, stems, beams, [], 5, False, [], [], targets={})]
+
+        self.assertEqual(beats(92.0001), [0, .5, 1])
+        self.assertEqual(beats(95), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

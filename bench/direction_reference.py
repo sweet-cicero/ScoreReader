@@ -1073,6 +1073,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                      and (b < top - 1.8 * space if side > 0 else c > top + 5.8 * space)]
             if len(short) == 1:
                 stems.extend(short)
+        # A small cue and the lower singer can share the same downward stem.
+        if not split and len(group) == 2 and group[0] == group[1] and len(stems) == 3:
+            lower, copy, upper = sorted(stems)
+            if copy[0] < x < upper[0] and max(abs(a - b) for a, b in zip(lower, copy)) < .001 * space:
+                stems = [lower, upper]
         # A chant can print one head for each part at the same pitch.
         if (not split and len(group) == 2 and len(stems) == 1 and group[0][1] == group[1][1]
                 and abs(group[0][0] - group[1][0]) < .01 * space):

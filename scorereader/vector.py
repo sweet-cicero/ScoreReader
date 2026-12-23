@@ -3438,10 +3438,10 @@ def _paired_barline(stroke, staff, staves, upright, heads):
     return False
 
 
-def _overprinted_quarters(first, second, signs):
+def _overprinted_unison(first, second, signs):
     """Check the two Encore stem origins when two voices use different note sizes."""
     gap = first['gap']
-    if (first['hollow'] or not first.get('encore') or not second.get('encore')
+    if (second['hollow'] or not first.get('encore') or not second.get('encore')
             or not 0.6 * second['small'] < first['small'] < 0.8 * second['small']
             or abs(first['x0'] - second['x0']) > 0.2 * gap or abs(first['cy'] - second['cy']) > .05 * gap):
         return False
@@ -3457,11 +3457,18 @@ def _unique_heads(heads, signs=()):
         if unique:
             first = unique[-1]
             distance = head['cx'] - first['cx']
-            if (first['staff'] == head['staff'] and first['place'] == head['place']
-                    and first['hollow'] == head['hollow']):
+            if first['staff'] == head['staff'] and first['place'] == head['place']:
+                if first['hollow'] != head['hollow']:
+                    # A small half note can share the left edge and lower stem of a filled note.
+                    if (first['hollow'] and not first['whole'] and abs(first['x0'] - head['x0']) < .05 * head['gap']
+                            and _overprinted_unison(first, head, signs)):
+                        unique[-1] = head
+                    else:
+                        unique.append(head)
+                    continue
                 if distance <= TWICE * head['gap']:
                     continue
-                if distance < 0.45 * head['gap'] and _overprinted_quarters(first, head, signs):
+                if distance < 0.45 * head['gap'] and _overprinted_unison(first, head, signs):
                     unique[-1] = dict(head, x0=first['x0'], cx=(head['cx'] + first['cx']) / 2)
                     continue
                 # Two Encore voices can print the same head at slightly different origins.

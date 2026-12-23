@@ -277,6 +277,18 @@ class PrintedIson(unittest.TestCase):
         self.assertEqual(len(_unique_heads([cue, main], stems[:1])), 2)
         self.assertEqual(len(_unique_heads([cue, dict(main, place=1)], stems)), 2)
 
+    def test_small_half_at_the_origin_of_a_filled_note(self):
+        from scorereader.vector import _unique_heads
+
+        cue = dict(staff=1, place=0, x0=60, x1=65, cx=62.5, cy=114, gap=6, small=16.8,
+                   hollow=True, whole=False, encore=True)
+        main = dict(cue, hollow=False, x1=67.2, cx=63.6, small=24)
+        stems = [dict(kind='stem down', x=60, y=114, size=16.8), dict(kind='stem up', x=60, y=114, size=24)]
+        self.assertEqual(_unique_heads([main, cue], stems), [main])
+        self.assertEqual(len(_unique_heads([main, cue], stems[:1])), 2)
+        self.assertEqual(len(_unique_heads([main, dict(cue, whole=True)], stems)), 2)
+        self.assertEqual(len(_unique_heads([main, dict(cue, x0=59)], stems)), 2)
+
     def test_labeled_ison_after_a_passage_in_unison(self):
         def read(title, place):
             legend = _event(50, place=-2, whole=True, size=14, lyric=title)
