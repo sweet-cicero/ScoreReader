@@ -1,6 +1,8 @@
 """Find faint, tilted, and double barlines on scanned staves."""
 from __future__ import annotations
 
+from itertools import accumulate, pairwise
+
 import cv2
 import numpy as np
 
@@ -1096,6 +1098,40 @@ def _connected_bars(layers, heads, bars):
                 for j in (i, i + 1):
                     bars[j].append(float(x))
                     bars[j].sort()
+
+
+def restore_thick_bars(layers, heads, bars, beats):
+    """Split two complete measures at an isolated stroke on a thick handwritten staff."""
+    if not beats or beats <= 0 or not layers.get('_handwritten_page') or not layers.get('strokes'):
+        return
+    for i, staff in enumerate(layers['staves']):
+        space = staff['space']
+        if space < 12 or staff.get('thick', 0) < 0.23 * space:
+            continue
+        top, bottom = staff['rows'][0], staff['rows'][-1]
+        notes = sorted((h for h in heads if h['staff'] == i), key=lambda h: h['cx'])
+        edges = bars[i]
+        for left, right in pairwise(sorted(edges)):
+            group = [n for n in notes if left < n['cx'] < right]
+            if (len(group) < 4 or any(n.get('tails') not in ({'up': 0}, {'up': 1}) for n in group)
+                    or any(b['cx'] - a['cx'] < space for a, b in pairwise(group))):
+                continue
+            lengths = [(2 if n['hollow'] else 1) * (1.5 if n.get('dot') else 1) / 2 ** n['tails']['up']
+                       for n in group]
+            onsets = list(accumulate(lengths, initial=0))
+            if onsets[-1] != 2 * beats or beats not in onsets:
+                continue
+            boundary = onsets.index(beats)
+            before, after = group[boundary - 1:boundary + 1]
+            # The barline can extend past one of the outer staff lines. Exclude long stems and attached strokes.
+            matches = [s['x'] for s in layers['strokes'] if s.get('slim')
+                       and before['cx'] + 1.3 * space < s['x'] < after['cx'] - 1.3 * space
+                       and 0.18 * space < s['width'] < 0.55 * space
+                       and abs(s['y0'] - top) < 0.5 * space and abs(s['y1'] - bottom) < 0.5 * space
+                       and all(abs(s['x'] - stem['x']) > 0.7 * space for n in group for stem in n['stems'])]
+            if len(matches) == 1:
+                edges.append(matches[0])
+        edges.sort()
 
 
 def restore_signed_bars(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> None:

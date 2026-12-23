@@ -9504,6 +9504,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     if diamond_cues:
         from .drone import separate_diamonds
         separate_diamonds(staves, heads, diamond_cues)
+    if width == 1:
+        scan_barlines.restore_thick_bars(layers, heads, bars, prelim_beats)
     scan_barlines.restore_signed_bars(layers, heads, bars)
     _symbols_mod.restore_solo_bars(layers, heads, bars)
     if width == 1 and not diamond_cues and layers.get('_handwritten_page'):

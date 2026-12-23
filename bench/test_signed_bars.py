@@ -13,6 +13,33 @@ def score():
     return dict(ink=ink, staves=[staff]), notes, {0: [280.]}
 
 
+def test_wide_bars_between_complete_handwritten_measures():
+    from scorereader.scan_barlines import restore_thick_bars
+
+    staff = dict(space=24, thick=7, rows=[50, 74, 98, 122, 146])
+    stroke = dict(x=322, y0=47, y1=157, width=11, slim=True)
+    layers = dict(staves=[staff], strokes=[stroke], _handwritten_page=True)
+    notes = [dict(staff=0, cx=x, hollow=x == 110, dot=x == 110, stems=[dict(x=x + 13)], tails={'up': 0})
+             for x in (110, 270, 440, 560, 690, 820)]
+
+    def read():
+        bars = {0: [20, 910]}
+        restore_thick_bars(layers, notes, bars, 4)
+        return bars[0]
+
+    assert read() == [20, 322, 910]
+    notes[0]['dot'] = False
+    assert read() == [20, 910]
+    notes[0]['dot'] = True
+    stroke['y1'] += 24
+    assert read() == [20, 910]
+    stroke.update(y1=146, x=488)
+    assert read() == [20, 910]
+    stroke.update(x=322)
+    notes[1]['stems'][0]['x'] = 313
+    assert read() == [20, 910]
+
+
 def test_keep_the_bar_before_an_ison_on_the_melody_pitch():
     layers, notes, edges = score()
     notes[1].update(sign=None, preceding_breve=True)
