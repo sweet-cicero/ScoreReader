@@ -23,6 +23,41 @@ def head(x, place, up, flags=0, dot=False, marks=None):
 
 
 class BeamTest(unittest.TestCase):
+    def test_lower_chords_need_a_band_and_an_aligned_pair_above(self):
+        for case in ('aligned', 'separate stems', 'offset pair', 'missing band'):
+            with self.subTest(case=case):
+                ink = np.zeros((280, 220), np.uint8)
+                notes = [head(x, place, False) for x in (60, 112) for place in (0, 5)]
+                for note in notes:
+                    note['stems'][0].update(x=note['cx'] - 9, end=200)
+                if case == 'separate stems':
+                    notes[0]['stems'][0]['x'] += 6
+                if case != 'missing band':
+                    ink[195:205, 61:93] = 1
+                above = [(60, 136 if case == 'offset pair' else 112)]
+                beams._detached_beams(ink, notes, 20, above)
+                self.assertEqual([n['tails']['down'] for n in notes], [int(case == 'aligned')] * 4)
+
+    def test_detached_beams_require_evidence_in_both_voices(self):
+        for case in ('both', 'one', 'thin', 'offset', 'dot', 'bar', 'rest', 'joined', 'clear'):
+            with self.subTest(case=case):
+                ink = np.zeros((280, 220), np.uint8)
+                notes = [head(x, place, place == 2) for x in (60, 112) for place in (0, 2)]
+                for note in notes:
+                    up = note['place'] == 2
+                    note['stems'][0].update(x=note['cx'] + (9 if up else -9), end=60 if up else 200)
+                ink[55:64, 79:111] = 1
+                if case != 'one':
+                    y = 182 if case == 'offset' else 195
+                    ink[y:y + (2 if case == 'thin' else 10), 61:93] = 1
+                if case == 'joined':
+                    ink[55:64, 69:121] = 1
+                notes[0]['dot'] = case == 'dot'
+                layers = dict(bare=ink, staves=[dict(number=1, space=20, system=0)], _handwritten_page=case != 'clear')
+                rests = [dict(staff=0, x=85 if case == 'rest' else 20)]
+                beams.restore(layers, notes, {0: [85] if case == 'bar' else []}, rests, None)
+                self.assertEqual([next(iter(n['tails'].values())) for n in notes], [int(case in ('both', 'clear'))] * 4)
+
     def test_thin_beam_between_two_upper_notes_before_a_sharp(self):
         for case in ('beam', 'gap', 'one end', 'no lower note', 'dotted note'):
             with self.subTest(case=case):

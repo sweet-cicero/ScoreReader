@@ -818,11 +818,71 @@ def _inner_sixteenth(layers, staff, group):
                 stems=[dict(direction='down', x=sx, end=end, length=end - y, marks=[], beam_only=False)])
 
 
+def _detached_band(bare, left, right, space):
+    """Find a short, thick stroke between the ends of two stems."""
+    if any(stem.get(k) is None for stem in (left, right) for k in ('x', 'end')):
+        return False
+    dx = right['x'] - left['x']
+    if not 1.7 * space < dx < 3.6 * space or abs(left['end'] - right['end']) > .65 * space:
+        return False
+    x0, x1 = round(left['x'] + .15 * space), round(right['x'] - .15 * space)
+    y0 = round(min(left['end'], right['end']) - .7 * space)
+    y1 = round(max(left['end'], right['end']) + .7 * space)
+    if x0 < 0 or y0 < 0 or x1 > bare.shape[1] or y1 > bare.shape[0]:
+        return False
+    patch = bare[y0:y1, x0:x1].astype(np.uint8)
+    for x, y, w, h, area in cv2.connectedComponentsWithStats(patch)[2][1:]:
+        if (x > 0 and x + w < patch.shape[1] and .44 * dx < w < .9 * dx and .24 * space < h < .8 * space
+                and .20 * space < area / w < .62 * space and area > .45 * w * h
+                and abs(x0 + x + w / 2 - (left['x'] + right['x']) / 2) < .38 * space
+                and abs(y0 + y + h / 2 - (left['end'] + right['end']) / 2) < .43 * space):
+            return True
+    return False
+
+
+def _chord_band(bare, first, second, space):
+    """Check the shared stems of two chords below an eighth-note pair."""
+    groups = []
+    for col in (first, second):
+        pair = [n for n in col if n['tails'] == {'down': 0}]
+        if (len(col) > 3 or len(pair) != 2
+                or any(n['hollow'] or n.get('dot') or len(n['stems']) != 1 for n in pair)
+                or pair[0]['stems'][0].get('x') != pair[1]['stems'][0].get('x')):
+            return
+        groups.append(pair)
+    if _detached_band(bare, groups[0][0]['stems'][0], groups[1][0]['stems'][0], space):
+        for chord in groups:
+            for n in chord:
+                n['tails']['down'] = 1
+
+
+def _detached_beams(bare, row, space, above):
+    """Require separate beam strokes above and below two handwritten chords."""
+    from .paired_notes import _columns
+
+    for first, second in itertools.pairwise(_columns(row, space)):
+        a, b = first[0]['cx'], second[0]['cx']
+        if any(max(abs(a - x), abs(b - y)) < .55 * space for x, y in above):
+            _chord_band(bare, first, second, space)
+        if len(first) != 2 or len(second) != 2:
+            continue
+        pairs = [sorted(col, key=lambda n: n['cy']) for col in (first, second)]
+        if any(n['hollow'] or n.get('dot') or len(n['stems']) != 1
+               or n['tails'] != {direction: 0} or n['stems'][0]['direction'] != direction
+               for pair in pairs for n, direction in zip(pair, ('up', 'down'))):
+            continue
+        if all(_detached_band(bare, a['stems'][0], b['stems'][0], space) for a, b in zip(*pairs)):
+            above.append((a, b))
+            for upper, lower in pairs:
+                upper['tails']['up'] = lower['tails']['down'] = 1
+
+
 def _unbarred(layers, heads, bars, rests):
     from .rests import before_accidentals
 
     if 'bare' not in layers:
         return
+    above = {}
     ensemble = {s.get('system') for s in layers['staves'] if s.get('number', 0)}
     for i, staff in enumerate(layers['staves']):
         if not np.isfinite(staff['space']) or staff['space'] < 10:
@@ -844,8 +904,14 @@ def _unbarred(layers, heads, bars, rests):
         if paired or (layers.get('crisp_page') and bars.get(i)):
             check = _under_whole if paired else _wide_dot
             for left, right in itertools.pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
-                if not any(r['staff'] == i and left < r['x'] < right for r in rests):
-                    check(layers['bare'], [h for h in row if left < h['cx'] < right], staff['space'])
+                cuts = sorted(r['x'] for r in rests if r['staff'] == i and left < r['x'] < right)
+                group = [h for h in row if left < h['cx'] < right]
+                if not cuts:
+                    check(layers['bare'], group, staff['space'])
+                if paired:
+                    for a, b in itertools.pairwise([left, *cuts, right]):
+                        _detached_beams(layers['bare'], [h for h in group if a < h['cx'] < b], staff['space'],
+                                        above.setdefault(staff.get('system'), []))
         if paired:
             continue
         if layers.get('_handwritten_page'):
