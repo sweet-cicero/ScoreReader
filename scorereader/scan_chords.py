@@ -1,5 +1,6 @@
 """Check the white openings inside chords on printed scans."""
 
+from collections import Counter
 from itertools import pairwise
 
 import cv2
@@ -563,28 +564,37 @@ def _divisi(ink, space, group, rejected):
         head['divisi_voice'] = voice
 
 
-def _repeated_thirds(ink, space, row):
-    """Check which stem reaches the middle head of repeated handwritten triads."""
+def _repeated_thirds(ink, space, row, *, printed=False):
+    """Check which stem reaches the middle head of repeated triads."""
     if space < 10:
         return
     columns = _columns(row, space)
+    if printed:
+        # Check for another chord with the same pitches on this staff.
+        counts = Counter(tuple(sorted(round(h['place']) for h in group)) for group in columns if len(group) == 3)
+    tails = 0 if printed else 1
     for i, group in enumerate(columns):
-        if len(group) != 3 or any(h['hollow'] or h.get('dot') or len(h['stems']) != 1 for h in group):
+        if (len(group) != 3 or any(h.get('dot') or len(h['stems']) != 1 for h in group)
+                or len({h['hollow'] for h in group}) != 1 or (not printed and group[0]['hollow'])):
             continue
         high, middle, low = sorted(group, key=lambda h: h['cy'])
         up, stem, down = (h['stems'][0] for h in (high, middle, low))
         if ('end' not in up or up['direction'] != 'up' or down['direction'] != 'down' or stem['direction'] != 'down'
                 or abs(stem['x'] - down['x']) > 0.15 * space
-                or any(h.get('tails', {}).get(h['stems'][0]['direction']) != 1 for h in group)):
+                or any(h.get('tails', {}).get(h['stems'][0]['direction']) != tails for h in group)):
             continue
         pitches = sorted(round(h['place']) for h in group)
         if any(q - p != 2 for p, q in pairwise(pitches)):
             continue
-        # A change of voice can occur at the first note of a new chord.
-        neighbors = columns[max(i - 1, 0):i] + columns[i + 1:i + 2]
-        if not any(sorted(round(h['place']) for h in other) == pitches
-                   and abs(other[0]['cx'] - group[0]['cx']) < 8 * space for other in neighbors):
-            continue
+        if printed:
+            if counts[tuple(pitches)] < 2 or middle.get('sign') is None:
+                continue
+        else:
+            # A change of voice can occur at the first note of a new chord.
+            neighbors = columns[max(i - 1, 0):i] + columns[i + 1:i + 2]
+            if not any(sorted(round(h['place']) for h in other) == pitches
+                       and abs(other[0]['cx'] - group[0]['cx']) < 8 * space for other in neighbors):
+                continue
         # Allow the stem to lean. Require continuous ink on the right and a gap on the left.
         radius = round(0.25 * space)
 
@@ -815,7 +825,10 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     if layers.get('grey') is not None and not layers.get('_handwritten_page'):
         for i, staff in enumerate(layers['staves']):
             if staff['space'] >= 12:
-                _faint_halves(layers['grey'], [n for n in heads if n['staff'] == i], staff['space'], bars.get(i, ()))
+                row = [n for n in heads if n['staff'] == i]
+                _faint_halves(layers['grey'], row, staff['space'], bars.get(i, ()))
+                if layers.get('ink') is not None and any(n.get('sign') is not None for n in row):
+                    _repeated_thirds(layers['ink'], staff['space'], row, printed=True)
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
         ledger.remove_line_tips(layers['ink'], layers['staves'], heads)
         for i, staff in enumerate(layers['staves']):

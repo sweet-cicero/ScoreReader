@@ -177,6 +177,31 @@ class ScanChordTest(unittest.TestCase):
                        dict(cx=245), dict(tails={'down': 1})):
             self.assertTrue(read(**change)[4], change)
 
+    def test_repeated_printed_triads_with_a_sharp_on_the_middle_note(self):
+        for case in ('connected', 'gap above', 'joined below', 'different chord', 'mixed durations'):
+            with self.subTest(case=case):
+                ink = np.zeros((190, 420), np.uint8)
+                heads = []
+                for x in (100, 350):
+                    for place, direction in ((4, 'up'), (2, 'down'), (0, 'down')):
+                        note = _head(x, place, direction, 1 if place == 2 else None)
+                        note.update(hollow=x == 350, tails={direction: 0})
+                        note['stems'][0]['end'] = 25 if direction == 'up' else 160
+                        heads.append(note)
+                    cv2.line(ink, (x + 11, 25), (x + 11, 60 if case == 'gap above' else 80), 1, 3)
+                    cv2.line(ink, (x - 11, 80 if case == 'joined below' else 100), (x - 11, 160), 1, 3)
+                if case == 'mixed durations':
+                    heads[1]['hollow'], heads[4]['hollow'] = True, False
+                if case == 'different chord':
+                    heads[-1]['place'] -= 1
+                scan_chords._repeated_thirds(ink, 20, heads, printed=True)
+                direction = 'up' if case == 'connected' else 'down'
+                for i in (1, 4):
+                    self.assertEqual(heads[i]['stems'][0]['direction'], direction)
+                    self.assertEqual(heads[i]['tails'], {direction: 0})
+                    self.assertEqual(heads[i]['sign'], 1)
+                    self.assertEqual(heads[i + 1]['stems'][0]['direction'], 'down')
+
     def test_repeated_eighth_chords_with_opposite_stems(self):
         for case in ('joined above', 'gap above', 'joined below', 'different pitches', 'longer note'):
             with self.subTest(case=case):
