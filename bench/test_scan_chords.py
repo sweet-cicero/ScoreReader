@@ -16,6 +16,37 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_dotted_half_below_a_displaced_quarter_between_unisons(self):
+        staff = dict(rows=[60, 80, 100, 120, 140], space=20, x0=0, x1=460)
+        for case in ('pair', 'no dot', 'eighth', 'no final unison', 'other bar'):
+            with self.subTest(case=case):
+                first = _head(90, -6, 'down')
+                low = _head(170, -6, 'down')
+                high = _head(218, -5, 'up')
+                held = _head(302, -4, 'up', -1)
+                last = _head(390, -5, 'down')
+                for n in (first, low, high, held, last):
+                    n['tails'] = {n['stems'][0]['direction']: 0}
+                for n in (first, last):
+                    n['stems'] += _head(n['cx'], n['place'], 'up')['stems']
+                    n['tails']['up'] = 0
+                first['hollow'] = high['hollow'] = False
+                low['dot'] = case != 'no dot'
+                if case == 'eighth':
+                    high['tails']['up'] = 1
+                notes = [first, low, high, held, last]
+                if case == 'no final unison':
+                    notes.pop()
+                if case == 'other bar':
+                    notes.pop(0)
+                scan_chords._offset_dotted_half(notes, 20)
+                if case == 'pair':
+                    bar, = staff_columns(staff, notes, [], 20)
+                    self.assertEqual([len(col) for col in bar], [2, 2, 1, 2])
+                    self.assertEqual({n['length'] for n in bar[1]}, {1, 3})
+                else:
+                    self.assertNotIn('paired_attack', low)
+
     def test_downstem_starts_inside_the_whole_note(self):
         for case in ('both', 'no stem', 'missing hole', 'no sign', 'wrong pitch', 'no peer'):
             with self.subTest(case=case):

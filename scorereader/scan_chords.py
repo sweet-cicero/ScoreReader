@@ -790,6 +790,25 @@ def _half_below_eighths(strokes, row, space):
     last['paired_attack'] = middle['paired_attack'] = last['cx']
 
 
+def _offset_dotted_half(group, space):
+    """Align a dotted half with the quarter and half in the upper voice between two unisons."""
+    notes = sorted(group, key=lambda n: n['cx'])
+    for i in range(len(notes) - 4):
+        first, low, high, held, last = notes[i:i + 5]
+        if (not low.get('dot') or not low['hollow'] or low.get('tails') != {'down': 0}
+                or high['hollow'] or not held['hollow'] or not 0.8 * space < high['cx'] - low['cx'] < 3 * space
+                or round(high['place']) - round(low['place']) != 1):
+            continue
+        if any(n.get('tails') != {'up': 0} or n.get('dot') or n.get('paired_attack') is not None
+               for n in (high, held)):
+            continue
+        if (low.get('paired_attack') is not None or round(first['place']) != round(low['place'])
+                or any(n.get('tails') != {'up': 0, 'down': 0} for n in (first, last))):
+            continue
+        # The dot and the two adjacent pitches can push the upper head to the right.
+        high['paired_attack'] = low['paired_attack'] = low['cx']
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
     _paired_breves(layers, heads, bars)
@@ -814,6 +833,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                     _half_below_eighths(layers.get('strokes'), group, staff['space'])
             if size != 1:
                 continue
+            for left, right in pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
+                _offset_dotted_half([n for n in row if left < n['cx'] < right], staff['space'])
             if note := _ending_whole(layers['ink'], staff, i, row, bars.get(i, ())):
                 heads.append(note)
     if not layers.get('_printed_photocopy') or layers.get('ink') is None:
