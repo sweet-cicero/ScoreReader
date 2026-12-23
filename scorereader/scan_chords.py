@@ -644,6 +644,42 @@ def _paired_breves(layers, heads, bars):
                 previous = x
 
 
+def _half_below_eighths(strokes, row, space):
+    """Align a displaced half note with the start of a four-note beam."""
+    if (not strokes or len(row) != 8 or any(h.get('dot') or len(h['stems']) != 1 for h in row)):
+        return
+    halves = sorted((h for h in row if h['hollow']), key=lambda n: n['cx'])
+    melody = sorted((h for h in row if not h['hollow']), key=lambda n: n['cx'])
+    if (len(halves) != 2 or halves[1].get('sign') is None
+            or not all(h.get('tails') == {'down': 0} for h in halves)
+            or melody[1].get('tails') != {'up': 0}
+            or any(h.get('tails') != {'up': 1} for h in melody[2:])):
+        return
+    first, last = halves
+    start, middle = melody[0], melody[2]
+    if (abs(first['cx'] - start['cx']) > .35 * space or start['cy'] >= first['cy']
+            or not .55 * space < last['cx'] - middle['cx'] < 1.1 * space
+            or not .6 * space < last['cy'] - middle['cy'] < 2 * space
+            or any(b['cx'] - a['cx'] < 2.5 * space for a, b in zip(melody, melody[1:]))):
+        return
+    # The first quarter can take the downstem of the half note below it.
+    if start.get('tails') == {'down': 0}:
+        if start['stems'][0].get('x') != first['stems'][0].get('x'):
+            return
+        tips = [s for s in strokes if s.get('slim') and .2 * space < s['x'] - start['cx'] < space
+                and 1.6 * space < start['cy'] - s['y0'] < 4 * space
+                and .4 * space < start['cy'] - s['y1'] < 1.4 * space]
+        if len(tips) != 1:
+            return
+        tip, = tips
+        up = dict(direction='up', x=tip['x'], end=tip['y0'], length=start['cy'] - tip['y0'],
+                  marks=[], beam_only=False)
+        start.update(stems=[up], tails={'up': 0})
+    elif start.get('tails') != {'up': 0}:
+        return
+    last['paired_attack'] = middle['paired_attack'] = last['cx']
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
     _paired_breves(layers, heads, bars)
@@ -660,6 +696,9 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
             if size == 2 and staff.get('number') == 0:
                 peer = [n for n in heads if n['staff'] == i + 1]
                 heads.extend(_reciting_chord(layers['ink'], staff, i, row, peer, bars.get(i, ())))
+                for left, right in pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
+                    group = [h for h in row if left < h['cx'] < right]
+                    _half_below_eighths(layers.get('strokes'), group, staff['space'])
             if size != 1:
                 continue
             if note := _ending_whole(layers['ink'], staff, i, row, bars.get(i, ())):
