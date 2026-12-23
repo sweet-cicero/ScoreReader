@@ -3952,6 +3952,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if width >= 2 and length <= 1 and 3.1 < abs(offset) <= 4.6:
                     outer = any(h['staff'] == staff['index'] and (h['hollow'] or h.get('dot'))
                                 and abs(h['cx'] - x) < 1.5 * staff['gap'] for h in heads)
+                if width >= 2 and length == Fraction(1, 2) and abs(offset + 3.5) < .15:
+                    # An eighth rest can sit above a quarter on the top line.
+                    outer = outer or any(h['staff'] == staff['index'] and not h['hollow']
+                                         and abs(h['cx'] - x) < .25 * staff['gap']
+                                         and abs(h['cy'] - staff['top']) < .15 * staff['gap']
+                                         and h['tails'] == {'down': 0} for h in heads)
                 if (abs(offset) <= 3.1 or outer) and staff['x0'] <= sign['x'] <= staff['x1']:
                     index = staff['index']
                     rests.setdefault(index, []).append(x)

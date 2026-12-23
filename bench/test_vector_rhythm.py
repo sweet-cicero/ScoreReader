@@ -76,6 +76,25 @@ def test_two_short_beams_restore_both_singers():
     assert all(n['length'] == Fraction(1, 2) for col in measure for n in col)
 
 
+def test_high_eighth_rest_before_a_voice_entry():
+    def read(rest_y):
+        signs = [_sign('rest 1/2', 80, rest_y), _sign('head black', 80, 80),
+                 _sign('head black', 105, 80), _sign('flag up 1', 112, 65),
+                 _sign('head black', 130, 77), _sign('head black', 133, 101)]
+        lines = [dict(x=80, top=80, bottom=100), dict(x=112, top=59, bottom=80),
+                 dict(x=137, top=56, bottom=77), dict(x=133, top=101, bottom=121)]
+        for x in (80, 130):
+            signs.append(_sign('head half', x, 164))
+            lines.append(dict(x=x, top=164, bottom=185))
+        staves = [_staff(), dict(_staff(), lines=[152, 158, 164, 170, 176])]
+        lines.append(dict(x=40, top=80, bottom=176))
+        score = vector._read(staves, signs, [], lines, [], [], '')
+        return [n['onset'] for n in score['notes'] if n['staff'] == 0 and n['x'] > 125]
+
+    assert read(71) == [1, 1]
+    assert read(64) != [1, 1]
+
+
 def test_encore_triplet_with_music_font_number():
     score = _triplet(number='encore')
     assert [n['length'] for n in score['parts'][0][0]['notes']] == [Fraction(1, 3)] * 3 + [1]

@@ -1427,6 +1427,18 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read(83), ([0, 1, 2], {(80, 85): 1, (86, 82.5): 2}))
         self.assertEqual(read(82)[0], [])
 
+    def test_flagged_high_eighth_above_a_displaced_lower_quarter(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 70, 1), (82.5, 90, 1), (105, 67.5, 1), (130, 70, 1), (130, 90, 1)]
+        stems = [(83, 53, 70), (79.5, 90, 105), (108, 50, 67.5), (133, 53, 70), (127, 90, 105)]
+
+        def read(flags):
+            return [e[2] for e in _attacks(heads, stems, [], [], 5, True, [], flags, targets={}, chords={})]
+
+        self.assertEqual(read([(86, 58, 1), (111, 55, 1)]), [0, .5, 1])
+        self.assertEqual(read([(111, 55, 1)]), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

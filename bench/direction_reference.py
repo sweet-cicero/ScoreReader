@@ -542,7 +542,12 @@ def _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, s
             continue
         # Aligned thirds can have a small offset between the two text runs.
         close = gap <= 0.85
-        if close and not (left[1] in (1, 2) and right[1] in (1, 2) and 0.4 < step < 2.1):
+        # A lower quarter can sit just to the right of a flagged eighth an octave above it.
+        octave = (close and .35 < gap < .65 and left[1] == right[1] == 1
+                  and 3.4 < (right[0] - left[0]) / space < 4.1
+                  and any(sign == 1 and 1 < (a - x) / space < 1.5 and b < left[0] - space
+                          for a, b, sign in symbols))
+        if close and not octave and not (left[1] in (1, 2) and right[1] in (1, 2) and 0.4 < step < 2.1):
             continue
         unison = left[1] == right[1] == 4 and step < 0.1 and 1.3 < gap < 1.8
         # A sign can shift the lower whole note at the end of a divided phrase.
