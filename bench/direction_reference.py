@@ -1812,8 +1812,20 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                          for a, _, v in strokes) for x, y, d, b, e in pairs)
     split = (cue or bool(pairs)) and (joined or shared)
     for note in small_heads:
-        if not (joined and chord_targets is not None and _upper_cue(note, heads, strokes, space, chord_targets)):
-            blockers.append(note[0] - 1.4 * space)
+        if joined and chord_targets is not None and _upper_cue(note, heads, strokes, space, chord_targets):
+            continue
+        x, y, value = note
+        # A small sung quarter can carry a separate syllable on the chant staff.
+        if (not joined and not split and value == 1 and x > clefs[0]
+                and all(abs(u - x) > 3 * space for u, _, _ in heads)
+                and not any(abs(u - x) < 2 * space for u, _, _ in symbols)
+                and any(.35 * space < a - x < .5 * space and abs(c - y) < .2 * space
+                        and 2 * space < c - b < 2.5 * space and _beam_count((a, b, c), strokes, beams, space) == 0
+                        for a, b, c in strokes)):
+            heads.append(note)
+            heads.sort()
+            continue
+        blockers.append(x - 1.4 * space)
     for bar, (start, end) in enumerate(zip(edges, edges[1:])):
         notes = [h for h in heads if start < h[0] < end]
         if grace_targets is not None:

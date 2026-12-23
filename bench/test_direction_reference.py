@@ -1372,6 +1372,19 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertFalse(grace(3.31))
         self.assertFalse(grace(2.96, 104))
 
+    def test_small_chant_quarter_has_a_separate_stem_and_space_for_a_syllable(self):
+        from bench.direction_reference import _events, _staves
+
+        def read(x, height):
+            small = dict(_symbol('œ', x), size=15)
+            spans = [self.spans[0], small, _symbol('œ', 110), _symbol('œ', 140)]
+            staff, = _staves(self.lines + self.stems[1:] + [_line(x + 2, 80 - height, x + 2, 80)])
+            return [e[3] for e in _events(spans, staff, 0)]
+
+        self.assertEqual(read(80, 11), [0, 1, 2])
+        self.assertEqual(read(80, 8), [])
+        self.assertEqual(read(104, 11), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
