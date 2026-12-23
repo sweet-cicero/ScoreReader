@@ -1074,16 +1074,27 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if len(short) == 1:
                 stems.extend(short)
         # A small cue and the lower singer can share the same downward stem.
-        if not split and len(group) == 2 and group[0] == group[1] and len(stems) == 3:
+        if (not split and len(group) == 2 and len(stems) == 3 and group[0][1] == group[1][1]
+                and abs(group[0][0] - group[1][0]) < .01 * space):
             lower, copy, upper = sorted(stems)
             if copy[0] < x < upper[0] and max(abs(a - b) for a, b in zip(lower, copy)) < .001 * space:
                 stems = [lower, upper]
         # A chant can print one head for each part at the same pitch.
         if (not split and len(group) == 2 and len(stems) == 1 and group[0][1] == group[1][1]
                 and abs(group[0][0] - group[1][0]) < .01 * space):
+            # The two copies share a melody voice even when an ison starts below them.
+            if chords is not None:
+                for a, b, _ in heads:
+                    if x <= a <= x + .25 * space and abs(b - group[0][0]) < .01 * space:
+                        chords[round(a, 2), round(b, 2)] = 1
             group = group[:1]
         elif (not split and len(group) == 3 and group[0] == group[1] == group[2] and group[0][1] == 2
               and len(stems) == 2 and min(s[0] for s in stems) < x < max(s[0] for s in stems)):
+            group = group[:2]
+        elif (split and len(group) == 4 and len(stems) == 2 and group[1] == group[2] == group[3]
+              and group[0][1] == group[1][1] == 1 and group[1][0] - group[0][0] >= .75 * space
+              and min(s[0] for s in stems) < x < max(s[0] for s in stems)):
+            # Three lower parts can share one printed quarter and one downward stem.
             group = group[:2]
         octave = _lower_octave(x, group, strokes, space)
         separate = None

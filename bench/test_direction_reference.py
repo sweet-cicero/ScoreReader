@@ -1528,6 +1528,33 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(92.0001), [0, .5, 1])
         self.assertEqual(beats(95), [])
 
+    def test_overprinted_chant_note_beside_an_ison(self):
+        from bench.direction_reference import _attacks
+
+        chords = {}
+        notes = [(80, 80, 1), (80.02, 80, 1)]
+        self.assertEqual(list(_attacks(notes, [(83, 62, 80)], [], [], 5, False, [], [], chords=chords)),
+                         [(80, 80, 0, 1)])
+        self.assertEqual(chords, {(80, 80): 1, (80.02, 80): 1})
+
+    def test_small_vertical_difference_on_a_shared_cue(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 80, 1), (80, 80.001, 1)]
+        stems = [(77, 80.1, 92), (77, 80.101, 92), (83, 63, 80)]
+        self.assertEqual(list(_attacks(notes, stems, [], [], 5, False, [], [])), [(80, 80, 0, 2)])
+
+    def test_three_copies_of_the_same_lower_quarter(self):
+        from bench.direction_reference import _attacks
+
+        def read(y):
+            notes = [(80, 80, 1), (80, 85, 1), (80, 85, 1), (80, y, 1), (115, 80, 1), (115, 85, 1)]
+            stems = [(83, 63, 80), (77, 85, 98), (118, 63, 80), (112, 85, 98)]
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, [], [])]
+
+        self.assertEqual(read(85), [0, 1])
+        self.assertEqual(read(82.5), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
