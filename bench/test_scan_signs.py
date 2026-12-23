@@ -7,6 +7,44 @@ import pytest
 from scorereader.scan_signs import recover
 
 
+def test_natural_in_the_space_above_two_ledger_lines():
+    from scorereader.scan_signs import _ledger_naturals
+
+    def read(case):
+        ink = np.zeros((480, 320), np.uint8)
+        low = dict(staff=0, cx=144, cy=200, place=-1, tails={'down': 1}, hollow=False)
+        heads = [low]
+        for x in (80, 230):
+            heads.append(dict(staff=0, cx=x, cy=108, place=8, ledgers=[108, 128], tails={'up': 1}))
+        for y in (100, 310):
+            cv2.ellipse(ink, (150, y), (11, 7), -25, 0, 360, 1, -1)
+            cv2.line(ink, (161, y), (161, y - 40), 1, 3)
+            for yy in (y + 8, y + 28):
+                ink[yy - 1:yy + 2, 133:172] = 1
+            if y == 100 and case == 'no sign':
+                continue
+            cv2.rectangle(ink, (124, y - 8), (134, y + 8), 1, 2)
+            ink[y - 18:y, 123:126] = 1
+            ink[y:y + 20, 133:136] = 1
+        if case != 'no sample':
+            heads.append(dict(staff=1, cx=150, cy=310, place=9, sign=0, ledgers=[318, 338],
+                              hollow=False, tails={'up': 0}))
+        if case in ('displaced', 'flat'):
+            heads.append(dict(staff=0, cx=148, cy=104, place=8, sign=-1 if case == 'flat' else 0,
+                              hollow=False, tails={'up': 0}))
+            low['tails'] = {'down': 0}
+        layers = dict(bare=ink, staves=[dict(space=20)] * 2,
+                      strokes=[dict(slim=case != 'no stem', x=161, y0=60, y1=106)])
+        _ledger_naturals(layers, heads)
+        return [(n['place'], n['sign'], n['tails']) for n in heads if n['staff'] == 0 and 'sign' in n]
+
+    assert read('missing') == [(9, 0, {'up': 1})]
+    assert read('displaced') == [(9, 0, {'up': 0})]
+    assert read('flat') == [(8, -1, {'up': 0})]
+    for case in ('no sign', 'no stem', 'no sample'):
+        assert not read(case)
+
+
 def test_sharp_beside_a_dotted_third():
     from scorereader.scan_signs import _dotted_sharp
 

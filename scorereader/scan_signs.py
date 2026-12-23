@@ -1226,6 +1226,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
     cautionary.recover(layers, heads)
     if layers.get('_handwritten_page'):
         _cancel_sharps(bare, staves, heads, bars or {})
+    _ledger_naturals(layers, heads)
     _signed_heads(staves, heads)
     for i, staff in enumerate(staves):
         row = [n for n in heads if n['staff'] == i]
@@ -2432,6 +2433,80 @@ def _flat_chords(layers, heads, staff):
                 and upper['stems'][0]['direction'] == 'up' and _flat_place(layers, upper, staff) == pitch):
             _raise_note(upper, staff, pitch)
             upper['sign'] = -1
+
+
+def _ledger_naturals(layers, heads):
+    """Use a printed natural on another staff to check the space above two ledger lines."""
+    samples = [h for h in heads if h.get('sign') == 0 and round(h['place']) == 9
+               and len(h.get('ledgers') or ()) == 2 and not h['hollow'] and h.get('tails') == {'up': 0}]
+    if not samples or not layers.get('strokes'):
+        return
+    bare = layers['bare']
+    for i, staff in enumerate(layers['staves']):
+        space = staff['space']
+        if space < 10 or not np.isfinite(space):
+            continue
+        row = [n for n in heads if n['staff'] == i]
+        guides = [n for n in row if n.get('tails') == {'up': 1} and round(n['place']) in (8, 9)
+                  and len(n.get('ledgers') or ()) == 2]
+        if len(guides) < 2:
+            continue
+        for low in row:
+            if (low.get('tails') not in ({'down': 1}, {'down': 0}) or low['hollow'] or low.get('dot')
+                    or low['place'] >= 3):
+                continue
+            x = low['cx']
+            near = [n for n in guides if 2 * space < abs(n['cx'] - x) < 6 * space]
+            if not any(n['cx'] < x for n in near) or not any(n['cx'] > x for n in near):
+                continue
+            lines = np.median([sorted(n['ledgers']) for n in near], axis=0)
+            y = lines[0] - .4 * space
+            upper = [n for n in row if abs(n['cx'] - x) < .65 * space and n['cy'] < low['cy'] - space]
+            if upper:
+                if (len(upper) != 1 or upper[0].get('sign') != 0 or round(upper[0]['place']) != 8
+                        or upper[0]['hollow'] or upper[0].get('tails') != {'up': 0} or upper[0].get('ledgers')):
+                    continue
+            elif low['tails'] != {'down': 1}:
+                continue
+            stems = [s for s in layers['strokes'] if s.get('slim') and .4 * space < s['x'] - x < space
+                     and 1.6 * space < y - s['y0'] < 2.6 * space and abs(s['y1'] - y) < .65 * space]
+            if len(stems) != 1:
+                continue
+            stem = stems[0]
+            cx = stem['x'] - .55 * space
+            if not any(.18 < w < .47 and .4 < h < .85 and fill > .7
+                       and .7 * space < cx - a < 1.45 * space and abs(y - b) < .25 * space
+                       for a, b, w, h, fill in _openings(bare, dict(cx=cx, cy=y), space)):
+                continue
+            if not _same_natural(bare, samples, i, cx, y, space):
+                continue
+            if upper:
+                upper[0].update(place=9, cx=cx, cy=y, ledgers=list(lines))
+            else:
+                note = sign_consensus._filled_note(staff, i, cx, y, 9, stem['x'], stem['y0'], 'up', 1)
+                note.update(sign=0, ledgers=list(lines), paired_attack=x)
+                low['paired_attack'] = x
+                heads.append(note)
+
+
+def _same_natural(bare, samples, index, x, y, space):
+    """Compare the note, the natural, and both ledger lines on the same page."""
+    def crop(cx, cy, pad):
+        a, b = round(cx) - round(1.8 * space) - pad, round(cx) + round(.92 * space) + pad
+        t, u = round(cy) - round(1.35 * space) - pad, round(cy) + round(1.38 * space) + pad
+        if a >= 0 and t >= 0 and b <= bare.shape[1] and u <= len(bare):
+            return bare[t:u, a:b].astype(np.uint8)
+
+    patch = crop(x, y, round(.28 * space))
+    if patch is None:
+        return False
+    for n in samples:
+        if n['staff'] == index:
+            continue
+        tile = crop(n['cx'], n['cy'], 0)
+        if tile is not None and tile.std() > 0 and cv2.matchTemplate(patch, tile, cv2.TM_CCOEFF_NORMED).max() > .78:
+            return True
+    return False
 
 
 def _repeat_natural(layers, heads, staff):
