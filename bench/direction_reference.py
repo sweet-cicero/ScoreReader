@@ -680,7 +680,8 @@ def _ison_positions(cues, notes, signs, space, targets):
         adjacent = [a for a, b, d in notes if d in (1, 2) and (
             abs(y - b) < 0.1 * space and (0.95 * space < abs(a - x) < 1.95 * space
                                          or a == notes[0][0] and 1.95 * space <= a - x < 3.25 * space)
-            or 0.8 * space < y - b < 1.2 * space and 0.3 * space < a - x < 1.4 * space)]
+            or 0.8 * space < y - b < 1.2 * space and 0.3 * space < a - x < 1.4 * space
+            or abs(y - b - space) < .08 * space and abs(a - x) < .1 * space)]
         if len(adjacent) == 1:
             targets[round(x, 2), round(y, 2)] = adjacent[0]
 

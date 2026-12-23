@@ -621,6 +621,14 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertIsNone(check(66))
         self.assertIsNone(check(70))
 
+    def test_diamond_one_space_below_the_same_attack(self):
+        for x, result in [(79.7, {'timed': 1}), (80.3, {'timed': 1}), (80.9, {'voice': 1})]:
+            mark = dict(mark='natural', x=x - 7, y=85, target_x=x, target_y=85, clef_pitch='G4', clef_y=85)
+            spans = self.spans + [symbol('n', x - 7, 85, 20), symbol('O', x, 85, 20)]
+            self.assertEqual(add_timing([mark], spans, self.paths), result)
+            if 'timed' in result:
+                self.assertEqual((mark['voice'], mark['onset']), (1, 0))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
