@@ -63,6 +63,32 @@ def test_parenthesized_starting_notes_need_both_sides_and_a_second_example():
     assert not any(n['slash'] for n in graces)
 
 
+def test_opening_whole_and_slashed_pitch_cue_before_a_flat():
+    bare = np.zeros((220, 340), np.uint8)
+    staff = dict(rows=[45, 70, 95, 120, 145], system=0, space=25)
+    layers = dict(staves=[staff], bare=bare)
+    whole = dict(staff=0, cx=70, cy=170, x0=54, x1=86, place=-6, hollow=True, stems=[], tails={})
+    stem = dict(x=135, end=58, direction='up')
+    cue = dict(staff=0, cx=125, cy=120, x0=114, x1=136, place=-2, hollow=True, stems=[stem], tails={'up': 0})
+    fragment = dict(cue, cx=134, cy=81, place=1, tails={'down': 1}, stems=[dict(direction='down', x=124, end=121)])
+    main = dict(staff=0, cx=210, cy=107, x0=195, x1=225, place=-1, hollow=False, sign=-1,
+                stems=[dict(direction='up', x=221, end=19)], tails={'up': 0})
+    cv2.line(bare, (135, 58), (135, 120), 1, 2)
+    cv2.line(bare, (118, 77), (146, 63), 1, 6)
+    heads = [whole, cue, fragment, main]
+    graces = []
+    scan_graces._pitch_cues(layers, heads, graces, set())
+    assert not graces
+    cv2.line(bare, (118, 89), (146, 75), 1, 6)
+    scan_graces._pitch_cues(layers, [whole, cue, dict(fragment, sign=0), main], graces, set())
+    assert not graces
+    scan_graces.recover(layers, heads, graces)
+    assert heads == [main]
+    assert main['sign'] == -1
+    assert graces == [dict(staff=0, cx=70, cy=170, place=-6, whole_cue=True, slash=False),
+                      dict(staff=0, cx=125, cy=120, place=-2, pitch_cue=True)]
+
+
 def test_pitch_cue_needs_two_strokes_and_a_smaller_opening_note():
     bare = np.zeros((170, 260), np.uint8)
     staff = dict(rows=[45, 70, 95, 120, 145], system=0, space=25)

@@ -155,7 +155,21 @@ def _pitch_cues(layers, heads, graces, remove):
         row = sorted((n for n in heads if n['staff'] == i and id(n) not in remove), key=lambda n: n['cx'])
         if len(row) < 2:
             continue
+        opening = row[0]
+        whole = (len(row) >= 3 and opening['hollow'] and not opening.get('stems')
+                 and not opening.get('dot') and opening.get('sign') is None
+                 and opening['place'] <= -4 and opening['x1'] - opening['x0'] < 1.55 * space
+                 and 1.4 * space < row[1]['cx'] - opening['cx'] < 3 * space)
+        if whole:
+            row = row[1:]
         cue, main = row[:2]
+        fragment = None
+        # Two slashes across the stem can form a false hollow head.
+        if (len(row) >= 3 and cue.get('tails') == {'up': 0} and len(cue['stems']) == 1
+                and main['hollow'] and main.get('tails') == {'down': 1} and main.get('sign') is None
+                and abs(main['cx'] - cue['stems'][0]['x']) < 0.45 * space
+                and 0.4 * space < main['cy'] - cue['stems'][0]['end'] < 1.4 * space):
+            fragment, main = main, row[2]
         if (not cue['hollow'] or cue.get('dot') or cue.get('tails') != {'up': 0} or len(cue['stems']) != 1
                 or not 0.6 * space < cue['x1'] - cue['x0'] < space
                 or not 2 * space < cue['cy'] - cue['stems'][0]['end'] < 3 * space
@@ -164,6 +178,12 @@ def _pitch_cues(layers, heads, graces, remove):
             continue
         if not _two_pitch_strokes(layers['bare'], cue['stems'][0], space):
             continue
+        if whole:
+            graces.append(dict(staff=i, cx=opening['cx'], cy=opening['cy'], place=round(opening['place']),
+                               whole_cue=True, slash=False))
+            remove.add(id(opening))
+        if fragment is not None:
+            remove.add(id(fragment))
         grace = dict(staff=i, cx=cue['cx'], cy=cue['cy'], place=round(cue['place']), pitch_cue=True)
         if cue.get('sign') is not None:
             grace['sign'] = cue['sign']
