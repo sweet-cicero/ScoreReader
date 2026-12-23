@@ -39,6 +39,44 @@ def _offset_stems(bar: list, gap: float) -> None:
         beats[note['voice']] += note['length']
 
 
+def _staggered_entries(bar: list, gap: float) -> None:
+    """Join two voices when a sign or dot separates their first notes."""
+    for i in reversed(range(len(bar) - 1)):
+        if i:
+            before = bar[i - 1]
+            if (len(before) != 2 or {n['voice'] for n in before} != {1, 2}
+                    or before[0]['length'] != before[1]['length']):
+                continue
+        if len(bar[i]) != 1 or len(bar[i + 1]) != 1:
+            continue
+        high, low = bar[i][0], bar[i + 1][0]
+        if (high['voice'] != 1 or low['voice'] != 2 or high.get('stem_x') is None or low.get('stem_x') is None
+                or high['place'] - low['place'] not in (0, 1)
+                or not 1.35 * gap < low['x'] - high['x'] < 2.75 * gap
+                or not high['x'] < high['stem_x'] < low['stem_x'] < low['x']
+                or not (low['head'].get('sign') is not None or high['length'] != low['length'])
+                or low['head'].get('lyric') or low['head'].get('lyrics_all')):
+            continue
+        # Each following note must enter in the voice that finishes first.
+        free = {1: high['length'], 2: low['length']}
+        end = i + 2
+        while end < len(bar) and len(bar[end]) == 1:
+            n = bar[end][0]
+            voice = n['voice']
+            if n.get('rest') or n.get('stem_x') is None or voice not in free or free[voice] >= free[3 - voice]:
+                break
+            free[voice] += n['length']
+            end += 1
+        if free[1] != free[2]:
+            continue
+        if end == len(bar):
+            if end - i < 4:
+                continue
+        elif len(bar[end]) != 2 or {n['voice'] for n in bar[end]} != {1, 2}:
+            continue
+        bar[i].extend(bar.pop(i + 1))
+
+
 def _attacks(bar: list, gap: float) -> None:
     if len(bar) == 2 and all(len(col) == 1 for col in bar):
         a, b = (col[0] for col in bar)
@@ -244,6 +282,7 @@ def _divided_unison(bar: list, gap: float) -> None:
 def align(plan: list, gap: float) -> None:
     for bar in plan:
         _offset_stems(bar, gap)
+        _staggered_entries(bar, gap)
         _attacks(bar, gap)
         _after_held_note(bar, gap)
         _close_chords(bar, gap)

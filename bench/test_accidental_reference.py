@@ -276,6 +276,24 @@ class AccidentalTimingTest(unittest.TestCase):
             events = _attacks(heads, strokes, [], [], 5, True, [], [(x, 82.5, 0)], targets={}, chords={})
             self.assertEqual([e[2] for e in events], expected)
 
+    def test_displaced_chord_with_room_for_an_accidental_or_dot(self):
+        from bench.direction_reference import _attacks
+
+        def check(x, y, dots=()):
+            heads = [(80, 80, 1), (x, y, 1), (120, 80, 1), (120, 90, 1)]
+            stems = [(83, 63, 80), (x - 3, y, y + 15), (123, 65, 80), (117, 90, 107)]
+            targets, chords = {}, {}
+            events = list(_attacks(heads, stems, [], [], 5, True, [], dots, targets=targets, chords=chords))
+            return [e[2] for e in events], targets, chords
+
+        beats, targets, voices = check(93, 82.5)
+        self.assertEqual(beats, [0, 1])
+        self.assertEqual(targets[93, 82.5], 80)
+        self.assertEqual(voices, {(80, 80): 1, (93, 82.5): 2})
+        self.assertFalse(check(96, 82.5)[2])
+        self.assertFalse(check(90, 80)[2])
+        self.assertEqual(check(90, 80, [(96, 80, 0)])[0], [0])
+
     def test_close_notes_need_both_contacts_on_a_divided_staff(self):
         from bench.direction_reference import _attacks
 

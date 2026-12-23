@@ -10,6 +10,29 @@ def note(x, length, voice, place=0):
 
 
 class OffsetStemTest(unittest.TestCase):
+    def test_displaced_unison_with_two_independent_rhythms(self):
+        def read(last, shift=11):
+            bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],
+                   [note(91, 2, 1)], [note(104, Fraction(1, 2), 2)],
+                   [note(118, Fraction(3, 2), 2)], [note(145, 1, 1)], [note(162, last, 2)]]
+            vector_voices.align([bar], 6)
+            return [len(c) for c in bar]
+
+        self.assertEqual(read(Fraction(1, 2)), [2, 1, 1, 1, 1, 1])
+        self.assertEqual(read(1), [1] * 7)
+        self.assertEqual(read(Fraction(1, 2), 20), [1] * 7)
+
+    def test_lower_accidental_displaces_a_quarter_between_chords(self):
+        def read(sign):
+            bar = [[note(50, 1, 1), note(50, 1, 2)], [note(80, 1, 1)],
+                   [note(95, 1, 2)], [note(120, 1, 1), note(120, 1, 2)]]
+            bar[2][0]['head']['sign'] = sign
+            vector_voices.align([bar], 6)
+            return [len(c) for c in bar]
+
+        self.assertEqual(read(0), [2, 2, 2])
+        self.assertEqual(read(None), [2, 1, 1, 2])
+
     def test_sustained_upper_voice(self):
         bar = [[note(60, 1, 2)], [note(69, 3, 1, 1)],
                [note(85, Fraction(1, 2), 2)], [note(95, Fraction(1, 2), 2)], [note(105, 1, 2)],
