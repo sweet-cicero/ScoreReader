@@ -1872,6 +1872,46 @@ def _cue_duet(notes, cues, strokes, beams, symbols, space):
     return events
 
 
+def _moving_cues(notes, cues, strokes, beams, space, top, targets, chords):
+    """Check a small upper part against a held half or whole note."""
+    if len(cues) < 2 or sum(d for _, _, d in cues) not in (2, 4):
+        return
+    for x, y, value in cues:
+        stems = [s for s in strokes if .28 < (s[0] - x) / space < .5 and abs(s[2] - y) < .22 * space
+                 and 1.5 < (s[2] - s[1]) / space < 2.5]
+        if value not in (1, 2) or len(stems) != 1 or _beam_count(stems[0], strokes, beams, space) != 0:
+            return
+    duration = sum(d for _, _, d in cues)
+    held = [(x, y) for x, y, d in notes if d == duration and abs(x - cues[0][0]) < 1.3 * space]
+    if not held or any(b - a < 2 * space for (a, _, _), (b, _, _) in zip(cues, cues[1:])):
+        return
+    local, voices = {}, {}
+    events = list(_attacks(notes, strokes, beams, [], space, True, [], [], targets=local, chords=voices, top=top))
+    first = [q for a, _, q, n in events if n == 2 and any(abs(a - x) < .25 * space for x, _ in held)]
+    if len(first) != 1:
+        return
+    onset = first[0]
+    extra = []
+    for j, (x, y, length) in enumerate(cues):
+        aligned = [a for a, _, q, _ in events if q == onset]
+        if aligned:
+            if len(aligned) != 1 or abs(x - aligned[0]) > (1.4 if not j else .35) * space:
+                return
+            target = aligned[0]
+        elif (len(cues) == 2 and duration == 2 and j == 1 and events[-1][2] == first[0]
+              and x - events[-1][0] > 3 * space):
+            target = x
+            extra.append((x, y, onset, 1))
+        else:
+            return
+        key = round(x, 2), round(y, 2)
+        local[key], voices[key] = target, 3
+        onset += length
+    targets.update(local)
+    chords.update(voices)
+    return events + extra
+
+
 def _upper_cue(note, full, strokes, space, chords):
     """Check a small upper part above two full-size notes with the same rhythm."""
     x, y, length = note
@@ -2574,6 +2614,15 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 pauses.append((x, 1))
             else:
                 limits.append(x)
+        if (joined and split and chord_targets is not None and lower_targets is not None
+                and len(limits) >= 2 and not signs and not pauses and not threes):
+            small = sorted((a, b, d) for a, b, d in small_heads if start < a < end and a - 1.4 * space in limits)
+            if len(small) == len(limits):
+                events = _moving_cues(notes, small, strokes, beams, space, top, lower_targets, chord_targets)
+                if events:
+                    for x, y, q, count in events:
+                        yield x, y, bar, q, start, count
+                    continue
         if (joined and chord_targets is not None and lower_targets is not None
                 and len(limits) == len(notes) and not pauses and not threes):
             small = [(a, b, d) for a, b, d in small_heads if start < a < end and a - 1.4 * space in limits]

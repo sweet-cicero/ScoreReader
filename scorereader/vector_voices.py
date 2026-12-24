@@ -213,6 +213,49 @@ def _after_held_note(bar: list, gap: float) -> None:
                 bar[k].append(bar[k - 1].pop())
 
 
+def _cue_line(bar: list, gap: float) -> None:
+    """Keep a small upper line in time with a sustained note and a lower part."""
+    def cue(n):
+        return (n['voice'] == 1 and n.get('stem_x') is not None and n['stem_x'] > n['x']
+                and 2.4 * gap < n['head'].get('small', 0) < 3.2 * gap and n['length'] in (1, 2))
+
+    for i in range(len(bar) - 2, -1, -1):
+        first = bar[i]
+        if len(first) not in (2, 3) or any(n.get('rest') for n in first):
+            continue
+        full = [n for n in first if n['head'].get('small', 0) > 3.45 * gap]
+        if len(full) != 2 or {n['voice'] for n in full} != {1, 2}:
+            continue
+        held, lower = sorted(full, key=lambda n: n['voice'])
+        if held['length'] not in (2, 4) or held['length'] < lower['length']:
+            continue
+        separate = len(first) == 2
+        if separate and len(bar[i + 1]) != 1:
+            continue
+        cues = [n for n in (bar[i + 1] if separate else first) if not n.get('rest') and cue(n)]
+        if len(cues) != 1 or abs(cues[0]['x'] - held['x']) > 1.3 * gap:
+            continue
+        upper_time, lower_time = cues[0]['length'], lower['length']
+        for column in bar[i + 1 + int(separate):]:
+            if min(upper_time, lower_time) >= held['length'] or any(n.get('rest') for n in column):
+                break
+            small = [n for n in column if cue(n)]
+            bass = [n for n in column if n['voice'] == 2]
+            if (len(column) != len(small) + len(bass) or len(small) > 1 or len(bass) > 1
+                    or bool(small) != (upper_time <= lower_time) or bool(bass) != (lower_time <= upper_time)):
+                break
+            if small:
+                upper_time += small[0]['length']
+                cues.extend(small)
+            if bass:
+                lower_time += bass[0]['length']
+        if len(cues) > 1 and upper_time == lower_time == held['length']:
+            for n in cues:
+                n['voice'] = 3
+            if separate:
+                first.extend(bar.pop(i + 1))
+
+
 def _repeated_inner_note(bar: list, gap: float) -> None:
     """Follow the middle note through two chords when only the outside notes have stems."""
     for i in range(len(bar) - 3, -1, -1):
@@ -495,6 +538,7 @@ def align(plan: list, gap: float) -> None:
         _attacks(bar, gap)
         _after_dotted_quarter(bar, gap)
         _after_held_note(bar, gap)
+        _cue_line(bar, gap)
         _repeated_inner_note(bar, gap)
         _close_chords(bar, gap)
         _whole_duration(bar, gap)

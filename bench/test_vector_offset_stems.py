@@ -121,6 +121,32 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read(2), (2, 1))
         self.assertEqual(read(1), (3, 2))
 
+    def test_an_upper_cue_line_uses_the_third_voice(self):
+        def read(length):
+            large = [dict(note(80, 2, v, p), head={'small': 20}) for v, p in ((1, 4), (2, 0))]
+            first = dict(note(85, 1, 1, 3), head={'small': 13})
+            second = dict(note(110, length, 1, 2), head={'small': 13})
+            bar = [large, [first], [second]]
+            vector_voices.align([bar], 5)
+            return len(bar), first['voice'], second['voice']
+
+        self.assertEqual(read(1), (2, 3, 3))
+        self.assertEqual(read(2), (3, 1, 1))
+
+    def test_a_cue_line_can_finish_over_four_lower_eighths(self):
+        def full(x, length, voice):
+            return dict(note(x, length, voice), head={'small': 20})
+
+        bar = [[full(80, 4, 1), full(80, .5, 2)], [dict(note(86, 1, 1), head={'small': 13})]]
+        for j in range(1, 8):
+            x = 80 + 15 * j
+            column = [full(x, .5, 2)]
+            if j in (2, 4):
+                column.append(dict(note(x, j // 2, 1), head={'small': 13}))
+            bar.append(column)
+        vector_voices.align([bar], 5)
+        self.assertEqual([i for i, col in enumerate(bar) for n in col if n['voice'] == 3], [0, 2, 4])
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

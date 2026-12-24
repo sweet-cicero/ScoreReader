@@ -2063,6 +2063,19 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats, [0, 1])
         self.assertEqual([voices[x, 75] for x in (80, 112)], [1, 1])
 
+    def test_two_small_quarters_can_fill_a_sustained_half(self):
+        from bench.direction_reference import _moving_cues
+
+        notes = [(80, 70, 2), (80, 80, 2)]
+        lines = [(83, 54, 69.5), (77, 80.5, 96), (86, 63, 72), (111, 66, 75)]
+        cues = [(84, 72.5, 1), (109, 75, 1)]
+        targets, voices = {}, {}
+        events = _moving_cues(notes, cues, lines, [], 5, 70, targets, voices)
+        self.assertEqual([e[2] for e in events], [0, 1])
+        self.assertEqual(targets[84, 72.5], 80)
+        self.assertEqual(voices[109, 75], 3)
+        self.assertIsNone(_moving_cues(notes, cues, lines[:-1], [], 5, 70, {}, {}))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
