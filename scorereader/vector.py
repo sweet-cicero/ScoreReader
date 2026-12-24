@@ -3156,6 +3156,16 @@ def _shared_dot(plan: list, sources: dict[int, list[int]] | None = None) -> None
                         or short['place'] - long['place'] != 2):
                     continue
             plain = short['length'] * Fraction(2, 3)
+            if not shared_head and plain == 2 and i + 3 == len(bar) and len(bar[-2]) == len(bar[-1]) == 1:
+                upper, lower = bar[-2][0], bar[-1][0]
+                if (not upper.get('rest') and not lower.get('rest') and upper['voice'] == 1 and lower['voice'] == 2
+                        and upper['length'] == 2 and lower['length'] == 1 and upper['place'] > lower['place']
+                        and upper.get('stem_x') and upper['stem_x'] > upper['x']
+                        and lower.get('stem_x') and lower['stem_x'] < lower['x']):
+                    # The lower quarter finishes with the second upper half.
+                    short['length'] = plain
+                    short['head'].pop('dot', None)
+                    continue
             elapsed = plain
             for following in bar[i + 1:]:
                 if any(e.get('rest') for e in following):

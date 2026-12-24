@@ -1710,6 +1710,26 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(_lengths(unison, stems, [], stems, [(90, 82, 0)], 80, 5, [80, 86]), [1, 3])
         self.assertIsNone(_lengths(unison, stems, [], stems, [(89, 82, 0)], 80, 5, [80, 86]))
 
+    def test_half_restores_a_single_dot_above_the_lower_part(self):
+        from bench.direction_reference import _attacks
+
+        def beats(value):
+            notes = [(80, 80, 2), (80, 85, 2), (110, 82.5, 2), (125, 87.5, value)]
+            stems = [(83, 63, 79.5), (77, 85.5, 99), (113, 65, 82), (122, 88, 101)]
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, [], [(86, 82.5, 0)], targets={})]
+
+        self.assertEqual(beats(1), [0, 2, 3])
+        self.assertEqual(beats(2), [0])
+
+    def test_two_beamed_eighths_complete_a_dotted_lower_half(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 80, 2), (80, 85, 2), (110, 77.5, 1), (130, 75, 1), (150, 80, 1), (150, 87.5, 1)]
+        stems = [(83, 63, 79.5), (77, 85.5, 99), (113, 61, 77), (133, 60, 74.5), (153, 64, 80), (147, 88, 102)]
+        beam = [(113, 59, 133, 62, 2.5)]
+        attacks = _attacks(heads, stems, beam, [], 5, True, [], [(86, 82.5, 0)], targets={})
+        self.assertEqual([e[2] for e in attacks], [0, 2, 2.5, 3])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

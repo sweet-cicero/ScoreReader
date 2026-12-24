@@ -890,9 +890,21 @@ def _lower_dot(group, columns, onsets, strokes, beams, symbols, space):
             return False
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 2 < (c - b) / space < 5 and abs((c if a > x else b) - y) < 0.32 * space]
-        if len(stems) != 1 or stems[0][0] < x or _beam_count(stems[0], strokes, beams, space) != 0:
+        if len(stems) != 1 or stems[0][0] < x:
             return False
-        total += duration
+        beam = _beam_count(stems[0], strokes, beams, space)
+        if beam not in (0, 1) or (beam and duration != 1):
+            return False
+        total += duration / 2 ** beam
+        if (total == end + 1 and duration == 2 and len(columns) == 2
+                and group[0][1] == group[1][1] == 2 and len(onsets[following]) == 1):
+            # The last lower quarter and the upper half can finish the bar together.
+            low, value = onsets[following][0]
+            return (value == 1 and low > y + .75 * space
+                    and not any(a >= following - .1 * space for a, _, _ in symbols)
+                    and sum(.4 * space < following - a < .8 * space and abs(b - low) < .2 * space
+                            and 2 * space < c - b < 4 * space and _beam_count((a, b, c), strokes, beams, space) == 0
+                            for a, b, c in strokes) == 1)
         if total >= end:
             return total == end and len(onsets[following]) == 2
     return False

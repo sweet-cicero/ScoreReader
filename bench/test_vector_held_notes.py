@@ -102,6 +102,22 @@ def test_short_stems_in_the_middle_of_three_voices():
     assert read(90) == (3, 2, 1)
 
 
+def test_lower_quarter_finishes_with_the_second_upper_half():
+    def read(stem, length):
+        top = dict(_event(80, -2, 83), length=3)
+        low = dict(_event(80, -4, 77, voice=2), length=3)
+        for e in (top, low):
+            e['head'].update(dot=True, hollow=True)
+        second = dict(_event(110, -3, 113), length=2)
+        last = dict(_event(125, -5, stem, voice=2), length=length)
+        vector._shared_dot([[[top, low], [second], [last]]], {id(n['head']): [55] for n in (top, low)})
+        return top['length'], low['length']
+
+    assert read(122, 1) == (2, 3)
+    assert read(128, 1) == (3, 3)
+    assert read(122, 2) == (3, 3)
+
+
 def test_short_stem_near_a_ledger_line():
     head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
     down = dict(x=60.4, top=101, bottom=109)
