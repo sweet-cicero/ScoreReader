@@ -18,7 +18,9 @@ from fractions import Fraction
 from pathlib import Path
 
 from bench.dynamics_reference import _glyph as _level
-from bench.markings_reference import _ENDING_TITLE, _ENGLISH_TEMPO, _FONTS, _glyph, _subset_fonts, _visible_spans
+from bench.markings_reference import (
+    _ENDING_TITLE, _ENGLISH_TEMPO, _FONTS, _glyph, _staccato_rows, _subset_fonts, _visible_spans,
+)
 
 _NOTE_MARKS = {'accent', 'strong-accent', 'staccato', 'tenuto', 'fermata', 'breath-mark', 'caesura', 'trill', 'turn', 'mordent'}
 _LEVELS = {'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'sfz'}
@@ -2100,6 +2102,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 for a, b, _ in heads))]
     edges, repeats = _barlines(boundaries, top, bottom, space, left, right, dots, digits, short)
     symbols = [s for s in symbols if s[:2] not in repeats]
+    if len(dots) >= 3:
+        # A row of staccato dots above the stems does not extend the notes.
+        candidates = [dict(x=x, y=y, size=4 * space) for x, y in dots if (x, y) not in repeats]
+        staccato = {(s['x'], s['y']) for s in _staccato_rows(candidates, [dict(x=x, y=y) for x, y, _ in heads])}
+        symbols = [s for s in symbols if s[2] or s[:2] not in staccato]
     # One chant line can have a small cue or a whole ison below the melody.
     # A double stem on a unison alone does not split a single chant melody.
     joined = any(abs(x - left) < space and y < bottom and end > top and end - y > 6 * space

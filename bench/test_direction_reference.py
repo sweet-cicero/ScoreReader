@@ -1730,6 +1730,16 @@ class DirectionReferenceTest(unittest.TestCase):
         attacks = _attacks(heads, stems, beam, [], 5, True, [], [(86, 82.5, 0)], targets={})
         self.assertEqual([e[2] for e in attacks], [0, 2, 2.5, 3])
 
+    def test_staccato_row_preserves_the_independent_rhythm(self):
+        from bench.direction_reference import _events, _staves
+
+        staff, = _staves(self.paths)
+        dots = [_symbol('.', x, 58) for x in (81, 111, 141)]
+        beats = [e[3] for e in _events([*self.spans, *dots], staff, 0)]
+        self.assertEqual(beats, [0, 1, 3])
+        augmented = [_symbol('.', x, 80) for x in (86, 116, 146)]
+        self.assertEqual([e[3] for e in _events([*self.spans, *augmented], staff, 0)], [0, 1.5, 4.5])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
