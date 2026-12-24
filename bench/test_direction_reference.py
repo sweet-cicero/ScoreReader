@@ -1899,6 +1899,38 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(times(notes), [0, 1, 3])
         self.assertEqual(times(notes[:3] + notes[4:]), [])
 
+    def test_flags_and_a_single_dot_use_their_own_displaced_heads(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(70, 75, 1), (76, 77.5, 1), (100, 72.5, 1), (125, 80, 1)]
+        lines = [(73, 59, 74.5), (73, 78, 93), (103, 56, 72), (122, 80, 95)]
+
+        def times(signs):
+            return [e[2] for e in _attacks(notes, lines, [], [], 5, True, [], signs, targets={}, chords={})]
+
+        self.assertEqual(times([(82, 77.5, 0)]), [0, 1, 1.5])
+        self.assertEqual(times([(76, 64, 1), (76, 88, -1)])[:2], [0, .5])
+        self.assertEqual(times([(82, 77.5, 1)]), [0])
+
+    def test_rounding_does_not_reverse_a_displaced_unison(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(70, 75.001, 1), (76, 75, 2), (100, 72.5, 1), (126, 70, 1), (126, 80, 1)]
+        stems = [(73, 59, 74.5), (73, 75.5, 91), (103, 56, 72), (129, 53, 70), (123, 81, 98)]
+        events = list(_attacks(notes, stems, [], [], 5, True, [], [], targets={}, chords={}))
+        self.assertEqual([e[2] for e in events], [0, 1, 2])
+
+    def test_a_flagged_eighth_can_end_with_a_nearby_quarter(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(70, 75, 1), (76, 77.5, 1), (91, 77.5, 1), (103, 80, 1)]
+        stems = [(73, 59, 74.5), (73, 78, 93), (94, 62, 77), (100, 81, 98)]
+        targets = {}
+        signs = [(82, 77.5, 0), (103, 93, -1)]
+        events = list(_attacks(notes, stems, [], [], 5, True, [], signs, targets=targets, chords={}))
+        self.assertEqual([e[2] for e in events], [0, 1, 1.5])
+        self.assertEqual(targets[103, 80], 103)
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

@@ -717,9 +717,11 @@ def _offset_heads(onsets, strokes, space, split, targets, anchors):
         if len(down) == 1 and other in (1, 2) and (low - y > 0.4 * space or other != duration):
             # Different durations can move a lower unison to the right of a shared stem column.
             pairs[first] = [up[0], down[0]]
-            # Measure a dot from the head on its own stem when the two voices share a pitch.
-            if y == low and duration != other:
-                anchors[first] = (first, second)
+            # Measure each dot and flag from the head on its own stem.
+            if abs(y - low) < .01 * space:
+                # PDF rounding must not reverse a unison with two durations.
+                onsets[second][0] = (y, other)
+            anchors[first] = (first, second)
             onsets[first].extend(onsets.pop(second))
             if targets is not None:
                 targets[round(second, 2), round(low, 2)] = first
@@ -1399,7 +1401,21 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             stems = [None]
         elif x in offset:
             if not together:
-                return
+                # After a dotted quarter, two close notes can start separately and end together.
+                if (next_onsets[1] - next_onsets[0] != .5 or x not in anchors or targets is None
+                        or not split or triplets or len(group) != 2 or anchors[x][0] != x
+                        or anchors[x][1] - x < 1.8 * space or not all(offset[x])):
+                    return
+                end = columns[i + 1] if i + 1 < len(columns) else float('inf')
+                marks = [s for s in symbols if not before_column(s, x) and before_column(s, end)]
+                if _lengths(group, offset[x], beams, strokes, marks, x, space, anchors[x]) != [1, .5]:
+                    return
+                for v, ((pitch, _), a) in enumerate(zip(group, anchors[x])):
+                    if v:
+                        targets[round(a, 2), round(pitch, 2)] = a
+                    yield a, pitch, float(next_onsets[v]), 1
+                next_onsets = [next_onsets[0] + 1] * 2
+                continue
             stems = offset[x]
         elif len(group) == 1 and group[0][1] == 8:
             if split or stems or not together:
