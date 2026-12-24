@@ -1037,8 +1037,10 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 following = next((a for a in columns if a > x), None)
                 before = next((a for a in reversed(columns) if a < x), None)
                 # Two voices can share a rest between chords. Check their end times below.
+                octave_entry = (split and following is not None and rests.count((x, duration)) == 2
+                                and _lower_octave(following, sorted(onsets[following]), strokes, space))
                 shared = (before is not None and following is not None and duration in (0.5, 1)
-                          and len(onsets[before]) == len(onsets[following]) == 2)
+                          and len(onsets[before]) == 2 and (len(onsets[following]) == 2 or octave_entry))
                 during_hold = (split and targets is not None and before is not None and following is not None
                                and duration in (.5, 1) and len(onsets[before]) == 2
                                and len(onsets[following]) == 1)

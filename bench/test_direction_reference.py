@@ -1621,6 +1621,17 @@ class DirectionReferenceTest(unittest.TestCase):
         notes = [self.spans[0], _symbol('œ', 80, 97.5), flag, self.spans[-1]]
         self.assertEqual([e[3] for e in _events(notes, staff, 0)], [0, .5])
 
+    def test_two_shared_rests_before_a_chord_with_a_lower_octave(self):
+        from bench.direction_reference import _attacks
+
+        def beats(rests):
+            notes = [(80, 70, 1), (80, 80, 1), (120, 70, 1), (120, 80, 1), (120, 97.5, 1)]
+            stems = [(83, 54, 69.5), (77, 80.5, 95), (123, 54, 69.5), (117, 80.5, 114)]
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, rests, [])]
+
+        self.assertEqual(beats([(100, .5)] * 2), [0, 1.5])
+        self.assertEqual(beats([(100, .5)]), [0])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
