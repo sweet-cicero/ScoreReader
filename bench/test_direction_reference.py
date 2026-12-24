@@ -1632,6 +1632,20 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats([(100, .5)] * 2), [0, 1.5])
         self.assertEqual(beats([(100, .5)]), [0])
 
+    def test_two_short_middle_eighths_under_a_quarter(self):
+        from bench.direction_reference import _three_parts
+
+        notes = [(80, 70, 1), (80, 80, 1), (82, 90, 1), (95, 77.5, 1),
+                 (110, 70, 1), (110, 80, 1), (110, 90, 1)]
+        lines = [(83, 57, 69.5), (77, 80.5, 87), (79, 90.5, 103), (92, 78, 84.5),
+                 (113, 57, 69.5), (107, 80.5, 93), (107, 90.5, 103)]
+        beam = [(76.8, 83, 92.2, 88, 2.5)]
+        attacks, _, voices = _three_parts(notes, lines, beam, 5)
+        self.assertEqual([e[2] for e in attacks], [0, .5, 1])
+        self.assertEqual(voices[80, 80], 3)
+        self.assertFalse(_three_parts(notes, lines, [], 5))
+        self.assertFalse(_three_parts(notes, lines[:-1], beam, 5))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

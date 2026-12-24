@@ -4095,6 +4095,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             for measure in plan:
                 if width == 1:
                     _split_short_beams(measure, shapes, gap, stems)
+                else:
+                    _inner_eighths(measure, shapes, gap, stems)
                 _recited_halves(measure, gap)
             _shared_dot(plan, dot_sources)
             _displaced_wholes(plan, gap)
@@ -4480,6 +4482,35 @@ def _beamed_unisons(column, lines, shapes, gap):
         for i, (n, stem) in enumerate(zip(column, stems)):
             parts[i].append(dict(n, voice=voice, length=Fraction(1, 2), stem_x=stem['x']))
     return parts
+
+
+def _inner_eighths(measure, shapes, gap, lines):
+    """Check for short stems between two sustained outer voices."""
+    for i in range(len(measure) - 3, -1, -1):
+        first, offset, following = measure[i:i + 3]
+        if (len(first) != 2 or len(offset) != 1 or len(following) != 1
+                or any(e.get('rest') or e['length'] != 1 for e in first + offset + following)):
+            continue
+        high, middle = sorted(first, key=lambda e: -e['place'])
+        low, other = offset[0], following[0]
+        if (not high.get('stem_x') or high['stem_x'] < high['x'] or high['voice'] != 1
+                or not low.get('stem_x') or low['stem_x'] > low['x'] or low['voice'] != 2
+                or not .28 * gap < low['x'] - high['x'] < .6 * gap
+                or not 2 * gap < other['x'] - middle['x'] < 4 * gap
+                or any(e.get('stem_x') or e['head'].get('hollow') or e['head'].get('voice_signs')
+                       or not low['place'] < e['place'] < high['place'] for e in (middle, other))):
+            continue
+        pair = []
+        for note in (middle, other):
+            head = note['head']
+            stems = [s for s in lines if 1 < (s['bottom'] - s['top']) / gap < 1.5
+                     and abs(s['x'] - head['x0']) < .1 * gap and abs(s['top'] - head['cy']) < .22 * gap]
+            if len(stems) == 1:
+                pair.append(dict(x=stems[0]['x'], end=stems[0]['bottom']))
+        if len(pair) == 2 and _common_beam(pair, shapes, gap):
+            for note, stem in zip((middle, other), pair):
+                note.update(voice=3, length=Fraction(1, 2), stem_x=stem['x'])
+            first.extend(measure.pop(i + 1))
 
 
 def _split_short_beams(measure, shapes, gap, lines=()):

@@ -974,9 +974,70 @@ def _recited_prefix(columns, onsets, strokes, space):
     return 0
 
 
+def _three_parts(heads, strokes, beams, space):
+    """Check three complete rhythms when the two lower parts have separate stems."""
+    if len(heads) < 7 or not .28 < (heads[2][0] - heads[0][0]) / space < 1.3:
+        return
+    free = [0, 0, 0]
+    attacks, positions, voices = [], {}, {}
+    i = 0
+    while i < len(heads):
+        beat = min(free)
+        due = [j for j, release in enumerate(free) if release == beat]
+        group = sorted(heads[i:i + len(due)], key=lambda n: n[1])
+        x = heads[i][0]
+        i += len(due)
+        if (len(group) != len(due) or max(a for a, _, _ in group) - x > 1.3 * space
+                or (i < len(heads) and heads[i][0] - max(a for a, _, _ in group) < 1.5 * space)):
+            return
+        for j, (a, y, length) in zip(due, group):
+            side = 1 if j == 0 else -1
+            stem = [(u, b, c) for u, b, c in strokes if .42 < side * (u - a) / space < .73
+                    and abs((c if j == 0 else b) - y) < .24 * space and 1 < (c - b) / space < 4.5]
+            if len(stem) != 1 or length not in (1, 2):
+                return
+            u, b, c = stem[0]
+            tip = b if j == 0 else c
+            hits = [(left, top, right, bottom, h) for left, top, right, bottom, h in beams
+                    if left - .1 * space <= u <= right + .1 * space and top - 1 <= tip <= bottom + 1]
+            if hits:
+                # Two singers can print the same beam with slightly different end points.
+                if (length != 1 or len(hits) > 2 or any(max(values) - min(values) > .18 * space
+                                                        for values in zip(*hits))):
+                    return
+                for left, top, right, bottom, h in hits:
+                    if (not .38 < h / space < .62 or min(abs(u - left), abs(u - right)) > .21 * space
+                            or not all(any(abs(v - edge) < .18 * space and top - 1 <= (p if j == 0 else q) <= bottom + 1
+                                           for v, p, q in strokes) for edge in (left, right))):
+                        return
+                length = .5
+            elif c - b <= 2 * space:
+                return
+            free[j] += length
+            key = round(a, 2), round(y, 2)
+            positions[key] = x
+            voices[key] = 1 if j == 0 else 3 if j == 1 and 2 not in due else 2
+        if 1 in due and 2 in due and free[1] != free[2]:
+            # Give the separate inner line its own voice.
+            a, y, _ = group[-2]
+            voices[round(a, 2), round(y, 2)] = 3
+        attacks.append((x, group[0][1], float(beat), len(group)))
+    if free[0] == free[1] == free[2] and any(n < 3 for _, _, _, n in attacks):
+        return attacks, positions, voices
+
+
 def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, threes=(), targets=None, *, top=None,
              chords=None, ison_cue=False, positioned=()):
     """Track both voices. Assign marks only where the two voices start together."""
+    if (split and targets is not None and chords is not None and not blockers and not rests
+            and not symbols and not threes and not positioned):
+        trio = _three_parts(heads, strokes, beams, space)
+        if trio:
+            attacks, positions, voices = trio
+            targets.update(positions)
+            chords.update(voices)
+            yield from attacks
+            return
     limit = min(blockers, default=float('inf'))
     onsets = {}
     column = None

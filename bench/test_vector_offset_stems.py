@@ -70,6 +70,18 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read(1, 2, 1, 83), (3, 1))
         self.assertEqual(read(1, 1, 1), (3, 1))
 
+    def test_inner_half_starts_after_a_lower_quarter_chord(self):
+        def read(direction):
+            held = note(105, 2, 1, -1)
+            held['head']['stems'] = [dict(direction=direction)]
+            bar = [[note(80, 2, 1, 1), note(86, 1, 2), note(86, 1, 2, -4)],
+                   [held, note(105, 1, 2, -3)], [note(120, 2, 1), note(120, 1, 2, -5)]]
+            vector_voices.align([bar], 5)
+            return held['voice']
+
+        self.assertEqual(read('down'), 3)
+        self.assertEqual(read('up'), 1)
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

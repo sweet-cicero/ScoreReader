@@ -389,6 +389,24 @@ def _ties(plan: list) -> None:
             solo.extend(col[0] for col in bar)
 
 
+def _inner_half(bar: list) -> None:
+    """A middle half note can start one beat after the upper half note."""
+    for start, entry, next_pair in zip(bar, bar[1:], bar[2:]):
+        if (len(start) != 3 or len(entry) != 2 or len(next_pair) != 2
+                or any(e.get('rest') for e in start + entry + next_pair)):
+            continue
+        top, middle, bass = sorted(start, key=lambda e: -e['place'])
+        held, low = sorted(entry, key=lambda e: -e['place'])
+        high, end = sorted(next_pair, key=lambda e: -e['place'])
+        if (top['length'] == held['length'] == high['length'] == 2
+                and middle['length'] == bass['length'] == low['length'] == end['length'] == 1
+                and top['voice'] == held['voice'] == high['voice'] == 1
+                and middle['voice'] == bass['voice'] == low['voice'] == end['voice'] == 2
+                and top['place'] > held['place'] > low['place'] and not held['head'].get('voice_signs')
+                and any(s['direction'] == 'down' for s in held['head'].get('stems', ()))):
+            held['voice'] = 3
+
+
 def _divided_unison(bar: list, gap: float) -> None:
     """Keep the sustained pitch when a third singer moves away from a unison."""
     for i in range(len(bar) - 3, -1, -1):
@@ -428,4 +446,5 @@ def align(plan: list, gap: float) -> None:
         _lower_whole(bar)
         _single_line(bar)
         _divided_unison(bar, gap)
+        _inner_half(bar)
     _ties(plan)

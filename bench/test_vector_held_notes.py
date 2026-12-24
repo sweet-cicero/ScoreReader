@@ -84,6 +84,24 @@ def test_open_chord_head_interrupts_a_shared_upward_stem():
     assert read(83, False) == 69.6
 
 
+def test_short_stems_in_the_middle_of_three_voices():
+    def read(end):
+        upper = _event(80, 4, 83)
+        middle = _event(80, 0, None, voice=2)
+        middle['head'].update(x0=77, cy=80)
+        lower = _event(82, -4, 79, voice=2)
+        other = _event(95, 1, None)
+        other['head'].update(x0=92, cy=77.5)
+        bar = [[upper, middle], [lower], [other]]
+        shapes = [dict(points=[(77, 86), (end, 83.5), (end, 86), (77, 88.5)])]
+        stems = [dict(x=77, top=80.5, bottom=87), dict(x=92, top=78, bottom=84.5)]
+        vector._inner_eighths(bar, shapes, 5, stems)
+        return len(bar), middle['voice'], other['length']
+
+    assert read(92) == (2, 3, .5)
+    assert read(90) == (3, 2, 1)
+
+
 def test_short_stem_near_a_ledger_line():
     head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
     down = dict(x=60.4, top=101, bottom=109)
