@@ -1695,6 +1695,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(73), [0, 1, 3])
         self.assertEqual(beats(78), [0])
 
+    def test_dot_positions_in_close_and_displaced_chords(self):
+        from bench.direction_reference import _lengths
+
+        stems = [(83, 64, 79.5), (83, 83, 97)]
+        notes = [(80, 1), (82.5, 2)]
+        dots = [(92, 78, 0), (92, 83, 0)]
+        self.assertEqual(_lengths(notes, stems, [], stems, dots, 80, 5), [1.5, 3])
+        self.assertIsNone(_lengths(notes, [stems[0], (77, 83, 97)], [], stems, dots, 80, 5))
+        halves = [(80, 2), (85, 2)]
+        self.assertEqual(_lengths(halves, stems, [], stems, [(92, 80, 0), (86, 85, 0)], 80, 5), [3, 3])
+        self.assertIsNone(_lengths(halves, stems, [], stems, [(92, 82, 0), (86, 85, 0)], 80, 5))
+        unison = [(80, 1), (80, 2)]
+        self.assertEqual(_lengths(unison, stems, [], stems, [(90, 82, 0)], 80, 5, [80, 86]), [1, 3])
+        self.assertIsNone(_lengths(unison, stems, [], stems, [(89, 82, 0)], 80, 5, [80, 86]))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

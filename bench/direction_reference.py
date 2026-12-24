@@ -378,13 +378,27 @@ def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None, *, low
     dots = sorted(((a, b) for a, b, kind in signs if not kind), key=lambda dot: dot[1])
     if len(dots) > len(group):
         return
+    # Two displaced heads can share a column of dots to the right of both stems.
+    shifted = (len(dots) == len(group) == 2 and all(stems)
+               and abs(dots[0][0] - dots[1][0]) < .08 * space
+               and .4 < (group[1][0] - group[0][0]) / space < .6
+               and all(.35 * space < a - x < .8 * space for a, _, _ in stems)
+               and all(2 < (a - x) / space < 2.75 for a, _ in dots))
+    # A dot for one pitch can start to the right of the dot for the other pitch.
+    staggered = (len(dots) == len(group) == 2 and group[0][1] == group[1][1] == 2
+                 and 1.05 < (dots[0][0] - dots[1][0]) / space < 1.3
+                 and 1 < (dots[1][0] - x) / space < 1.5
+                 and all(abs(b - y) < .12 * space for (_, b), (y, _) in zip(dots, group)))
+    near = (anchors and len(dots) == 1 and len(group) == 2 and group[0][0] == group[1][0]
+            and group[0][1] == 1 and group[1][1] == 2 and 1 < (anchors[1] - anchors[0]) / space < 1.4)
     dotted = dict(enumerate(dots))
     if len(dots) == 1 and len(group) == 2 and group[0] == group[1] and not anchors:
         # Opposing stems can share one printed head and its dot.
         dotted[1] = dots[0]
     elif len(dots) == 1 and len(group) == 2:
         matches = [i for i, (y, value) in enumerate(group) if abs(y - dots[0][1]) <= 0.7 * space
-                   and (not anchors or 1 < (dots[0][0] - anchors[i]) / space < (1.95 if value == 4 else 1.5))]
+                   and (not anchors or (.75 if near and i == 1 else 1)
+                        < (dots[0][0] - anchors[i]) / space < (1.95 if value == 4 else 1.5))]
         if len(matches) == 2 and lower_dot:
             matches = [1]
         if len(matches) != 1:
@@ -413,7 +427,8 @@ def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None, *, low
             a, b = dotted[voice]
             # A whole note has a wider head and needs more room for its dot.
             reach = 2.5 if flags else (1.95 if value == 4 else 1.5)
-            if not 1 < (a - origin) / space < reach or abs(b - y) > 0.7 * space:
+            close = (.75 if near and voice == 1 else 1) < (a - origin) / space < reach
+            if not (close or shifted or staggered) or abs(b - y) > 0.7 * space:
                 return
             value *= 1.5
         lengths.append(value)
