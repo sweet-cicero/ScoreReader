@@ -170,6 +170,56 @@ def _attacks(bar: list, gap: float) -> None:
             second.append(first.pop())
 
 
+def _paired_beats(bar: list, gap: float) -> None:
+    """Align displaced quarters and matching triplets between two shared attacks."""
+    def paired(col):
+        return (len(col) == 2 and {n['voice'] for n in col} == {1, 2}
+                and abs(col[0]['x'] - col[1]['x']) < .15 * gap
+                and col[0]['length'] == col[1]['length'] and not any(n.get('rest') for n in col))
+
+    for i in range(len(bar) - 3, 0, -1):
+        before, left, right, after = bar[i - 1:i + 3]
+        if (len(left) != 1 or len(right) not in (1, 2) or not paired(before) or not paired(after)
+                or any(n.get('rest') or n.get('stem_x') is None for n in left + right)):
+            continue
+        high = left[0]
+        low = max(right, key=lambda n: n['voice'])
+        if (high['voice'] != 1 or low['voice'] != 2 or low['length'] != 1 or low['head'].get('lyric')
+                or high['place'] - low['place'] != 1 or not high['x'] < high['stem_x'] < low['stem_x'] < low['x']
+                or not 2.8 * gap < low['x'] - high['x'] < 4 * gap):
+            continue
+        # The lower quarter of a second can sit closer to the following chord.
+        if (len(right) == 1 and high['length'] == after[0]['length'] == 1 and before[0]['length'] == Fraction(1, 2)
+                and gap < after[0]['x'] - low['x'] < 2.5 * gap):
+            left.extend(bar.pop(i + 1))
+        elif len(right) == 2 and before[0]['length'] == 1 and before[0]['place'] == before[1]['place'] == low['place']:
+            # The repeated lower pitch lasts through both upper eighths.
+            second = min(right, key=lambda n: n['voice'])
+            if (second['voice'] == 1 and second['length'] == high['length'] == Fraction(1, 2)
+                    and second['place'] == high['place'] + 1 and second['x'] < low['stem_x'] < second['stem_x']
+                    and second['stem_x'] < low['x'] and after[0]['length'] >= 2):
+                right.remove(low)
+                left.append(low)
+
+    # One printed three can apply to two parallel groups of beamed eighths.
+    for i in range(1, len(bar) - 3):
+        if not any(n['length'] == Fraction(1, 3) for n in bar[i]):
+            continue
+        group = bar[i:i + 3]
+        if (not paired(bar[i - 1]) or not paired(bar[i + 3])
+                or any(len(col) != 2 or abs(col[0]['x'] - col[1]['x']) >= .15 * gap
+                       or {n['voice'] for n in col} != {1, 2} for col in group)):
+            continue
+        if any(n.get('rest') or n.get('stem_x') is None for col in group for n in col):
+            continue
+        pairs = [sorted(col, key=lambda n: n['length']) for col in group]
+        if all(a['voice'] == pairs[0][0]['voice'] and a['length'] == Fraction(1, 3)
+               and b['length'] == Fraction(1, 2) and a['head'].get('triplet')
+               and (a['stem_x'] - a['x']) * (b['stem_x'] - b['x']) < 0 for a, b in pairs):
+            for a, b in pairs:
+                b['length'] = a['length']
+
+
 def _after_dotted_quarter(bar: list, gap: float) -> None:
     """Keep the upper eighth after the lower quarter when their stems touch."""
     for i in range(len(bar) - 2, 0, -1):
@@ -541,6 +591,7 @@ def align(plan: list, gap: float) -> None:
         _cue_line(bar, gap)
         _repeated_inner_note(bar, gap)
         _close_chords(bar, gap)
+        _paired_beats(bar, gap)
         _whole_duration(bar, gap)
         _lower_whole(bar)
         _whole_octaves(bar)

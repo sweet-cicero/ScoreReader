@@ -147,6 +147,44 @@ class OffsetStemTest(unittest.TestCase):
         vector_voices.align([bar], 5)
         self.assertEqual([i for i, col in enumerate(bar) for n in col if n['voice'] == 3], [0, 2, 4])
 
+    def test_offset_quarter_between_shared_attacks(self):
+        def read(lyric, place):
+            low = dict(note(77, 1, 2, place), head={'lyric': lyric})
+            bar = [[note(40, .5, 1, 3), note(40, .5, 2)], [note(60, 1, 1, 1)], [low],
+                   [note(86, 1, 1, 3), note(86, 1, 2)]]
+            vector_voices.align([bar], 5)
+            return len(bar)
+
+        self.assertEqual(read('', 0), 3)
+        self.assertEqual(read('new', 0), 4)
+        self.assertEqual(read('', -1), 4)
+
+    def test_offset_repeat_spans_the_two_upper_eighths(self):
+        def read(pitch):
+            low = note(79, 1, 2)
+            bar = [[note(40, 1, 1, pitch), note(40, 1, 2)], [note(60, .5, 1, 1)],
+                   [note(75, .5, 1, 2), low], [note(92, 3, 1, 2), note(92, 3, 2)]]
+            vector_voices.align([bar], 5)
+            return low in bar[1]
+
+        self.assertTrue(read(0))
+        self.assertFalse(read(1))
+
+    def test_parallel_triplet_needs_three_pairs_and_a_shared_exit(self):
+        def read(dx, end):
+            bar = [[note(40, 1, 1, 2), note(40, 1, 2)]]
+            for x in (60, 75, 90):
+                bar.append([dict(note(x, Fraction(1, 3), 1, 2), head={'triplet': ['up']}),
+                            note(x + (dx if x == 75 else 0), Fraction(1, 2), 2)])
+            if end:
+                bar.append([note(105, 1, 1, 2), note(105, 1, 2)])
+            vector_voices.align([bar], 5)
+            return sum(n['length'] for col in bar[1:4] for n in col if n['voice'] == 2)
+
+        self.assertEqual(read(0, True), 1)
+        self.assertEqual(read(0, False), Fraction(3, 2))
+        self.assertEqual(read(1, True), Fraction(3, 2))
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

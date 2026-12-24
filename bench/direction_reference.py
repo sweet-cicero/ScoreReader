@@ -461,6 +461,40 @@ def _triplet_columns(columns, strokes, beams, threes, space):
     return result
 
 
+def _parallel_triplet(notes, strokes, beams, threes, space, peer):
+    """Check two beams against one printed three and a beat on the next staff."""
+    heads = {}
+    for x, y, value in notes:
+        heads.setdefault(x, []).append((y, value))
+    columns = sorted(heads)
+    group = sorted(_triplet_columns(columns, strokes, beams, threes, space))
+    if len(group) != 3:
+        return
+    start = columns.index(group[0])
+    if columns[start:start + 3] != group or start + 3 >= len(columns):
+        return
+    after = columns[start + 3]
+    if any(len(heads[x]) != 2 or any(v != 1 for _, v in heads[x]) for x in group):
+        return
+    for side, index, tip in ((1, 0, 1), (-1, 1, 2)):
+        stems = []
+        for x in group:
+            y = heads[x][index][0]
+            matches = [s for s in strokes if .4 * space < side * (s[0] - x) < .72 * space
+                       and 1.5 * space < s[2] - s[1] < 5 * space and abs(s[3 - tip] - y) < .25 * space]
+            if len(matches) != 1 or _beam_count(matches[0], strokes, beams, space) != 1:
+                return
+            stems.append(matches[0])
+        if not any(abs(a - stems[0][0]) < .12 * space and abs(c - stems[-1][0]) < .12 * space
+                   and all(b - 1 <= s[tip] <= d + 1 for s in stems) for a, b, c, d, _ in beams):
+            return
+    first = {q for x, q in peer if abs(x - group[0]) < .15 * space}
+    following = {q for x, q in peer if abs(x - after) < .15 * space}
+    if len(first) == 1 and following == {min(first) + 1}:
+        for i, x in enumerate(group):
+            yield x, heads[x][0][0], min(first) + i / 3
+
+
 def _lower_octave(x, group, strokes, space):
     """Check for two lower heads an octave apart on one downward stem."""
     if len(group) != 3:
@@ -2721,15 +2755,27 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if value in (1, 2, 4) and (close or abs(y - b) > 1.25 * space) and (abs(a - x) < .3 * space or shifted):
                     limits.remove(x)
                     positioned.append((a, y, duration))
+        timed = set()
         for x, y, onset, count in _attacks(
                 notes, strokes, beams, limits, space, split and not lower_solo, pauses, signs, threes, lower_targets,
                 top=top, chords=chord_targets, ison_cue=ison_cue, positioned=positioned):
+            timed.add(x)
             yield x, y, bar, onset, start, count
             if (grace_targets is not None and not split and count == 1 and notes[-1] == (x, y, 2)
                     and not any(x < a < end for a, _, _ in signs)):
                 for a, b in _closing_graces(spans, x, y, end, space, strokes, limits):
                     grace_targets[round(a, 2), round(b, 2)] = a
                     yield a, b, bar, onset + 2, start, 1
+        if (below and joined and split and threes and chord_targets is not None
+                and any(x not in timed for x, _, _ in notes)):
+            lower, bars, bounds = below
+            if abs(lower[1] - left) < space and abs(lower[2] - right) < space:
+                attacks = _events(spans, lower, staff + 1, bars, {}, {}, {}, {},
+                                  band=bounds, earlier=[*earlier, geometry])
+                peer = [(a, q) for a, _, j, q, edge, _ in attacks if j == bar and abs(edge - start) < space]
+                for x, y, onset in _parallel_triplet(notes, strokes, beams, threes, space, peer):
+                    if x not in timed:
+                        yield x, y, bar, onset, start, 2
 
 
 def _note_positions(spans: list[dict]):

@@ -2089,6 +2089,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(cues[81, 95], 114)
         self.assertEqual(cues[109, 95], 114)
 
+    def test_one_three_requires_both_beams_and_a_matching_beat(self):
+        from bench.direction_reference import _parallel_triplet
+
+        notes = [(x, y, 1) for x in (60, 75, 90, 105) for y in (80, 85)]
+        strokes = [(x + 3, 62, 80) for x in (60, 75, 90)] + [(x - 3, 85, 102) for x in (60, 75, 90)]
+        beams = [(63, 61, 93, 63.5, 2.5), (57, 101, 87, 103.5, 2.5)]
+
+        def read(end, lines, threes=((77, 58),)):
+            return list(_parallel_triplet(notes, strokes, lines, threes, 5, [(60, 4), (105, end)]))
+
+        self.assertEqual(read(5, beams), [(60, 80, 4), (75, 80, 4 + 1/3), (90, 80, 4 + 2/3)])
+        self.assertFalse(read(5, beams[:1]))
+        self.assertFalse(read(5, beams, ()))
+        self.assertFalse(read(5.5, beams))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
