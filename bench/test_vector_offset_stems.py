@@ -54,6 +54,22 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read(75, 63), [2, 1, 2])
         self.assertEqual(read(66, 64), [2, 1, 2])
 
+    def test_inner_part_starts_with_two_outer_voices(self):
+        def read(duration, held, upper, stem=89):
+            inner = dict(note(86, held, 1, 1), stem_x=stem)
+            last = [note(110, duration, 2, -1)]
+            if upper == duration:
+                last.append(note(110, duration, 1, 3))
+            bar = [[note(80, upper, 1, 4), note(80, duration, 2)], [inner], last]
+            vector_voices.align([bar], 5)
+            return len(bar), inner['voice']
+
+        self.assertEqual(read(1, 2, 1), (2, 3))
+        self.assertEqual(read(Fraction(1, 2), 1, Fraction(1, 2)), (2, 3))
+        self.assertEqual(read(1, 2, 2), (2, 1))
+        self.assertEqual(read(1, 2, 1, 83), (3, 1))
+        self.assertEqual(read(1, 1, 1), (3, 1))
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

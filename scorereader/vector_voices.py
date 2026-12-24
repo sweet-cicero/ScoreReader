@@ -234,6 +234,21 @@ def _close_chords(bar: list, gap: float) -> None:
             continue
         high, low = sorted(first, key=lambda e: e['voice'])
         other = second[0]
+        # A second can displace the inner part that spans both attacks of the lower voice.
+        if (high['voice'] == other['voice'] == 1 and low['voice'] == 2
+                and high['place'] > other['place'] > low['place']
+                and min(high['place'] - other['place'], other['place'] - low['place']) == 1
+                and abs(high['x'] - low['x']) < .14 * gap and .95 * gap < other['x'] - high['x'] < 1.35 * gap
+                and all(e.get('stem_x') is not None and .35 * gap < (e['stem_x'] - e['x']) * side < .8 * gap
+                        for e, side in [(high, 1), (low, -1), (other, 1)])
+                and other['length'] in (1, 2) and other['length'] == 2 * low['length']
+                and high['length'] in (low['length'], other['length'])
+                and sorted(e['voice'] for e in last) == ([2] if high['length'] == other['length'] else [1, 2])
+                and all(e['length'] == low['length'] for e in last)):
+            if high['length'] != other['length']:
+                other['voice'] = 3
+            first.extend(bar.pop(i + 1))
+            continue
         if (high['voice'] != 1 or low['voice'] != 2 or other['voice'] != 1
                 or not 0.9 * gap < low['x'] - high['x'] < 2 * gap
                 or abs(other['x'] - low['x']) > 0.15 * gap

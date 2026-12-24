@@ -1585,6 +1585,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(read(83), {(80, 70): 1, (80, 75): 1, (80, 80): 2})
         self.assertEqual(read(84), {})
 
+    def test_displaced_half_between_two_moving_parts(self):
+        from bench.direction_reference import _attacks
+
+        def beats(stem):
+            notes = [(80, 70, 1), (80, 82.5, 1), (86, 80, 2), (110, 72.5, 1), (110, 85, 1),
+                     (140, 75, 1), (140, 85, 1)]
+            lines = [(83, 56, 69.5), (77, 83, 96), (stem, 64, 79.5), (113, 59, 72), (107, 85, 99),
+                     (143, 61, 74.5), (137, 85, 99)]
+            chords = {}
+            times = [e[2] for e in _attacks(notes, lines, [], [], 5, True, [], [], targets={}, chords=chords)]
+            return times, chords.get((86, 80))
+
+        self.assertEqual(beats(89), ([0, 1, 2], 3))
+        self.assertEqual(beats(83), ([], None))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

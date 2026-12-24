@@ -503,7 +503,29 @@ def _trio_stems(points, strokes, space):
         return upper, [up[0], down[0]]
 
 
-def _offset_trios(onsets, strokes, space, targets, chords, offset, anchors):
+def _inner_part(points, strokes, beams, space):
+    """Verify a sustained inner part with a separate upward stem to the right."""
+    (a, high, h), (b, middle, m), (c, low, l) = points
+    if (a != c or b <= a or not high < middle < low or l != 1 or h not in (1, 2)
+            or m not in (1, 2) or m < h or min(middle - high, low - middle) < .4 * space
+            or min(middle - high, low - middle) > .6 * space):
+        return
+    found = []
+    for x, y, side in [(a, high, 1), (c, low, -1), (b, middle, 1)]:
+        hit = [s for s in strokes if .36 < (s[0] - x) * side / space < .76
+               and abs((s[2] if side > 0 else s[1]) - y) < .24 * space and 2 < (s[2] - s[1]) / space < 4]
+        if len(hit) != 1:
+            return
+        found.extend(hit)
+    upper, lower, inner = [_beam_count(s, strokes, beams, space) for s in found]
+    if inner != 0 or upper != lower or upper not in (0, 1) or (upper and h == 2):
+        return
+    if m != 2 * l / 2 ** lower:
+        return
+    return (1 if m == h and not upper else 3), found[:2]
+
+
+def _offset_trios(onsets, strokes, space, targets, chords, offset, anchors, beams):
     columns = list(onsets)
     for x, other in zip(columns, columns[1:]):
         if (x not in onsets or x in offset or other in offset or not .95 < (other - x) / space < 1.35
@@ -514,12 +536,17 @@ def _offset_trios(onsets, strokes, space, targets, chords, offset, anchors):
                         key=lambda n: round(n[1], 2))
         result = _trio_stems(points, strokes, space)
         if result is None:
-            continue
-        upper, offset[x] = result
+            result = _inner_part(points, strokes, beams, space)
+            if result is None:
+                continue
+            voice, offset[x] = result
+        else:
+            upper, offset[x] = result
+            voice = 1 if upper else 2
         anchors[x] = [points[0][0], points[2][0]]
         for j, (a, y, _) in enumerate(points):
             key = round(a, 2), round(y, 2)
-            chords[key] = 1 if j == 0 or j == 1 and upper else 2
+            chords[key] = (1, voice, 2)[j]
             if a == other:
                 targets[key] = x
         onsets[x] = [points[0][1:], points[2][1:]]
@@ -965,7 +992,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     if targets is not None and chords is not None:
         crossings = _split_neighbors(onsets, strokes, space, targets, chords, offset, anchors, symbols, top, split=split)
         if split:
-            _offset_trios(onsets, strokes, space, targets, chords, offset, anchors)
+            _offset_trios(onsets, strokes, space, targets, chords, offset, anchors, beams)
     columns = list(onsets)
     triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
     if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):
