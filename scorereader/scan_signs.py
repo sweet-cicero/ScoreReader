@@ -1304,6 +1304,9 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             for note in row:
                 if part := _shared_quarter(bare, row, note, staff['space'], (bars or {}).get(i, ())):
                     fragments.add(id(part))
+            if np.isfinite(staff['space']) and staff['space'] >= 12:
+                fragments.update(id(h) for h in _broken_hand_signs(
+                    bare, row, staff['space'], (bars or {}).get(i, ())))
             fragments.update(id(h) for h in _signed_overlaps(bare, row, staff['space']))
             if layers.get('strokes'):
                 fragments.update(id(h) for h in _merged_flats(layers['strokes'], staff, row))
@@ -1613,6 +1616,80 @@ def _dotted_sharp(bare, row, low, space):
                 and not _outer_stem(bare, part, space, 'down', reach=1.4)):
             return part
     return None
+
+
+def _broken_flat(bare, note, space):
+    """Check for a split upright and a detached hook before a handwritten note."""
+    x, y = note['cx'], note['cy']
+    if x < 2.5 * space or y < 1.8 * space:
+        return False
+    top, left = round(y - 1.8 * space), round(x - 2.5 * space)
+    tile = bare[top:round(y + .9 * space), left:round(x - .55 * space)]
+    if not tile.size:
+        return False
+    pieces = []
+    for a, b, w, h, area in cv2.connectedComponentsWithStats(tile)[2][1:].tolist():
+        if not (a and b and a + w < tile.shape[1] and b + h < tile.shape[0]):
+            continue
+        if area > .075 * space ** 2:
+            pieces.append(((left + a + w / 2 - x) / space, (top + b - y) / space, w / space, h / space))
+    if len(pieces) != 3:
+        return False
+    (u, a, w, h), (v, b, r, s), (z, c, width, height) = sorted(pieces, key=lambda p: p[1])
+    # The hook points back to the lower piece of the upright.
+    return (-1.9 < u < -1 and abs(z - u) < .2 and .08 < w < .38 and .08 < width < .38
+            and -1.6 < a < -.85 and -.37 < c < -.05 and 0 < c - a - h < .32 and .16 < c + height < .75
+            and .32 < v - z < .72 and .23 < r < .64 and -.72 < b < -.28 and .42 < s < .86
+            and -.16 < b + s < .32)
+
+
+def _short_natural(bare, note, space):
+    """Check the box and lower extension when the staff line hides the upper tip."""
+    for x, y, width, height, fill in _openings(bare, note, space):
+        if not (1.4 * space < note['cx'] - x < 2.4 * space and .05 * space < y - note['cy'] < .38 * space
+                and .2 < width < .55 and .2 < height < .55 and fill > .5):
+            continue
+        if y < 1.12 * space or x < .4 * space:
+            continue
+        tip = bare[round(y + .59 * space):round(y + .96 * space),
+                   round(x - .4 * space):round(x + .4 * space)]
+        above = bare[round(y - 1.12 * space):round(y - .94 * space),
+                     round(x - .4 * space):round(x + .65 * space)]
+        if tip.size and tip.any(axis=1).mean() > .82 and .15 < tip.mean() < .7 and above.size and not above.any():
+            return True
+    return False
+
+
+def _broken_hand_signs(bare, row, space, edges):
+    """Require the same pitch with a clear sign elsewhere on the staff."""
+    flats = {round(n['place']) for n in row if n.get('sign') == -1}
+    previous = {}
+    for n in sorted(row, key=lambda item: item['cx']):
+        place = round(n['place'])
+        if n.get('sign') is not None:
+            previous[place] = n
+            continue
+        if n['hollow'] or n.get('dot') or len(n.get('stems', ())) != 1:
+            continue
+        if n.get('thin') and place in flats and n.get('tails') == {'up': 0} and _broken_flat(bare, n, space):
+            n['sign'] = -1
+            previous[place] = n
+            continue
+        prior = previous.get(place)
+        if (not prior or prior['sign'] != 1 or prior.get('tails') != {'down': 0}
+                or n.get('tails') != {'down': 0} or n['stems'][0]['end'] - n['cy'] < 2 * space
+                or any(prior['cx'] < edge < n['cx'] for edge in edges)):
+            continue
+        # A break in the diagonal head can give the end of the same stem a second head.
+        extra = [m for m in row if .4 * space < m['cx'] - n['cx'] < space and not m['hollow']
+                 and m.get('sign') is None and not m.get('dot') and round(m['place']) == place
+                 and m.get('tails') == {'down': 0} and len(m['stems']) == 1
+                 and abs(m['stems'][0]['x'] - n['stems'][0]['x']) < .25 * space
+                 and 0 < m['stems'][0]['end'] - m['cy'] < 1.6 * space]
+        if len(extra) == 1 and _short_natural(bare, n, space):
+            n['sign'] = 0
+            previous[place] = n
+            yield extra[0]
 
 
 def _signed_overlaps(bare, row, space):

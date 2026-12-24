@@ -582,6 +582,53 @@ def test_natural_beside_a_half_note_that_touches_the_lyrics():
     assert half['stems'][0]['direction'] == 'up'
 
 
+def test_broken_flat_needs_the_hook_and_another_flat_on_the_same_pitch():
+    from scorereader.scan_signs import _broken_hand_signs
+
+    layers = _hand_staff()
+    bare = layers['bare']
+    a = _note(layers, 175, 112, 'up')
+    b = dict(_note(layers, 350, 112, 'up'), thin=True)
+    bare[76:98, 299:305] = 1
+    bare[104:125, 297:303] = 1
+
+    def read():
+        assert not list(_broken_hand_signs(bare, [a, b], 32, []))
+        return b.get('sign')
+
+    a['sign'] = -1
+    assert read() is None
+    cv2.line(bare, (310, 114), (320, 98), 1, 4)
+    a['sign'] = 1
+    assert read() is None
+    a['sign'] = -1
+    assert read() == -1
+
+
+def test_short_natural_before_a_split_head_requires_a_sharp_in_the_same_bar():
+    from scorereader.scan_signs import _broken_hand_signs
+
+    layers = _hand_staff()
+    bare = layers['bare']
+    a = dict(_note(layers, 150, 112, 'down'), sign=1)
+    b = _note(layers, 350, 112, 'down')
+    tip = _note(layers, 371, 108, 'down')
+    tip['stems'][0].update(x=333, end=144)
+    row = [a, b, tip]
+    cv2.rectangle(bare, (282, 108), (300, 126), 1, 5)
+
+    def read(edges=()):
+        return list(_broken_hand_signs(bare, row, 32, edges))
+
+    assert not read()
+    cv2.line(bare, (298, 127), (288, 149), 1, 6)
+    assert not read([240])
+    assert b.get('sign') is None
+    assert read() == [tip]
+    assert b['sign'] == 0
+    assert not read()
+
+
 def test_natural_cancels_a_sharp_in_the_same_voice():
     from scorereader.scan_signs import _cancel_sharps
 
