@@ -29,7 +29,7 @@ _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
 _NOTES = {'w': 4, 'ϖ': 4, '\uf077': 4, '\ue0a2': 4, '\uf4bc': 4, '\uf4bd': 2, '\uf4be': 1,
           'œ': 1, '˙': 2, '\uf0cf': 1, '\uf0fa': 2, '\ue0a4': 1, '\ue0a3': 2}
 _READABLE = {'Anastasia', 'Maestro', 'MaestroSubset', 'Petrucci', 'Leland', 'Bravura', 'FinaleMaestro',
-             'EngraverFontSet', 'MScore', 'Opus', 'OpusStd', 'Sonata', 'Aloisen', 'Vivo', 'NWC2STDA'}
+             'EngraverFontSet', 'MScore', 'Opus', 'OpusStd', 'Sonata', 'Aloisen', 'Vivo', 'NWC2STDA', 'Emmentaler'}
 _RESTS = {'Œ': 1, 'Ó': 2, '‰': 0.5, '\uf0ce': 1, '\uf0ee': 2, '\ue4e5': 1, '\ue4e4': 2, '\ue4e6': 0.5}
 _FLAGS = {'j': 1, 'J': -1, '\uf06a': 1, '\uf04a': -1}
 _WEDGES = {'crescendo', 'diminuendo'}
@@ -1815,8 +1815,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 side_rests.append((center, y, _RESTS[ch]))
             line = 4 if font in ('Sonata', 'Vivo', 'NWC2STDA') else (3 if kind == 'treble' else 1)
             if kind in ('treble', 'bass') and abs(y - top - line * space) < 0.25 * space:
-                # NoteWorthy can print a clef for each voice on the same staff.
-                if font != 'NWC2STDA' or not any(abs(center - a) < 0.08 * space for a in clefs):
+                # NoteWorthy and LilyPond can print a clef for each voice on the same staff.
+                if font not in ('NWC2STDA', 'Emmentaler') or not any(abs(center - a) < 0.08 * space for a in clefs):
                     clefs.append(center)
                     if center >= right - 4 * space and 2.5 < size / space < 3.25:
                         courtesy.add(center)
@@ -2672,6 +2672,16 @@ def _music_spans(visible, page=None):
         font = aliases.get((name, round(s['size'], 1)), aliases.get(name, name))
         if font == 'MaestroSubset':
             s = dict(s, chars=list(_maestro_codes(s)))
+        elif font == 'Emmentaler' and s['size'] > 0:
+            # The glyph numbers can change with each subset. Check the advance in thousandths of an em.
+            values = {329: 'œ', 346: '˙', 498: 'w', 501: 'w', 113: '.', 114: '.'}
+            chars = []
+            for code, gid, origin, box in s['chars']:
+                advance = round((box[2] - origin[0]) * 1000 / s['size'])
+                if code == 0xfffd and advance in values:
+                    code = ord(values[advance])
+                chars.append((code, gid, origin, box))
+            s = dict(s, chars=chars)
         elif font == 'Petrucci' and petrucci:
             s = dict(s, chars=[(ord(petrucci[g]) if g in petrucci and chr(c) not in _NOTES
                                 and 0.28 < (box[2] - pt[0]) / s['size'] < 0.30 else c, g, pt, box)
@@ -2701,7 +2711,7 @@ def _music_geometry(visible, paths, page=None):
     """Read five-line staff glyphs and stem segments in Encore scores."""
     music = _music_spans(visible, page)
     if not any(s['font'] == 'Anastasia' for s in music):
-        filled = any(s['font'] == 'Vivo' for s in music)
+        filled = any(s['font'] in ('Vivo', 'Emmentaler') for s in music)
         return music, list(_staves(paths, filled_lines=filled))
     normalized, staves, stems, upright, notes = _encore_symbols(music)
     if not staves:

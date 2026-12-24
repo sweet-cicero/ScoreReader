@@ -629,6 +629,19 @@ class AccidentalTimingTest(unittest.TestCase):
             if 'timed' in result:
                 self.assertEqual((mark['voice'], mark['onset']), (1, 0))
 
+    def test_emmentaler_subsets_with_repeated_clefs_and_filled_stems(self):
+        def glyph(x, y, width):
+            u = x - width / 2
+            return dict(font='Emmentaler', size=20, chars=[(0xfffd, 0, (u, y), (u, y - 5, u + width, y))])
+
+        spans = [glyph(30, 85, 12.82), glyph(30.001, 85, 12.82), glyph(80, 80, 6.92),
+                 glyph(80, 90, 6.92), glyph(132, 90, 5.5), glyph(140, 80, 6.58), glyph(140, 90, 6.58)]
+        paths = self.lines + [dict(type='f', items=[('re', (x, y, x + .25, y + 14), 1)], rect=(x, y, x + .25, y + 14))
+                              for x, y in [(83, 65), (77, 91), (143, 65), (137, 91)]]
+        mark = dict(mark='sharp', x=132, y=90, target_x=140, target_y=90, clef_pitch='G4', clef_y=85)
+        self.assertEqual(add_timing([mark], spans, paths), {'timed': 1})
+        self.assertEqual((mark['voice'], mark['onset']), (2, 2))
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
