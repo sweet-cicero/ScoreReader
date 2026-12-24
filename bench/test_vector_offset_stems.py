@@ -109,6 +109,18 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read(7), [2, 2, 1])
         self.assertEqual(read(8), [2, 1, 1])
 
+    def test_a_stemless_inner_note_repeats_on_the_right_of_an_upper_stem(self):
+        def read(place):
+            middle = dict(note(80, 1, 1, 2), stem_x=None)
+            repeated = dict(note(112, 1, 2, place), stem_x=None)
+            bar = [[note(80, 1, 2), middle], [note(80, 1, 1, 4)],
+                   [note(106, 1, 2), note(106, 1, 1, 3), repeated]]
+            vector_voices.align([bar], 5)
+            return len(bar), repeated['voice']
+
+        self.assertEqual(read(2), (2, 1))
+        self.assertEqual(read(1), (3, 2))
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

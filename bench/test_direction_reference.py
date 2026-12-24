@@ -2041,6 +2041,28 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(pair(holds[1:], lines), [])
         self.assertEqual(pair(holds, lines[1:]), [])
 
+    def test_a_printed_half_note_can_share_a_quarter_in_a_moving_pair(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 70, 2), (80, 70, 1), (80, 80, 1), (112, 70, 1), (112, 80, 1)]
+        stems = [(83, 54, 69), (77, 81, 97), (115, 54, 69), (109, 81, 97)]
+
+        def times(notes):
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, [], [], targets={}, chords={})]
+
+        self.assertEqual(times(heads), [0, 1])
+        self.assertEqual(times([(80, 74, 2), *heads[1:]]), [])
+
+    def test_an_inner_quarter_repeats_beside_the_next_upper_stem(self):
+        from bench.direction_reference import _attacks
+
+        heads = [(80, 70, 1), (80, 75, 1), (80, 85, 1), (106, 72.5, 1), (106, 87.5, 1), (112, 75, 1)]
+        stems = [(83, 54, 69.5), (77, 85.5, 101), (109, 57, 72), (103, 88, 104)]
+        voices = {}
+        beats = [e[2] for e in _attacks(heads, stems, [], [], 5, True, [], [], targets={}, chords=voices)]
+        self.assertEqual(beats, [0, 1])
+        self.assertEqual([voices[x, 75] for x in (80, 112)], [1, 1])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

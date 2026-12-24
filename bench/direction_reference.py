@@ -510,6 +510,15 @@ def _shared_half_notes(onsets, strokes, space):
 def _trio_stems(points, strokes, space):
     """Find the two stems of a three-note chord with one displaced head."""
     (a, high, h), (b, middle, m), (c, low, l) = points
+    if (a == c < b and h == m == l == 1 and .4 * space < middle - high < .6 * space
+            and low - middle > .75 * space):
+        # Two heads of a second can sit on opposite sides of the upper stem.
+        up = [s for s in strokes if abs(s[0] - (a + b) / 2) < .1 * space and abs(s[2] - high) < .2 * space
+              and 2 * space < high - s[1] < 5 * space]
+        down = [s for s in strokes if .4 * space < c - s[0] < .75 * space and abs(s[1] - low) < .2 * space
+                and 2 * space < s[2] - low < 5 * space]
+        if len(up) == len(down) == 1:
+            return True, [up[0], down[0]]
     if (a == c or any(value not in (1, 2) for value in (h, m, l))
             or low - high < .75 * space):
         return
@@ -1298,6 +1307,24 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
               and min(s[0] for s in stems) < x < max(s[0] for s in stems)):
             # Three lower parts can share one printed quarter and one downward stem.
             group = group[:2]
+        if (split and len(group) == 3 and len(stems) == 2 and min(s[0] for s in stems) < x < max(s[0] for s in stems)
+                and next_onsets[0] == next_onsets[1] and i + 1 < len(columns)):
+            following = columns[i + 1]
+            quarters = [p for p in group if p[1] == 1]
+            if (len(quarters) == 2 and len({y for y, _ in group}) == 2 and quarters[0] != quarters[1]
+                    and any(d == 2 for _, d in group) and len(onsets[following]) >= 2
+                    and all(d == 1 for _, d in onsets[following])
+                    and not any(x < u < following for u, _, _ in symbols)):
+                # Two quarters move together under a sustained copy of one of the pitches.
+                group = quarters
+            elif (len(quarters) == 3 and following in offset and chords is not None
+                  and min(group[1][0] - group[0][0], group[2][0] - group[1][0]) >= .75 * space
+                  and any(x < following < a < following + 1.4 * space and abs(y - group[1][0]) < .1 * space
+                          and chords.get((round(a, 2), round(y, 2))) == 1 for a, y, _ in heads)
+                  and not any(x < u < following for u, _, _ in symbols)):
+                # A stemless inner pitch repeats on the next upward stem.
+                chords[round(x, 2), round(group[1][0], 2)] = 1
+                group = [group[0], group[2]]
         octave = _lower_octave(x, group, strokes, space)
         separate = None
         divided = None

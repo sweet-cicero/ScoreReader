@@ -213,6 +213,29 @@ def _after_held_note(bar: list, gap: float) -> None:
                 bar[k].append(bar[k - 1].pop())
 
 
+def _repeated_inner_note(bar: list, gap: float) -> None:
+    """Follow the middle note through two chords when only the outside notes have stems."""
+    for i in range(len(bar) - 3, -1, -1):
+        pair, single, last = bar[i:i + 3]
+        if len(pair) != 2 or len(single) != 1 or len(last) != 3:
+            continue
+        if any(n.get('rest') or n['length'] != 1 for n in pair + single + last):
+            continue
+        low, middle = sorted(pair, key=lambda n: n['place'])
+        high = single[0]
+        bottom, repeated, top = sorted(last, key=lambda n: n['place'])
+        if (not low['place'] < middle['place'] < high['place'] or middle['place'] != repeated['place']
+                or top['place'] != repeated['place'] + 1 or repeated['place'] <= bottom['place'] + 1
+                or middle.get('stem_x') is not None or repeated.get('stem_x') is not None
+                or max(abs(n['x'] - high['x']) for n in pair) > .1 * gap or top['x'] - high['x'] < 3 * gap):
+            continue
+        if (all(n.get('stem_x') is not None and .35 * gap < (n['stem_x'] - n['x']) * side < .75 * gap
+                for n, side in ((high, 1), (low, -1), (top, 1), (bottom, -1)))
+                and abs((top['x'] + repeated['x']) / 2 - top['stem_x']) < .1 * gap):
+            middle['voice'] = repeated['voice'] = 1
+            pair.extend(bar.pop(i + 1))
+
+
 def _close_chords(bar: list, gap: float) -> None:
     """Separate close eighths from adjacent heads in a chord."""
     for i in range(len(bar) - 3, -1, -1):
@@ -472,6 +495,7 @@ def align(plan: list, gap: float) -> None:
         _attacks(bar, gap)
         _after_dotted_quarter(bar, gap)
         _after_held_note(bar, gap)
+        _repeated_inner_note(bar, gap)
         _close_chords(bar, gap)
         _whole_duration(bar, gap)
         _lower_whole(bar)
