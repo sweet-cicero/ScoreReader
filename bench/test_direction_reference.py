@@ -1768,6 +1768,33 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(77), [])
         self.assertEqual(beats(75, [stems[0], *stems[2:]]), [])
 
+    def test_opus_special_dot_extends_only_the_printed_note(self):
+        from bench.direction_reference import _events, _music_geometry
+
+        def beats(font, width=2.656, char='™'):
+            dot = dict(font=font, size=20, chars=[(ord(char), 1, (116, 82.5), (116, 80, 116 + width, 84))])
+            spans, (staff,) = _music_geometry([*self.spans, dot], self.paths)
+            return [e[3] for e in _events(spans, staff, 0)]
+
+        self.assertEqual(beats('OpusSpecialStd'), [0, 1, 4])
+        self.assertEqual(beats('OpusSpecial'), [0, 1, 4])
+        self.assertEqual(beats('Times'), [0, 1, 3])
+        self.assertEqual(beats('OpusSpecialStd', 4), [0, 1, 3])
+        self.assertEqual(beats('OpusSpecialStd', char='T'), [0, 1, 3])
+
+    def test_downward_flag_on_a_wide_head_belongs_to_the_next_note(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 81, 1), (103, 81, 1), (103, 86, 1), (127, 80, 1), (127, 89, 1)]
+        stems = [(83, 64, 81), (105.5, 64, 80), (99, 87, 100), (130, 63, 80), (124, 89, 106)]
+
+        def beats(x):
+            flags = [(108, 69, 1), (x, 95, -1)]
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, [], flags, targets={}, chords={})]
+
+        self.assertEqual(beats(102.2), [0, 1, 1.5])
+        self.assertEqual(beats(100), [0])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

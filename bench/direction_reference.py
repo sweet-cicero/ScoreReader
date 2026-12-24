@@ -1096,7 +1096,12 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             _offset_trios(onsets, strokes, space, targets, chords, offset, anchors, beams)
     columns = list(onsets)
     triplets = _triplet_columns(columns, strokes, beams, threes, space) if threes else set()
-    if any(x < columns[0] - 0.1 * space for x, _, _ in symbols):
+
+    # A downward flag can start to the left of a wide Opus head.
+    def before_column(symbol, column):
+        return symbol[0] < column - (.25 if symbol[2] < 0 else .1) * space
+
+    if any(before_column(s, columns[0]) for s in symbols):
         return
     # A PDF can draw the same shared rest for both voices.
     onset = 0
@@ -1480,7 +1485,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             yield x, group[0][0], float(next_onsets[voice]), len(group)
         if i + 1 == len(columns):
             return
-        signs = [s for s in symbols if x - 0.1 * space <= s[0] < columns[i + 1] - 0.1 * space]
+        signs = [s for s in symbols if not before_column(s, x) and before_column(s, columns[i + 1])]
         if whole_chord and signs:
             return
         if separate:
@@ -2757,6 +2762,13 @@ def _music_spans(visible, page=None):
         font = aliases.get((name, round(s['size'], 1)), aliases.get(name, name))
         if font == 'MaestroSubset':
             s = dict(s, chars=list(_maestro_codes(s)))
+        elif font in ('OpusSpecial', 'OpusSpecialStd') and s['size'] > 0:
+            # Sibelius can use the trademark code for a duration dot in a separate font.
+            dots = [(ord('.'), gid, pt, box) for code, gid, pt, box in s['chars']
+                    if code == 0x2122 and abs((box[2] - pt[0]) / s['size'] - .133) < .002]
+            if dots:
+                music.append(dict(s, font='OpusStd', chars=dots))
+            continue
         elif font == 'Emmentaler' and s['size'] > 0:
             # The glyph numbers can change with each subset. Check the advance in thousandths of an em.
             values = {329: 'œ', 346: '˙', 498: 'w', 501: 'w', 113: '.', 114: '.'}
