@@ -1220,6 +1220,18 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                      and (b < top - 1.8 * space if side > 0 else c > top + 5.8 * space)]
             if len(short) == 1:
                 stems.extend(short)
+        # Text above a ledger line can shorten the first stem of a repeated octave.
+        if (split and not i and top is not None and len(stems) == 1 and stems[0][0] < x
+                and len(group) == 2 and group[0][1] == group[1][1] == 1
+                and group[0][0] < top - space and abs(group[1][0] - group[0][0] - 3.5 * space) < .1 * space
+                and len(columns) > 1 and columns[1] - x > 3 * space and len(onsets[columns[1]]) == 2
+                and all(d == 1 and abs(y - old) < .1 * space
+                        for (y, d), (old, _) in zip(sorted(onsets[columns[1]]), group))):
+            short = [(a, b, c) for a, b, c in strokes if .4 * space < a - x < .7 * space
+                     and abs(c - group[0][0]) < .15 * space and .75 * space < c - b <= 1.25 * space]
+            if len(short) == 1 and any(.4 * space < a - columns[1] < .7 * space and c - b > 2 * space
+                                       and abs(c - group[0][0]) < .15 * space for a, b, c in strokes):
+                stems.extend(short)
         # A small cue and the lower singer can share the same downward stem.
         if (not split and len(group) == 2 and len(stems) == 3 and group[0][1] == group[1][1]
                 and abs(group[0][0] - group[1][0]) < .01 * space):
@@ -1402,6 +1414,18 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             stems = [next((s for s in stems if (s[0] < x) == voice), None) for voice in (0, 1)]
             if any((d == 4) != (stem is None) for (_, d), stem in zip(group, stems)):
                 return
+        elif (group[0][1] == 4 and not together and abs(next_onsets[1] - next_onsets[0]) == 4):
+            # A whole note can fill the last four beats of a dotted whole in the other voice.
+            if (not split or stems or targets is None or not i or i + 1 >= len(columns)
+                    or columns[i + 1] - x < 5 * space or len(onsets[columns[i + 1]]) < 2
+                    or any(x < a < columns[i + 1] for a, _, _ in symbols)):
+                return
+            voice = int(next_onsets[1] < next_onsets[0])
+            prior = onsets[columns[i - 1]]
+            if (len(prior) != 2 or prior[voice][1] != 2 or prior[1 - voice][1] != 4
+                    or (group[0][0] - prior[1 - voice][0]) * (2 * voice - 1) < .75 * space):
+                return
+            stems = [None]
         elif group[0][1] == 4 and not together:
             # A moving whole note and the next half note can end together at a chord.
             if (not split or stems or targets is None or i + 2 >= len(columns)
@@ -1468,6 +1492,13 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             voice = int(next_onsets[1] < next_onsets[0])
             if (stems[0][0] < x) != voice:
                 return
+        elif (split and i == 1 and len(columns) == 2 and shared_stems and columns[0] in shared_stems
+              and targets is not None and not blockers and not rests and not symbols
+              and x - columns[0] > 3 * space and group[0][1] == onsets[columns[0]][0][1] == 2
+              and shared_stems[columns[0]][0] < columns[0] and stems[0][0] < x
+              and _beam_count(stems[0], strokes, beams, space) == 0):
+            # A single half note can follow a chord of two half notes on the same staff.
+            common = True
         elif split and stems[0][0] < x:
             # A pitch target can identify a single melody before the first chord on a choir staff.
             # Require separate attack columns. Two voices can displace one of their noteheads.

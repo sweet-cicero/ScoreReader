@@ -1795,6 +1795,43 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(102.2), [0, 1, 1.5])
         self.assertEqual(beats(100), [0])
 
+    def test_whole_note_fills_the_end_of_a_dotted_whole(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 65, 4), (80, 84, 2), (116, 75, 4), (154, 65, 2), (154, 89, 2)]
+        stems = [(77, 85, 100), (157, 49, 64), (151, 90, 106)]
+
+        def beats(signs):
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, [], signs, targets={}, chords={})]
+
+        self.assertEqual(beats([(88, 62.5, 0)]), [0, 2, 6])
+        self.assertEqual(beats([(88, 62.5, 0), (124, 76, 0)]), [0])
+        self.assertEqual(beats([]), [0])
+
+    def test_two_half_notes_share_one_downward_stem_before_the_final_half(self):
+        from bench.direction_reference import _attacks
+
+        def beats(end):
+            notes = [(80, 66, 2), (80, 71, 2), (end, 64, 2)]
+            stems = [(77, 67, 85), (end - 3, 65, 80)]
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, [], [], targets={}, top=70, chords={})]
+
+        self.assertEqual(beats(105), [0, 2])
+        self.assertEqual(beats(90), [0])
+
+    def test_a_repeated_octave_confirms_a_short_upper_stem(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 62.5, 1), (80, 80, 1), (106, 62.5, 1), (106, 80, 1)]
+        stems = [(82.5, 58, 62), (77.5, 80, 96), (108.5, 50, 62), (103.5, 80, 96)]
+
+        def beats(lines):
+            return [e[2] for e in _attacks(notes, lines, [], [], 5, True, [], [], targets={}, top=70, chords={})]
+
+        self.assertEqual(beats(stems), [0, 1])
+        self.assertEqual(beats(stems[1:]), [])
+        self.assertEqual(beats(stems[:2]), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
