@@ -1931,6 +1931,42 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual([e[2] for e in events], [0, 1, 1.5])
         self.assertEqual(targets[103, 80], 103)
 
+    def test_a_flag_can_finish_a_short_upper_stem(self):
+        from bench.direction_reference import _events, _staves
+
+        def times(height):
+            paths = self.lines + [_line(83, 80.5, 83, 90), _line(113, 74, 113, 90)]
+            staff, = _staves(paths)
+            notes = [self.spans[0], _symbol('œ', 80, 90), _symbol('j', 86, height), _symbol('œ', 110, 90)]
+            return [e[3] for e in _events(notes, staff, 0)]
+
+        self.assertEqual(times(78), [0, .5])
+        self.assertEqual(times(80), [])
+
+    def test_two_short_encore_stem_segments_can_reach_a_beam(self):
+        from bench.direction_reference import _encore_staves
+
+        def strokes(height):
+            return _encore_staves({(90, 20): [(20, 130)]}, {(87, False, 5): [80, height]}, set(), [], [])[0][4]
+
+        self.assertEqual(strokes(84.9), [(87, 80, 89.9)])
+        self.assertEqual(strokes(84.5), [])
+
+    def test_aloisen_upper_flag_reaches_the_stem_of_a_third(self):
+        from bench.direction_reference import _events, _staves
+
+        def beats(width):
+            staff, = _staves(self.lines + [_line(83, 55.3, 83, 76.65), _line(77, 82.5, 77, 99),
+                                           _line(114, 58, 114, 74.5), _line(108, 82, 108, 98)])
+            chord = [_symbol('œ', 80, y) for y in (72.5, 77.5, 82.5)]
+            other = [_symbol('œ', 111, y) for y in (75, 82)]
+            flag = dict(font='Aloisen', size=20, chars=[(ord('j'), 0, (77, 72.5), (77, 55, 77 + width, 75))])
+            spans = [self.spans[0], *chord, flag, _symbol('J', 80, 94), *other]
+            return [e[3] for e in _events(spans, staff, 0, lower_targets={}, chord_targets={})]
+
+        self.assertEqual(beats(10.92), [0, .5])
+        self.assertEqual(beats(9), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

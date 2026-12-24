@@ -1176,6 +1176,11 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 # Two voices can share a rest between chords. Check their end times below.
                 octave_entry = (split and following is not None and rests.count((x, duration)) == 2
                                 and _lower_octave(following, sorted(onsets[following]), strokes, space))
+                # Two written copies of a rest can separate chords with three heads.
+                trios = (split and before is not None and following is not None and duration == 1
+                         and rests.count((x, duration)) == 2 and len(onsets[before]) == len(onsets[following]) == 3
+                         and all(_one_stem(u, sorted(onsets[u])[:2], strokes, space, True)
+                                 for u in (before, following)))
                 shared = (before is not None and following is not None and duration in (0.5, 1)
                           and len(onsets[before]) == 2 and (len(onsets[following]) == 2 or octave_entry))
                 during_hold = (split and targets is not None and before is not None and following is not None
@@ -1183,7 +1188,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                                and len(onsets[following]) == 1)
                 paired = (duration == .5 and following in concurrent and concurrent[following][0] == .5
                           and before is not None and len(onsets[before]) == 1)
-                if (following is not None and (not split or shared or during_hold or paired)
+                if (following is not None and (not split or shared or during_hold or paired or trios)
                         and not any(x < a < following for a, _, _ in symbols)):
                     delays[following] += duration
                     continue
@@ -1233,7 +1238,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
                  and 1.25 < (c - b) / space < 5
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space
-                 and (c - b > 2 * space or _beam_count((a, b, c), strokes, beams, space)
+                 and (c - b >= 2 * space or _beam_count((a, b, c), strokes, beams, space)
                       # Two opposing stems can leave a short stem at the edge of the staff.
                       or ((len(group) == 2 or split and next_onsets[0] != next_onsets[1])
                           and top is not None and c - b >= 1.5 * space
@@ -1941,10 +1946,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if (font in ('Maestro', 'Petrucci', 'EngraverFontSet')
                     and (abs(size / space - 4) < .15
                          or font == 'Petrucci' and 3.5 < normal < 3.85 and abs(size / space - normal) < .1)
-                    and ((code == ord('J') and y >= high) or (code == ord('j') and y <= low))
+                    and ((code in (ord('J'), 0xf04a) and y >= high)
+                         or (code in (ord('j'), 0xf06a) and y <= low))
                     and abs((box[2] - x) / size -
                             (.330 if font != 'EngraverFontSet' else .272 if code == ord('j') else .355)) < .002):
-                up = code == ord('j')
+                up = code in (ord('j'), 0xf06a)
                 if any(abs(a - x) < .15 * space and low < (c if up else b) < high
                        and abs((b - y + space) if up else (c - y - space)) < .15 * space for a, b, c in vertical):
                     symbols.append(((x + box[2]) / 2, y, 1 if up else -1))
@@ -2098,6 +2104,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     tolerance = (0.1 if font == 'Anastasia' else 0.25) * space
                     stems = [(a, b, c) for a, b, c in vertical if abs((c if sign > 0 else b) - y) < tolerance
                              and abs(a - x - (1.2 * space if sign > 0 else 0)) < tolerance]
+                    if not stems and font == 'Aloisen' and sign == 1 and abs(width - .546) < .002:
+                        # An upper flag starts at the highest head on a shared stem.
+                        stems = [(a, b, c) for a, b, c in vertical if abs(a - x - 1.2 * space) < .12 * space
+                                 and abs(b - y + 3.45 * space) < .1 * space
+                                 and .75 * space < c - y < 1.25 * space]
                     if (not stems and font == 'Anastasia'
                             and abs(width - (0.544 if sign > 0 else 0.264)) < 0.002):
                         # Opposite flags can start at different heights on a shared pitch.
@@ -2201,6 +2212,16 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
         return
     strokes = [(a, b, c) for a, b, c in vertical if clefs[0] < a <= right + 1
                and b < high and c > low]
+    # A flag can cover the top of a short stem. Check the flag and the head at both ends.
+    for x, y, sign in symbols:
+        if sign != 1:
+            continue
+        for j, (a, b, c) in enumerate(strokes):
+            if (1.8 < (c - b) / space < 2 and abs(b - y - .5 * space) < .08 * space
+                    and abs(x - a - .6 * space) < .08 * space and any(
+                        value == 1 and .45 < (a - u) / space < .7 and abs(c - v) < .15 * space
+                        for u, v, value in heads)):
+                strokes[j] = a, y - space, c
     # A stem can span exactly four spaces. Check the contact at the side of its notehead.
     boundaries = [(x, y, end) for x, y, end in strokes if not (
         abs(y - top) < 0.2 * space and abs(end - bottom) < 0.2 * space
@@ -2995,7 +3016,7 @@ def _encore_staves(staves, stems, upright, notes, paths):
             groups[-1].append(y)
         for group in groups:
             first, last = group[0], group[-1]
-            if last - first >= 1.05 * space:
+            if last - first >= .95 * space:
                 upright.add((x, first - space if up else first, last if up else last + space))
     # An Encore slur can have a filled rectangle within the extent of the curve.
     curves = [p['rect'] for p in paths if p['type'] == 's' and any(item[0] == 'c' for item in p['items'])]
