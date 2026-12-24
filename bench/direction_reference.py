@@ -1104,7 +1104,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
     delays = Counter()
     concurrent = {}
     for x, y, duration in positioned:
-        if x in concurrent or x not in onsets or len(onsets[x]) != 1:
+        if x in concurrent or x not in onsets:
+            return
+        if len(onsets[x]) != 1 and not (split and _one_stem(x, onsets[x], strokes, space, True)):
             return
         concurrent[x] = duration, y
     for x, duration in sorted(set(rests)):
@@ -1309,14 +1311,30 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         if held_below_rest:
             next_onsets[0] += 2
         elif x in concurrent:
-            if (len(stems) != 1 or group[0][1] not in (1, 2) or x in offset
-                    or next_onsets[0] != next_onsets[1]):
+            if group[0][1] not in (1, 2) or x in offset or next_onsets[0] != next_onsets[1]:
                 return
-            # Check the pitch and stem direction before extending the silent part.
-            above = stems[0][0] > x
+            # A rest can share a beat with a chord on one stem.
+            if len(group) == 2:
+                stem = _one_stem(x, group, strokes, space, split)
+                if not stem or stems:
+                    return
+            elif len(stems) == 1:
+                stem = stems[0]
+            else:
+                return
+            above = stem[0] > x
             duration, rest_y = concurrent[x]
-            if (group[0][0] - rest_y) * (1 if above else -1) > -1.25 * space:
-                return
+            distance = rest_y - group[-1][0] if above else group[0][0] - rest_y
+            if distance < 1.25 * space:
+                # Two downward stems can start one space below a half rest.
+                if (above or duration != 2 or len(group) != 1 or group[0][1] != 1
+                        or distance < .9 * space or not split or i + 1 >= len(columns)):
+                    return
+                u = columns[i + 1]
+                if (u - x < 3 * space or len(onsets[u]) != 1 or onsets[u][0][1] != 1
+                        or not any(.4 * space < u - a < .75 * space and abs(b - onsets[u][0][0]) < .25 * space
+                                   and 2 * space < c - b < 5 * space for a, b, c in strokes)):
+                    return
             next_onsets[1 if above else 0] += duration
         together = next_onsets[0] == next_onsets[1]
         common = False
@@ -2403,13 +2421,22 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                         limits.remove(x)
                         pauses.append((x, duration))
                     continue
+                if split and len(nearby) == 2 and duration in (1, 2):
+                    a = nearby[0][0]
+                    pair = [(b, v) for _, b, v in nearby]
+                    if (a == nearby[1][0] and abs(a - x) < .25 * space
+                            and _one_stem(a, pair, strokes, space, True)):
+                        limits.remove(x)
+                        positioned.append((a, y, duration))
+                    continue
                 if len(nearby) != 1:
                     continue
                 a, b, value = nearby[0]
                 # A rest above the first half note can sit to the right of the stem.
                 shifted = (duration == 1 and value == 2 and a == notes[0][0]
                            and y < top and .3 * space <= x - a < 1.4 * space)
-                if value in (1, 2, 4) and abs(y - b) > 1.25 * space and (abs(a - x) < .3 * space or shifted):
+                close = split and duration == 2 and value == 1 and b - y >= .9 * space
+                if value in (1, 2, 4) and (close or abs(y - b) > 1.25 * space) and (abs(a - x) < .3 * space or shifted):
                     limits.remove(x)
                     positioned.append((a, y, duration))
         for x, y, onset, count in _attacks(

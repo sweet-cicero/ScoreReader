@@ -1740,6 +1740,34 @@ class DirectionReferenceTest(unittest.TestCase):
         augmented = [_symbol('.', x, 80) for x in (86, 116, 146)]
         self.assertEqual([e[3] for e in _events([*self.spans, *augmented], staff, 0)], [0, 1.5, 4.5])
 
+    def test_two_upper_chords_can_share_a_lower_half_rest(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 65, 1), (80, 70, 1), (105, 70, 1), (105, 75, 1)]
+        stems = [(83, 51, 69), (108, 56, 74)]
+
+        def beats(height, lines=stems):
+            return [e[2] for e in _attacks(notes, lines, [], [], 5, True, [], [], targets={}, chords={},
+                                           top=70, positioned=[(80, height, 2)])]
+
+        self.assertEqual(beats(95), [0, 1])
+        self.assertEqual(beats(75), [])
+        self.assertEqual(beats(95, stems + [(77, 70, 86)]), [])
+
+    def test_close_upper_half_rest_needs_two_lower_quarters(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 80, 1), (101, 77.5, 1), (122, 70, 1), (122, 75, 1)]
+        stems = [(77, 81, 97), (98, 78, 94), (125, 54, 69), (119, 76, 92)]
+
+        def beats(height, lines=stems):
+            return [e[2] for e in _attacks(notes, lines, [], [], 5, True, [], [], targets={}, chords={},
+                                           top=70, positioned=[(80, height, 2)])]
+
+        self.assertEqual(beats(75), [0, 1, 2])
+        self.assertEqual(beats(77), [])
+        self.assertEqual(beats(75, [stems[0], *stems[2:]]), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
