@@ -1066,6 +1066,17 @@ def _vector_end(symbol: dict, first: _Anchor, last: _Anchor, side: str, space: f
     x = symbol['x2']
     delta = (x - last.x) / space
     shared = any(p.voice != last.voice and p.time == last.time and not p.rest for p in points)
+    # A level on the opposite side can end a long wedge over the only chord in a measure.
+    if first.bar + 1 < last.bar and not last.onset and not last.rest and x < last.x:
+        for level, event, placement in levels:
+            if (placement != side and event.bar + 1 == last.bar and event.voice == first.voice
+                    and not event.onset and not event.rest and event.length >= 2
+                    and abs(level['x'] - x) < 1.5 * space and event.x < min(x, level['x'])
+                    and any(max(x, level['x']) + space < edge < last.x for edge in staff.get('barlines', ()))
+                    and all(not p.rest and p.time == event.time and p.length == event.length
+                            for p in points if p.bar == event.bar)
+                    and not any(other.time == last.time for _, other, _ in levels)):
+                return event
     # A level between a note and its rest marks the release.
     if not last.rest and delta > 1:
         for level, event, placement in levels:

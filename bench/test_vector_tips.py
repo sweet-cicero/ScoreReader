@@ -175,6 +175,27 @@ def test_parallel_hairpins_over_dotted_whole_notes():
     assert [m['end_onset'] for m in attach(alone, bars, rises)] == [6, 6, 6, 4]
 
 
+def test_long_fall_to_a_level_below_a_single_held_chord():
+    def read(level=True, lower=0, edge=255):
+        staff, = _staves(1)
+        staff.update(x1=350, barlines=[10, 95, 175, edge, 350])
+        bars = [_bar((30, 0, 2, 1), (70, 2, 1, 1)), _bar((110, 0, 2, 1), (150, 2, 1, 1)),
+                _bar((190, 0, 3, 1)), _bar((270, 0, 3, 1))]
+        if lower:
+            bars[2]['notes'].append(dict(x=190, onset=0, length=lower, voice=2))
+        marks = [dict(mark='diminuendo', x=35, x2=232, y=75, staff=0)]
+        if level:
+            marks.append(dict(mark='mf', x=219, y=167, staff=0))
+        taper = next(m for m in attach([staff], {0: bars}, marks) if m['mark'] == 'diminuendo')
+        return taper['end_bar'], taper['end_onset']
+
+    assert read() == (2, 0)
+    assert read(False) == (3, 0)
+    assert read(lower=3) == (2, 0)
+    assert read(lower=2) == (3, 0)
+    assert read(edge=236) == (3, 0)
+
+
 def test_parallel_eighth_before_a_shared_quarter():
     normal = [(70, 0, 1, 1), (120, 1, 1, 1), (180, 2, 1, 1), (230, 3, 1, 1)]
     bars = {i: [_bar(*normal)] for i in range(4)}
