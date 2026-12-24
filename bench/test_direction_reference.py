@@ -2016,6 +2016,31 @@ class DirectionReferenceTest(unittest.TestCase):
         attacks = list(_events(spans, first, 0, (), {}, {}, {}, {}, below=(second, (), None)))
         self.assertEqual([e[3] for e in attacks], [7, 8, 9])
 
+    def test_a_metronome_equation_does_not_stop_accidental_timing(self):
+        from bench.direction_reference import _events, _staves
+
+        def beats(text):
+            staff, = _staves(self.paths)
+            equation = [_symbol(c, 90 + 6 * j, 64) for j, c in enumerate(text)]
+            return [e[3] for e in _events([*self.spans, *equation], staff, 0)]
+
+        self.assertEqual(beats('Ú∞¢'), [0, 1, 3])
+        self.assertEqual(beats('Ú∞'), [0])
+
+    def test_each_small_note_after_the_half_requires_a_fermata_and_a_stem(self):
+        from bench.direction_reference import _closing_graces
+
+        heads = [dict(_symbol('œ', x, 80), size=13.3, font='NWC2STDA') for x in (100, 113)]
+        holds = [dict(_symbol('y', x, 62), font='NWC2STDA') for x in (101, 114)]
+        lines = [(102, 69, 80), (115, 69, 80)]
+
+        def pair(marks, stems):
+            return _closing_graces(heads + marks, 80, 80, 120, 5, stems, [100, 113])
+
+        self.assertEqual(pair(holds, lines), [(100, 80), (113, 80)])
+        self.assertEqual(pair(holds[1:], lines), [])
+        self.assertEqual(pair(holds, lines[1:]), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

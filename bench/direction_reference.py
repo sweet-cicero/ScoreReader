@@ -18,6 +18,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from bench.dynamics_reference import _glyph as _level
+from bench.metronome_reference import tempo_marks
 from bench.markings_reference import (
     _ENDING_TITLE, _ENGLISH_TEMPO, _FONTS, _glyph, _staccato_rows, _subset_fonts, _visible_spans,
 )
@@ -1888,6 +1889,33 @@ def _solo_with_rest(notes, strokes, x, y, start, end, space, *, lower=False):
     return True
 
 
+def _closing_graces(spans, x, y, end, space, strokes, limits):
+    """Check the stems and fermatas on two small notes after a final half note."""
+    if len(limits) != 2 or not x + 2 * space < min(limits) < max(limits) < end:
+        return []
+    heads, holds = [], []
+    for span in spans:
+        if span['font'] != 'NWC2STDA':
+            continue
+        for code, _, (u, v), box in span['chars']:
+            a = (u + box[2]) / 2
+            if not x < a < end or not y - 6 * space < v < y + 3 * space:
+                continue
+            if code == ord('œ') and 2.5 < span['size'] / space < 2.8:
+                heads.append((a, v))
+            elif code == ord('y') and 3.8 < span['size'] / space < 4.2:
+                holds.append((a, v))
+    if len(heads) != 2 or sorted(a for a, _ in heads) != sorted(limits):
+        return []
+    for a, b in heads:
+        if not any(abs(u - a) < .35 * space and v < b - 2 * space for u, v in holds):
+            return []
+        if not any(.25 < (u - a) / space < .45 and abs(w - b) < .1 * space
+                   and 2 < (w - v) / space < 2.6 for u, v, w in strokes):
+            return []
+    return sorted(heads)
+
+
 def _opening_delay(notes, attacks, rest, space):
     """Confirm the opening silence from three aligned chords on the lower staff."""
     columns = sorted({x for x, _, _ in notes})
@@ -1924,6 +1952,7 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     upper_rests, outer_rests, whole_rests = [], [], []
     eighth_rests, side_rests = [], []
     graces = _grace_symbols(spans, top, space, vertical)
+    tempo = None
     # A printer can change all notehead sizes without changing the clef or staff.
     sizes = [s['size'] / space for s in spans if s['font'] in _READABLE
              and 3.2 <= s['size'] / space <= 4.8
@@ -1990,6 +2019,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if not left <= center <= right or y <= low:
                 continue
             ch = chr(code)
+            if font in ('Maestro', 'Petrucci') and y < top and ch in 'Úº¡™£¢∞§¶•ª':
+                # Ignore only the glyphs of a confirmed metronome equation above the staff.
+                if tempo is None:
+                    tempo = tempo_marks(spans)
+                if any(abs(t['y'] + .24 * size - y) < .05 * size and abs(t['x'] - center) < .65 * size
+                       and abs(t['size'] - size) < .05 for t in tempo):
+                    continue
             if ((font in ('Maestro', 'Petrucci') and ch in ('Œ', 'Ó', '‰')
                  or font == 'FinaleMaestro' and code == 0xe4e5 and abs(width - .253) < .002)
                     and abs(size / space - 4) < .12 and .85 < abs(y - top - 2 * space) / space < 3.6):
@@ -2601,6 +2637,11 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 notes, strokes, beams, limits, space, split and not lower_solo, pauses, signs, threes, lower_targets,
                 top=top, chords=chord_targets, ison_cue=ison_cue, positioned=positioned):
             yield x, y, bar, onset, start, count
+            if (grace_targets is not None and not split and count == 1 and notes[-1] == (x, y, 2)
+                    and not any(x < a < end for a, _, _ in signs)):
+                for a, b in _closing_graces(spans, x, y, end, space, strokes, limits):
+                    grace_targets[round(a, 2), round(b, 2)] = a
+                    yield a, b, bar, onset + 2, start, 1
 
 
 def _note_positions(spans: list[dict]):
