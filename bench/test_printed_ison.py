@@ -10,6 +10,20 @@ def _event(x, voice=1, place=3, *, whole=False, lyric=None, size=20):
 
 
 class PrintedIson(unittest.TestCase):
+    def test_ison_repeated_after_the_barline_does_not_delay_the_syllable(self):
+        def read(edge):
+            def cue(x):
+                head = dict(whole=False, hollow=True, lyric=None, small=20)
+                return dict(x=x, voice=1, place=-6, head=head, stem_x=None, length=4)
+
+            bar = [[cue(80)], [cue(109)], [dict(_event(114, place=-4, lyric='Sing'), length=2)],
+                   [dict(_event(142, place=-4), length=1)]]
+            marks, = _drones([bar], [], 5, edges=[edge])
+            return [m['x'] for m in marks], bar[0][0]['x']
+
+        self.assertEqual(read(79), ([109], 114))
+        self.assertEqual(read(61), ([109], 80))
+
     def test_upper_ison_touches_the_stem_of_a_quarter(self):
         def read(dx, stem, lyric):
             sung = dict(_event(80, place=-4, lyric='Let'), length=1)

@@ -4173,7 +4173,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 return next((key for edge, key in reversed(changes[index]) if edge < x), keys[index])
 
             measure_keys = [key_at(bar[0][0]['x']) if bar else keys[index] for bar in plan]
-            marks = _drones(plan, rests.get(index, []), gap) if width == 1 else []
+            marks = _drones(plan, rests.get(index, []), gap, edges=bars[index]) if width == 1 else []
             cues = [cue for cue in diamonds if cue['staff'] == index] if width == 1 and plan else []
             if (width >= 2 and plan and all(len(col) == 1 for bar in plan for col in bar)
                     and not (index in voice_wholes and index in dotted_halves)
@@ -5023,7 +5023,7 @@ def _ison_on_stem(column, gap):
         return dict(cue, x=sung['x'], stem_x=None)
 
 
-def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> list[list[dict]]:
+def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float, *, edges=()) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
     A chant staff holds one voice, so a column holds one note. The ison is drawn where it begins or moves, as an
@@ -5168,6 +5168,16 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float) -> lis
         bar[:] = [column for column in bar if column]
         if not melody:
             continue
+        if edges and found and len(bar) > 1 and len(bar[0]) == len(bar[1]) == 1:
+            # An ison on a barline can repeat just before the first sung note.
+            first, entry = bar[0][0], bar[1][0]
+            head = first['head']
+            if (first.get('stem_x') is None and head.get('hollow') and not head.get('whole')
+                    and not head.get('lyric') and head.get('sign') is None and entry.get('stem_x') is not None
+                    and any(abs(x - first['x']) < .35 * gap for x in edges)
+                    and any(n.get('place') == first['place'] and n['x'] - first['x'] > 3 * gap
+                            and 0 < entry['x'] - n['x'] < 1.5 * gap for n in found)):
+                bar.pop(0)
         _unison_above_ison(bar, found, gap)
         # The melody is one voice, whichever way its stems go.
         for column in bar:

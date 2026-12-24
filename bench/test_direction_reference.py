@@ -2076,6 +2076,19 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(voices[109, 75], 3)
         self.assertIsNone(_moving_cues(notes, cues, lines[:-1], [], 5, 70, {}, {}))
 
+    def test_a_stemless_ison_on_the_barline_can_repeat_after_the_meter(self):
+        from bench.direction_reference import _events, _staves
+
+        lines = self.lines + [_line(80, 70, 80, 90), _line(117, 72, 117, 90), _line(152, 70, 152, 89)]
+        spans = [self.spans[0], _symbol('˙', 81, 95), _symbol('6', 90, 75), _symbol('4', 90, 85),
+                 _symbol('˙', 109, 95), _symbol('˙', 114, 90), _symbol('œ', 149, 89)]
+        staff, = _staves(lines)
+        cues = {}
+        events = list(_events(spans, staff, 0, ison_targets=cues))
+        self.assertEqual([e[3] for e in events], [0, 2])
+        self.assertEqual(cues[81, 95], 114)
+        self.assertEqual(cues[109, 95], 114)
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

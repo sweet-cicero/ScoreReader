@@ -2638,6 +2638,18 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                     continue
         if not joined and any(d == 2 for _, _, d in notes):
             notes = list(_chant_halves(notes, strokes, space, ison_targets, accidentals))
+            if (not split and ison_targets and len(notes) >= 2 and notes[0][2] == 2
+                    and notes[0][0] - start < .35 * space):
+                # A stemless cue on the barline can repeat after the two meter digits.
+                x, y, _ = notes[0]
+                a = notes[1][0]
+                if (sum(x < u < a for u, _ in digits) == 2
+                        and any(x < u < a and abs(v - y) < .1 * space and target == a
+                                for (u, v), target in ison_targets.items())
+                        and not any(.3 * space < abs(u - x) < .8 * space and abs((w if u > x else v) - y) < .3 * space
+                                    for u, v, w in strokes)):
+                    ison_targets[round(x, 2), round(y, 2)] = a
+                    notes.pop(0)
         if not joined and any(d == 4 for _, _, d in notes):
             if not split:
                 notes = list(_before_chant(notes, pauses, space, ison_targets))
