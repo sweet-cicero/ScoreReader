@@ -1600,6 +1600,27 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(89), ([0, 1, 2], 3))
         self.assertEqual(beats(83), ([], None))
 
+    def test_engraver_flag_above_the_pitch_band(self):
+        from bench.direction_reference import _events, _staves
+
+        def beats(x):
+            flag = dict(font='EngraverFontSet', size=20, chars=[(ord('j'), 0, (x, 49.9), (x, 44, x + 5.44, 50))])
+            lines = self.lines + [_line(83, 45, 83, 62), _line(143, 62, 143, 80)]
+            notes = [self.spans[0], _symbol('œ', 80, 62.5), flag, self.spans[-1]]
+            staff, = _staves(lines)
+            return [e[3] for e in _events(notes, staff, 0)]
+
+        self.assertEqual(beats(83), [0, .5])
+        self.assertEqual(beats(86), [0, 1])
+
+    def test_engraver_flag_below_the_pitch_band(self):
+        from bench.direction_reference import _events, _staves
+
+        flag = dict(font='EngraverFontSet', size=20, chars=[(ord('J'), 0, (77, 110.1), (77, 100, 84.1, 112))])
+        staff, = _staves(self.lines + [_line(77, 98, 77, 115), _line(143, 62, 143, 80)])
+        notes = [self.spans[0], _symbol('œ', 80, 97.5), flag, self.spans[-1]]
+        self.assertEqual([e[3] for e in _events(notes, staff, 0)], [0, .5])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
