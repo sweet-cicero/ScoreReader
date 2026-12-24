@@ -1455,7 +1455,12 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             signs = []
         if divided:
             dots = sorted((s for s in signs if not s[2]), key=lambda s: s[1])
-            if held_pair and len(dots) == 2:
+            if (upper and len(dots) == 2 and abs(dots[0][1] - group[0][0]) < .55 * space
+                    and abs(dots[1][1] - middle_y) < .55 * space and abs(dots[0][0] - dots[1][0]) < .12 * space
+                    and group[1][0] - dots[1][1] > .8 * space):
+                # The upper two singers share a dotted rhythm. The bass moves separately.
+                signs.remove(dots[1])
+            elif held_pair and len(dots) == 2:
                 if (abs(dots[0][1] - middle_y) > 0.4 * space or abs(dots[1][1] - group[-1][0]) > 0.4 * space
                         or abs(dots[0][0] - dots[1][0]) > 0.25 * space):
                     return

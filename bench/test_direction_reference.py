@@ -1682,6 +1682,19 @@ class DirectionReferenceTest(unittest.TestCase):
         other = dict(clip, scissor=(10, 100, 180, 150))
         self.assertEqual(list(_clipped_lines([clip, upper, lower, other, upper, lower])), [upper, lower])
 
+    def test_two_dots_on_an_upper_chord_before_a_moving_lower_half(self):
+        from bench.direction_reference import _attacks
+
+        def beats(y):
+            heads = [(80, 70, 2), (80, 75, 2), (80, 85, 1), (105, 80, 2), (130, 70, 1), (130, 80, 1)]
+            lines = [(83, 57, 69.5), (83, 57, 74.5), (77, 85.5, 98),
+                     (102, 80.5, 94), (133, 56, 69.5), (127, 80.5, 94)]
+            signs = [(86, 68, 0), (86, y, 0)]
+            return [e[2] for e in _attacks(heads, lines, [], [], 5, True, [], signs, targets={}, chords={})]
+
+        self.assertEqual(beats(73), [0, 1, 3])
+        self.assertEqual(beats(78), [0])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
