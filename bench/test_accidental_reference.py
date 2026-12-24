@@ -684,6 +684,20 @@ class AccidentalTimingTest(unittest.TestCase):
             page.get_image_info.return_value = [dict(bbox=(18, -2, 55, 25))]
             self.assertEqual(add_timing([dict(mark)], spans, lines + self.paths, page), {'rhythm': 1})
 
+    def test_encore_subset_uses_the_index_and_the_advance(self):
+        from bench.direction_reference import _encore_symbols
+
+        def glyph(index, width):
+            return 0xfffd, index, (80, 90), (80, 80, 80 + width, 90)
+
+        spans = [dict(font='Anastasia', size=20, chars=[glyph(31, 20), glyph(209, 6), glyph(169, 6),
+                                                      glyph(161, 6), glyph(162, .36), glyph(205, 7)])]
+        music, rows, stems, _, notes = _encore_symbols(spans)
+        self.assertEqual([chr(c) for c, *_ in music[0]['chars']], ['=', '˙', 'œ', '\ufffd'])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(stems), 2)
+        self.assertEqual(len(notes), 2)
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

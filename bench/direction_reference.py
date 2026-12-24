@@ -2743,6 +2743,10 @@ def _encore_symbols(music):
     staves, stems, upright = {}, {}, set()
     notes = []
     normalized = []
+    # A stripped Anastasia font can retain the original glyph indices and advances.
+    subset = {(31, 1000): '=', (8, 611): '&', (33, 687): '?', (161, 300): '«', (162, 18): '»',
+              (78, 24): 'l', (173, 455): 'Ó', (65, 500): '_', (169, 300): 'œ', (205, 300): 'œ',
+              (209, 300): '˙', (89, 412): 'w', (5, 224): '#', (68, 198): 'b'}
     for span in music:
         if span['font'] != 'Anastasia':
             normalized.append(span)
@@ -2751,6 +2755,8 @@ def _encore_symbols(music):
         space = size / 4
         for code, gid, (x, y), box in span['chars']:
             char = chr(code - 0xf000 if 0xf000 <= code <= 0xf0ff else code)
+            if code == 0xfffd and size > 0:
+                char = subset.get((gid, round((box[2] - x) * 1000 / size)), char)
             if char == '=':
                 staff = staves.setdefault((round(y, 1), round(size, 1)), [])
                 if not staff:
