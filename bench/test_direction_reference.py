@@ -1856,6 +1856,21 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual([e[2] for e in events], [0, 1])
         self.assertEqual([voices[k] for k in [(80, 72.5), (80, 85), (89, 80)]], [1, 1, 2])
 
+    def test_octaves_on_both_sides_identify_a_middle_whole_note(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(60, 65, 1), (60, 77.5, 1), (60, 95, 1), (90, 67.5, 4), (90, 77.5, 4), (90, 95, 4),
+                 (140, 67.5, 2), (140, 77.5, 2), (140, 95, 2)]
+        stems = [(63, 50, 64.5), (57, 78, 111), (143, 54, 67), (137, 78, 111)]
+
+        def voice(lines):
+            chords = {}
+            list(_attacks(notes, lines, [], [], 5, True, [], [], targets={}, chords=chords))
+            return chords.get((90, 77.5))
+
+        self.assertEqual(voice(stems), 2)
+        self.assertIsNone(voice(stems[:-1]))
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

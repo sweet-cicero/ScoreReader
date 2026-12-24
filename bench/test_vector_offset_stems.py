@@ -94,6 +94,21 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read(10, 6), [2, 1, 2])
         self.assertEqual(read(13, 3), [2, 1, 2])
 
+    def test_two_lower_whole_notes_keep_the_octave_of_both_neighboring_chords(self):
+        def side(x):
+            return [note(x, 2, 1, 11), note(x, 2, 2, 7), note(x, 2, 2, 0)]
+
+        def read(pitch):
+            whole = [dict(note(90, 4, v, p), head={'whole': True}, stem_x=None)
+                     for v, p in ((2, 0), (1, 7), (1, 11))]
+            bar = [side(60), whole, side(135)]
+            bar[2][1]['place'] = pitch
+            vector_voices.align([bar], 5)
+            return [n['voice'] for n in whole]
+
+        self.assertEqual(read(7), [2, 2, 1])
+        self.assertEqual(read(8), [2, 1, 1])
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],

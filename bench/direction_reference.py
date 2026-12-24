@@ -1296,7 +1296,13 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             group = group[:2]
         elif (split and len(group) == 3 and chords is not None and not stems
               and group[-1][0] - group[0][0] > 0.75 * space and all(d == 4 for _, d in group)):
-            # All three singers hold a whole note. Only the outer pitches identify the voice.
+            # Stems on both sides of a sustained octave can identify the middle singer.
+            if (0 < i < len(columns) - 1 and abs(group[2][0] - group[1][0] - 3.5 * space) < .15 * space
+                    and all(_lower_octave(u, sorted(onsets[u]), strokes, space)
+                            and all(abs(y - b) < .1 * space
+                                    for (y, _), (b, _) in zip(group[1:], sorted(onsets[u])[1:]))
+                            for u in (columns[i - 1], columns[i + 1]))):
+                chords[round(x, 2), round(group[1][0], 2)] = 2
             whole_chord = True
             group = [group[0], group[-1]]
             for voice, (y, _) in enumerate(group, 1):

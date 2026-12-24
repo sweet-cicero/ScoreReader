@@ -312,6 +312,25 @@ def _whole_duration(bar: list, gap: float) -> None:
             elapsed += min(n['length'] for n in following)
 
 
+def _whole_octaves(bar: list) -> None:
+    """Keep two lower whole notes on the same pitches as the neighboring octaves."""
+    for left, held, right in zip(bar, bar[1:], bar[2:]):
+        if (len(held) != 3 or len(left) != 3 or len(right) != 3 or any(n.get('rest') for n in left + held + right)
+                or not all(n['length'] == 4 and n['head'].get('whole') for n in held)):
+            continue
+        low, middle, high = sorted(held, key=lambda n: n['place'])
+        if low['voice'] != 2 or high['voice'] != 1 or middle['place'] - low['place'] != 7:
+            continue
+        for notes in (left, right):
+            pair = sorted((n for n in notes if n['voice'] == 2), key=lambda n: n['place'])
+            if ([n['place'] for n in pair] != [low['place'], middle['place']]
+                    or pair[0].get('stem_x') is None or pair[0]['stem_x'] != pair[1].get('stem_x')
+                    or pair[0]['stem_x'] >= pair[0]['x']):
+                break
+        else:
+            middle['voice'] = 2
+
+
 def _lower_whole(bar: list) -> None:
     """Keep the whole note in the lower part when an upper half note ends with it."""
     for first, second, third, last in zip(bar, bar[1:], bar[2:], bar[3:]):
@@ -456,6 +475,7 @@ def align(plan: list, gap: float) -> None:
         _close_chords(bar, gap)
         _whole_duration(bar, gap)
         _lower_whole(bar)
+        _whole_octaves(bar)
         _single_line(bar)
         _divided_unison(bar, gap)
         _inner_half(bar)
