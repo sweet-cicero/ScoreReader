@@ -3372,6 +3372,28 @@ def _encore_pitch_cues(heads, signs, bars):
             yield cue
 
 
+def _join_half_stems(heads, stems):
+    """Join a stem across the open center of a half note in a chord."""
+    pieces = [s for s in stems if 1.5 < s['bottom'] - s['top'] < 5]
+    if not pieces:
+        return
+    halves = [h for h in heads if h['hollow'] and not h['whole']]
+    for head in halves:
+        gap = head['gap']
+        for piece in pieces:
+            if (abs(piece['x'] - head['x1']) > .08 * gap or abs(piece['bottom'] - head['cy']) > .15 * gap
+                    or abs(piece['top'] - head['y0']) > .09 * gap):
+                continue
+            if not any(h['staff'] == head['staff'] and h['place'] == head['place'] + 2
+                       and abs(h['x1'] - head['x1']) < .05 * gap for h in halves):
+                continue
+            outer = [s for s in stems if abs(s['x'] - piece['x']) < .04 * gap
+                     and abs(s['bottom'] - head['cy'] + gap) < .15 * gap
+                     and 2 * gap < s['bottom'] - s['top'] < 4 * gap]
+            if len(outer) == 1:
+                outer[0]['bottom'] = piece['bottom']
+
+
 def _short_half_stem(head, stem):
     """Check the edge of a half note when the stem stops near a lyric or ledger line."""
     gap = head['gap']
@@ -3604,6 +3626,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 bars[staff['index']].append(stroke['x'])
         else:
             stems.append(stroke)
+    _join_half_stems(heads, stems)
     repeats = vector_repeats.edges(staves, bars, signs)
     # Stems of Encore: the pieces that stand at a head's origin. In a chord Encore starts the pile of stem pieces
     # one step inward (at the inner chord head), so a same-hollowness chord neighbor 1 gap below an up-stem (or

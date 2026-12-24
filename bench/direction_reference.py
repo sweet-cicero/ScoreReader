@@ -144,7 +144,7 @@ def _staves(paths: list[dict], *, filled_lines=False):
             if end - x > 15 and abs(y - bottom) < 0.2:
                 lines.append((y, x, end))
             # Rounding in the print driver can tilt a short barline by a fraction of a point.
-            elif abs(bottom - y) > 2.5 and abs(x - end) < min(0.4, max(0.2, 0.03 * abs(bottom - y))):
+            elif abs(bottom - y) > 1.5 and abs(x - end) < min(0.4, max(0.2, 0.03 * abs(bottom - y))):
                 vertical.append((x, min(y, bottom), max(y, bottom)))
             # A long horizontal beam can have the same span as a short staff line.
             if path['type'] == 's' and 2 < end - x and abs(bottom - y) < 0.5 * (end - x):
@@ -811,6 +811,14 @@ def _third_stem(x, group, stems, strokes, space):
                 matches.append((a, b, c))
     if len(matches) == 1:
         return matches[0]
+    if not matches and high == value == low == 2 and abs(y - group[0][0] - space) < .05 * space:
+        # A hollow upper head can interrupt the stem between two half notes.
+        edge, top, tip = max(stems)
+        segments = [(a, b, c) for a, b, c in strokes if abs(a - edge) < .04 * space
+                    and .28 * space < c - b < .56 * space and abs(c - y) < .16 * space
+                    and .45 * space < b - tip < .77 * space]
+        if len(segments) == 1:
+            return edge, top, segments[0][2]
 
 
 def _lower_dot(group, columns, onsets, strokes, beams, symbols, space):

@@ -69,6 +69,21 @@ def test_half_rest_between_a_shared_half_and_the_next_phrase():
     assert read(110, False) == ([], 3)
 
 
+def test_open_chord_head_interrupts_a_shared_upward_stem():
+    def read(x, high=True):
+        half = dict(staff=0, hollow=True, whole=False, place=3, cy=75, y0=72.5, gap=5, x1=83)
+        heads = [half]
+        if high:
+            heads.append(dict(half, place=5, cy=70, y0=67.5))
+        stem = dict(x=83, top=56, bottom=69.6)
+        vector._join_half_stems(heads, [stem, dict(x=x, top=72.6, bottom=74.6)])
+        return stem['bottom']
+
+    assert read(83) == 74.6
+    assert read(84) == 69.6
+    assert read(83, False) == 69.6
+
+
 def test_short_stem_near_a_ledger_line():
     head = dict(hollow=True, whole=False, gap=6, x0=60, x1=68, place=-8, cy=100)
     down = dict(x=60.4, top=101, bottom=109)

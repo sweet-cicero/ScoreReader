@@ -1571,6 +1571,20 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(77, 2, [(86, 75, 0)]), [0])
         self.assertEqual(beats(76, 1, []), [])
 
+    def test_hollow_head_interrupts_the_stem_of_the_middle_half(self):
+        from bench.direction_reference import _attacks, _staves
+
+        def read(edge):
+            paths = self.lines + [_line(83, 56, 83, 69.6), _line(edge, 72.6, edge, 74.6), _line(77, 80.4, 77, 96)]
+            row, = _staves(paths)
+            chords = {}
+            notes = [(80, y, 2) for y in (70, 75, 80)]
+            list(_attacks(notes, row[4], [], [], 5, True, [], [], targets={}, chords=chords))
+            return chords
+
+        self.assertEqual(read(83), {(80, 70): 1, (80, 75): 1, (80, 80): 2})
+        self.assertEqual(read(84), {})
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
