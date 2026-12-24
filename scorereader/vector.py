@@ -3137,7 +3137,25 @@ def _shared_dot(plan: list, sources: dict[int, list[int]] | None = None) -> None
     """Use the next shared attack to identify which stem takes the dot."""
     for bar in plan:
         for i, column in enumerate(bar):
-            if len(column) != 2 or not column[0]['head'].get('dot'):
+            if len(column) != 2:
+                continue
+            if sources:
+                # Two dots on a held half must agree with the other part at the next shared beat.
+                for held, moving in (column, column[::-1]):
+                    if (held['length'] != 3 or not held['head'].get('dot')
+                            or len(sources.get(id(held['head']), ())) != 2 or held['voice'] == moving['voice']):
+                        continue
+                    elapsed = moving['length']
+                    for following in bar[i + 1:]:
+                        if any(n.get('rest') for n in following):
+                            break
+                        if len(following) != 1 or following[0]['voice'] != moving['voice']:
+                            if elapsed == Fraction(7, 2) and {n['voice'] for n in following} == {1, 2}:
+                                held['length'] = elapsed
+                                held['head']['dots'] = 2
+                            break
+                        elapsed += following[0]['length']
+            if not column[0]['head'].get('dot'):
                 continue
             first, second = column
             shared_head = first['head'] is second['head']

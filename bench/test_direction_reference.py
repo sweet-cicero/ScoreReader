@@ -1967,6 +1967,28 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(10.92), [0, .5])
         self.assertEqual(beats(9), [])
 
+    def test_two_lower_dots_extend_one_half_note_under_a_beam(self):
+        from bench.direction_reference import _lengths
+
+        heads = [(70, 1), (80, 2)]
+        stems = [(83, 44, 69), (77, 80, 98), (113, 44, 69)]
+        beams = [(83, 43, 113, 45.5, 2.5)]
+
+        def lengths(end):
+            signs = [(86, 80.5, 0), (end, 80.5, 0)]
+            return _lengths(heads, stems[:2], beams, stems, signs, 80, 5)
+
+        self.assertEqual(lengths(91), [.5, 3.5])
+        self.assertIsNone(lengths(86))
+
+    def test_a_short_lower_stem_can_stop_at_a_ledger_line(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 90, 1), (80, 97.5, 2), (100, 92.5, 1)]
+        stems = [(82, 72, 89.5), (78.1, 98, 105), (102, 75, 92)]
+        attacks = list(_attacks(notes, stems, [], [], 5, True, [], [], targets={}, top=70))
+        self.assertEqual([e[2] for e in attacks], [0, 1])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

@@ -13,6 +13,19 @@ def _sign(kind, x, y):
     return dict(kind=kind, x=x, y=y, size=24, wide=7)
 
 
+def test_seven_eighths_confirm_the_double_dot_in_the_other_part():
+    def read(count, sources):
+        held = dict(voice=2, head={'dot': True}, length=Fraction(3))
+        moving = dict(voice=1, head={}, length=Fraction(1, 2))
+        bar = [[moving, held]] + [[moving] for _ in range(count - 1)] + [[moving, dict(moving, voice=2)]]
+        vector._shared_dot([bar], {id(held['head']): sources})
+        return held['length'], held['head'].get('dots')
+
+    assert read(7, [1, 2]) == (Fraction(7, 2), 2)
+    assert read(7, [1]) == (3, None)
+    assert read(6, [1, 2]) == (3, None)
+
+
 def test_breve_duration_and_following_fermata():
     signs = [_sign('head breve', 80, 92), _sign('head whole', 200, 92)]
     marks = [dict(mark='fermata', x=203, y=70)]

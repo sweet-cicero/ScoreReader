@@ -393,6 +393,11 @@ def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None, *, low
                  and all(abs(b - y) < .12 * space for (_, b), (y, _) in zip(dots, group)))
     near = (anchors and len(dots) == 1 and len(group) == 2 and group[0][0] == group[1][0]
             and group[0][1] == 1 and group[1][1] == 2 and 1 < (anchors[1] - anchors[0]) / space < 1.4)
+    double = (len(dots) == len(group) == 2 and group[1][1] == 2 and group[1][0] - group[0][0] > space
+              and abs(dots[0][1] - dots[1][1]) < .05 * space and abs(dots[0][1] - group[1][0]) < .2 * space
+              and .7 * space < abs(dots[0][0] - dots[1][0]) < 1.2 * space)
+    if double:
+        dots = [min(dots)]
     dotted = dict(enumerate(dots))
     if len(dots) == 1 and len(group) == 2 and group[0] == group[1] and not anchors:
         # Opposing stems can share one printed head and its dot.
@@ -432,7 +437,7 @@ def _lengths(group, stems, beams, strokes, signs, x, space, anchors=None, *, low
             close = (.75 if near and voice == 1 else 1) < (a - origin) / space < reach
             if not (close or shifted or staggered) or abs(b - y) > 0.7 * space:
                 return
-            value *= 1.5
+            value *= 1.75 if double else 1.5
         lengths.append(value)
     return lengths
 
@@ -1236,7 +1241,8 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
         # A quarter with an upward stem can cross a higher sustained pitch.
         group.sort(key=lambda head: head[0], reverse=x in crossings)
         stems = [(a, b, c) for a, b, c in strokes if 0.3 < abs(a - x) / space < 0.9
-                 and 1.25 < (c - b) / space < 5
+                 and (1.25 < (c - b) / space < 5 or 5 <= (c - b) / space < 7
+                      and _beam_count((a, b, c), strokes, beams, space) == 1)
                  and abs((group[0][0] - c) if a > x else (group[-1][0] - b)) < 0.32 * space
                  and (c - b >= 2 * space or _beam_count((a, b, c), strokes, beams, space)
                       # Two opposing stems can leave a short stem at the edge of the staff.
@@ -1250,7 +1256,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             side = -1 if stems[0][0] > x else 1
             contact = group[-1 if side < 0 else 0][0]
             short = [(a, b, c) for a, b, c in strokes
-                     if 0.4 * space < (a - x) * side < 0.72 * space
+                     if .35 * space < (a - x) * side < .72 * space
                      and 1.25 * space < c - b <= 2 * space
                      and abs((c if side > 0 else b) - contact) < 0.2 * space
                      and (b < top - 1.8 * space if side > 0 else c > top + 5.8 * space)]
