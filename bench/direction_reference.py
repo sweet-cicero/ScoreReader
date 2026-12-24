@@ -1888,8 +1888,26 @@ def _solo_with_rest(notes, strokes, x, y, start, end, space, *, lower=False):
     return True
 
 
+def _opening_delay(notes, attacks, rest, space):
+    """Confirm the opening silence from three aligned chords on the lower staff."""
+    columns = sorted({x for x, _, _ in notes})
+    if len(columns) < 3 or any(sum(a == x and d == 1 for a, _, d in notes) != 2 for x in columns[:3]):
+        return
+    lower = [(a, q) for a, _, bar, q, _, _ in attacks if not bar]
+    if not any(not q and a < rest for a, q in lower):
+        return
+    offsets = []
+    for j, x in enumerate(columns[:3]):
+        times = [q for a, q in lower if abs(a - x) < .25 * space]
+        if len(times) != 1:
+            return
+        offsets.append(times[0] - j)
+    if len(set(offsets)) == 1 and offsets[0] > 4:
+        return offsets[0]
+
+
 def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lower_targets=None, ison_targets=None,
-            chord_targets=None, *, band=None, earlier=()):
+            chord_targets=None, *, band=None, earlier=(), below=None):
     """Verify each attack from the last printed barline up to the first ambiguous duration."""
     top, left, right, space, vertical, beams = geometry
     bottom = top + 4 * space
@@ -2319,6 +2337,19 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 limits.append(x)
             elif joined or split or not _chant_cue(x, y, code, notes, space):
                 limits.append(x)
+        # An unmeasured rest can cover the entire opening phrase on the lower staff.
+        if (below and joined and split and len(limits) == 1 and not bar
+                and not any(start < a < end for a, _ in rests)
+                and len(notes) >= 6 and notes[0] == notes[1] and notes[0][2] == 1
+                and any(x == limits[0] and abs(y - top - 2 * space) < .1 * space
+                        and x + 8 * space < notes[0][0] for x, y in whole_rests)):
+            lower, bars, bounds = below
+            if abs(lower[1] - left) < space and abs(lower[2] - right) < space:
+                attacks = _events(spans, lower, staff + 1, bars, {}, {}, {}, {},
+                                  band=bounds, earlier=[*earlier, geometry])
+                delay = _opening_delay(notes, attacks, limits[0], space)
+                if delay:
+                    rests.append((limits.pop(), delay))
         lower_solo = False
         if joined and len(limits) == 2 and chord_targets is not None and notes:
             # An opening half rest on a ledger line can precede two quarters under a whole rest.

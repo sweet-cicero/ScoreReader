@@ -7,6 +7,20 @@ from scorereader import vector
 
 
 class ChoirEntryRestTest(unittest.TestCase):
+    def test_a_whole_rest_can_cover_a_seven_beat_phrase(self):
+        def check(offset, end):
+            notes = [dict(x=160 + i * 30, onset=Fraction(i), length=1, voice=1) for i in range(3)]
+            other = [dict(n, onset=n['onset'] + offset) for n in notes]
+            other[-1]['x'] = end
+            peer = dict(notes=[dict(x=70, onset=0), *other])
+            bar = dict(notes=notes)
+            vector._phrase_rest(bar, 7, {90: 4}, [], 5, [peer])
+            return [n['onset'] for n in notes], [r['length'] for r in bar.get('rests', [])]
+
+        self.assertEqual(check(7, 220), ([7, 8, 9], [7]))
+        self.assertEqual(check(6, 220), ([0, 1, 2], []))
+        self.assertEqual(check(7, 226), ([0, 1, 2], []))
+
     def test_two_handwritten_rests_before_three_eighths(self):
         import cv2
         import numpy as np

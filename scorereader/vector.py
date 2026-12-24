@@ -3012,6 +3012,34 @@ def _dotted_entry(bar, duration, missing, dotted, wholes, edges, space, starts):
     return False
 
 
+def _phrase_rest(bar, missing, centered, edges, space, peers):
+    """Check an opening whole rest against the longer phrase on another staff."""
+    if missing <= 4 or not centered or bar.get('rests') or bar.get('graces'):
+        return False
+    notes = bar['notes']
+    starts = sorted({n['onset'] for n in notes})
+    if len(starts) < 3 or starts[0] != 0:
+        return False
+    first = min(n['x'] for n in notes)
+    rests = [x for x, length in centered.items() if length == 4 and first - x > 8 * space
+             and not any(x < edge < first for edge in edges)]
+    if len(rests) != 1:
+        return False
+    x = rests[0]
+    for peer in peers:
+        other = peer.get('notes', ())
+        if not any(n['x'] < x and n['onset'] == 0 for n in other):
+            continue
+        entry = [p for p in other if p['onset'] >= missing]
+        # The other part can hold its last pitch while this part moves.
+        if ({p['onset'] - missing for p in entry}.issuperset(starts[:3])
+                and all(any(abs(n['x'] - p['x']) < .35 * space and p['onset'] == n['onset'] + missing
+                            for n in notes) for p in entry)):
+            bar['rests'] = _held_rests(notes, edges, {x: missing}, space)
+            return bool(bar['rests'])
+    return False
+
+
 def _entry_rests(bar: dict, missing: Fraction, centered: dict, edges: list[float],
                  space: float, peers: list[dict]) -> bool:
     """Use aligned rest columns to complete a short measure."""
@@ -4371,7 +4399,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                             if not (_dotted_entry(b_entry, ref_dur, missing, dotted_halves.get(index),
                                                   voice_wholes.get(index), bars[index], staff['gap'], starts)
                                     or _leading_rest(b_entry, missing, leading, bars[index], staff['gap'], starts)
-                                    or _entry_rests(b_entry, missing, leading, bars[index], staff['gap'], peers)):
+                                    or _entry_rests(b_entry, missing, leading, bars[index], staff['gap'], peers)
+                                    or _phrase_rest(b_entry, missing, leading, bars[index], staff['gap'], peers)):
                                 b_entry['pad_to'] = ref_dur
                     parts[slot].append(b_entry)
                 else:

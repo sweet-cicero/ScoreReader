@@ -1989,6 +1989,33 @@ class DirectionReferenceTest(unittest.TestCase):
         attacks = list(_attacks(notes, stems, [], [], 5, True, [], [], targets={}, top=70))
         self.assertEqual([e[2] for e in attacks], [0, 1])
 
+    def test_three_lower_chords_fix_the_end_of_an_opening_rest(self):
+        from bench.direction_reference import _opening_delay
+
+        notes = [(x, y, 1) for x in (160, 190, 220) for y in (80, 90)]
+        attacks = [(x, 130, 0, q, 10, 2) for x, q in ((70, 0), (120, 4), (160, 7), (190, 8), (220, 9))]
+        self.assertEqual(_opening_delay(notes, attacks, 85, 5), 7)
+        self.assertIsNone(_opening_delay(notes, attacks[:-1], 85, 5))
+        self.assertIsNone(_opening_delay(notes, attacks, 40, 5))
+
+    def test_a_whole_rest_above_a_lower_phrase_delays_the_first_attack(self):
+        from bench.direction_reference import _events, _staves
+
+        lines = self.lines + [_line(20, y, 410, y) for y in range(140, 161, 5)] + [_line(20, 70, 20, 160)]
+        spans = [self.spans[0], _symbol('&', 28, 155), dict(font='Maestro', size=20,
+                 chars=[(ord('∑'), 1, (87, 80), (87, 70, 93.38, 80))])]
+        for x in (55, 95, 135, 175, 215, 245, 275):
+            value = '˙' if x < 175 else 'œ'
+            for y in (145, 155):
+                spans.append(_symbol(value, x, y))
+            lines.extend([_line(x + 3, 129, x + 3, 145), _line(x - 3, 155, x - 3, 171)])
+        for x in (215, 245, 275):
+            spans.extend([_symbol('œ', x, 80), _symbol('œ', x, 80)])
+            lines.extend([_line(x + 3, 64, x + 3, 80), _line(x - 3, 80, x - 3, 96)])
+        first, second = _staves(lines)
+        attacks = list(_events(spans, first, 0, (), {}, {}, {}, {}, below=(second, (), None)))
+        self.assertEqual([e[3] for e in attacks], [7, 8, 9])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
