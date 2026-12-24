@@ -2714,8 +2714,10 @@ def _music_spans(visible, page=None):
             # NoteWorthy uses five staff spaces per em. Both flag origins lie one space below the reference point.
             space = s['size'] / 5
             table = {'i': 'w', 'j': '˙', 'k': 'œ', 'z': '.', '‚': 'j', '‡': 'J'}
-            chars = [(ord(table.get(chr(c), chr(c))), g, (x, y - space if chr(c) in '‚‡' else y), box)
-                     for c, g, (x, y), box in s['chars']]
+            chars = []
+            for code, gid, (x, y), box in s['chars']:
+                char = chr(code - 0xf000 if 0xf000 <= code <= 0xf0ff else code)
+                chars.append((ord(table.get(char, char)), gid, (x, y - space if char in '‚‡' else y), box))
             s = dict(s, chars=chars, size=4 * space)
         elif font == 'Aloisen':
             table = {'t': 'œ', '|': '˙', 'A': 'w', 'I': 'j', 'Y': 'J', 'Ç': '.', 'c': 'Œ', 'd': '‰'}
@@ -2726,9 +2728,29 @@ def _music_spans(visible, page=None):
     return music
 
 
+def _clipped_lines(drawings):
+    """Exclude paths outside the visible systems of an embedded page."""
+    clips = {}
+    for path in drawings:
+        level = path['level']
+        clips = {k: box for k, box in clips.items() if k < level}
+        if path['type'] == 'clip':
+            clips[level] = path['scissor']
+            continue
+        if path['type'] == 'group':
+            continue
+        x, y, end, bottom = path['rect']
+        if any(end < left or x > right or bottom < top or y > base
+               for left, top, right, base in clips.values()):
+            continue
+        yield path
+
+
 def _music_geometry(visible, paths, page=None):
     """Read five-line staff glyphs and stem segments in Encore scores."""
     music = _music_spans(visible, page)
+    if page is not None and any(s['font'] == 'NWC2STDA' for s in music):
+        paths = list(_clipped_lines(page.get_cdrawings(extended=True)))
     if not any(s['font'] == 'Anastasia' for s in music):
         filled = any(s['font'] in ('Vivo', 'Emmentaler') for s in music)
         return music, list(_staves(paths, filled_lines=filled))

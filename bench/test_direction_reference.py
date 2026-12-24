@@ -1670,6 +1670,18 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(8.46), [0, 1, 3])
         self.assertEqual(beats(2.48), [])
 
+    def test_noteworthy_code_and_embedded_system_limits(self):
+        from bench.direction_reference import _clipped_lines, _music_spans
+
+        raw = dict(font='NWC2STDA', size=25, chars=[(0xf06b, 0, (50, 60), (50, 45, 56, 60))])
+        normalized, = _music_spans([raw])
+        self.assertEqual(normalized['chars'][0][0], ord('œ'))
+        upper = dict(_line(15, 30, 200, 30), level=1)
+        lower = dict(_line(15, 130, 200, 130), level=1)
+        clip = dict(type='clip', scissor=(10, 20, 180, 80), level=0)
+        other = dict(clip, scissor=(10, 100, 180, 150))
+        self.assertEqual(list(_clipped_lines([clip, upper, lower, other, upper, lower])), [upper, lower])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 
