@@ -1897,7 +1897,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 frames.append((center, y))
             elif font == 'Anastasia' and ch == 'Á':
                 slashes.append((center, y))
-            elif ch == 'W' and font in ('Petrucci', 'Maestro', 'Anastasia'):
+            elif ((ch == 'W' and font in ('Petrucci', 'Maestro', 'Anastasia'))
+                  or (font == 'Maestro' and code == 0xf057 and abs(width - .594) < .002)):
                 breves.append(center)
                 if (3.8 < size / space < 4.2
                         and abs(width - {'Maestro': .594, 'Petrucci': .637, 'Anastasia': .614}[font]) < .002):
@@ -2035,6 +2036,13 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
     if courtesy and heads:
         last = max(x for x, _, _ in heads)
         clefs = [x for x in clefs if x not in courtesy or x <= last]
+    # A choir can recite the entire line on pairs of double whole notes.
+    if (not heads and full_breves and len(full_breves) == len(breves)
+            and any(abs(x - left) < space and y < bottom and end > top and end - y > 6 * space
+                    for x, y, end in vertical)
+            and all(sum(abs(a - x) < .1 * space for a in breves) == 2 for x in breves)):
+        heads.extend((x, y, 8) for x, y in full_breves)
+        breves = []
     if len(clefs) != 1 or clefs[0] > left + 5 * space or not heads:
         return
     heads.sort(key=lambda head: head[:2])

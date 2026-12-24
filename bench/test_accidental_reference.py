@@ -642,6 +642,19 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual(add_timing([mark], spans, paths), {'timed': 1})
         self.assertEqual((mark['voice'], mark['onset']), (2, 2))
 
+    def test_two_breves_form_a_chord_without_shorter_notes(self):
+        from bench.test_direction_reference import _line
+
+        def breve(y):
+            return dict(font='Maestro', size=20, chars=[(0xf057, 0, (80, y), (80, y - 5, 91.88, y))])
+
+        mark = dict(mark='sharp', x=76, y=80, target_x=85.94, target_y=80, clef_pitch='G4', clef_y=85)
+        spans = [self.spans[0], symbol('#', 76, 80, 20), breve(80), breve(85)]
+        paths = self.lines + [_line(20, 70, 20, 145)]
+        self.assertEqual(add_timing([mark], spans, paths), {'timed': 1})
+        self.assertEqual((mark['voice'], mark['onset']), (1, 0))
+        self.assertEqual(add_timing([dict(mark)], spans, self.lines), {'rhythm': 1})
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 
