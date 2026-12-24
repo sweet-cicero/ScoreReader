@@ -655,6 +655,35 @@ class AccidentalTimingTest(unittest.TestCase):
         self.assertEqual((mark['voice'], mark['onset']), (1, 0))
         self.assertEqual(add_timing([dict(mark)], spans, self.lines), {'rhythm': 1})
 
+    def test_isolated_short_lines_do_not_form_a_staff(self):
+        from bench.direction_reference import _staff_rows
+
+        self.assertEqual(_staff_rows([(70, 20, 115), (73, 20, 115), (76, 20, 115)]), [])
+
+    def test_short_final_staff_before_a_new_verse(self):
+        from bench.test_direction_reference import _line
+
+        short = [_line(20, y, 119.9, y) for y in range(30, 51, 5)]
+        mark = dict(self.flat, clef_pitch='G4', clef_y=85)
+        spans = [symbol('&', 28, 45, 20), *self.spans]
+        self.assertEqual(add_timing([mark], spans, short + self.paths), {'timed': 1})
+        self.assertEqual(mark['staff'], 1)
+
+    def test_scanned_clef_above_two_digital_staves(self):
+        from unittest.mock import Mock
+        from bench.test_direction_reference import _line
+
+        lines = [_line(20, y, 260, y) for start in (0, 35) for y in range(start, start + 21, 5)]
+        mark = dict(self.flat, clef_pitch='G4', clef_y=85)
+        spans = [symbol('&', 28, 50, 20), *self.spans]
+        page = Mock()
+        page.get_image_info.return_value = [dict(bbox=(18, -2, 265, 25))]
+        with unittest.mock.patch('bench.direction_reference._image_staves', return_value=[]):
+            self.assertEqual(add_timing([mark], spans, lines + self.paths, page), {'timed': 1})
+            self.assertEqual(mark['staff'], 2)
+            page.get_image_info.return_value = [dict(bbox=(18, -2, 55, 25))]
+            self.assertEqual(add_timing([dict(mark)], spans, lines + self.paths, page), {'rhythm': 1})
+
     def test_small_part_that_matches_every_note_of_the_melody(self):
         from bench.direction_reference import _cue_duet
 

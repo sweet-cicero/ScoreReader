@@ -119,7 +119,18 @@ def _staff_rows(lines):
             rows[-1] = (y, min(left, rows[-1][1]), max(right, rows[-1][2]))
         else:
             rows.append((y, left, right))
-    return [row for row in rows if row[2] - row[1] > 100]
+    # A short final syllable can use five lines shorter than 100 points.
+    short = [r for r in rows if 80 < r[2] - r[1] <= 100]
+    complete = set()
+    for i, (top, left, right) in enumerate(short[:-4]):
+        group = short[i:i + 5]
+        gap = (group[-1][0] - top) / 4
+        if any(end - start > 100 and abs(y - top) < .3 for y, start, end in rows):
+            continue
+        if 3 <= gap <= 10 and all(abs(y - top - j * gap) < .3 and abs(a - left) < .5 and abs(b - right) < .5
+                                 for j, (y, a, b) in enumerate(group)):
+            complete.update(group)
+    return [row for row in rows if row[2] - row[1] > 100 or row in complete]
 
 
 def _staves(paths: list[dict], *, filled_lines=False):

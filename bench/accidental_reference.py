@@ -394,6 +394,11 @@ def add_timing(labels, spans, paths, page=None):
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
     music, geometry = rhythm._music_geometry(visible, paths, page)
     images = rhythm._image_staves(page, geometry)
+    # Keep the staff number for a scan with vector staff lines. The scan has no digital clef.
+    boxes = [item['bbox'] for item in page.get_image_info()] if page is not None else []
+    covered = {j for j, (y, x, end, gap, *_) in enumerate(geometry)
+               if any(left <= x and right >= end and top <= y and bottom >= y + 4 * gap
+                      for left, top, right, bottom in boxes)}
     short = rhythm._short_barlines(geometry, music)
     events, heads, signs, graces, lower, isons, chords = {}, {}, [], {}, {}, {}, {}
     notes = []
@@ -427,7 +432,8 @@ def add_timing(labels, spans, paths, page=None):
             chords[k] = {}
             band = rhythm._pitch_band(geometry, k)
             events[k] = list(rhythm._events(music, geometry[k], k, short[k], graces[k], lower[k], isons[k], chords[k],
-                                            band=band, earlier=geometry[:k]))
+                                            band=band, earlier=[g for j, g in enumerate(geometry[:k])
+                                                                if j not in covered]))
             heads[k] = [n for n in notes if band[0] < n[1] < band[1]]
         key = x, mark['target_y']
         target = graces[k].get(key, lower[k].get(key, isons[k].get(key, x)))
