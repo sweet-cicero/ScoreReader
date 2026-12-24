@@ -219,6 +219,18 @@ def _close_chords(bar: list, gap: float) -> None:
         first, second, last = bar[i:i + 3]
         if len(first) != 2 or len(second) != 1 or any(e.get('rest') for e in first + second + last):
             continue
+        # A pair on a shared upward stem can surround a displaced note on a downward stem.
+        if all(n['voice'] == 1 for n in first) and second[0]['voice'] == 2:
+            low, high = sorted(first, key=lambda n: n['place'])
+            middle = second[0]
+            if (low['place'] < middle['place'] < high['place'] and low['length'] == high['length'] == middle['length']
+                    and low.get('stem_x') is not None and low['stem_x'] == high.get('stem_x')
+                    and middle.get('stem_x') is not None and high['x'] < high['stem_x'] < middle['stem_x'] < middle['x']
+                    and abs(high['x'] - low['x']) < .1 * gap and 1.35 * gap < middle['x'] - high['x'] < 2.1 * gap
+                    and not middle['head'].get('lyric') and {n['voice'] for n in last} == {1, 2}
+                    and min(n['x'] for n in last) - middle['x'] > 2.5 * gap):
+                first.extend(bar.pop(i + 1))
+            continue
         # A lower second uses one stem between its two heads. The upper pitch has its own stem.
         if all(n['voice'] == 2 for n in first) and second[0]['voice'] == 1:
             left, right = sorted(first, key=lambda n: n['x'])

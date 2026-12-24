@@ -556,12 +556,33 @@ def _inner_part(points, strokes, beams, space):
 def _offset_trios(onsets, strokes, space, targets, chords, offset, anchors, beams):
     columns = list(onsets)
     for x, other in zip(columns, columns[1:]):
-        if (x not in onsets or x in offset or other in offset or not .95 < (other - x) / space < 1.35
+        gap = (other - x) / space
+        if (x not in onsets or x in offset or other in offset or not .95 < gap < 2.1
                 or len(onsets[x]) + len(onsets[other]) != 3):
             continue
         # Treat rounding differences in the two copies of a unison as one pitch.
         points = sorted(((a, y, value) for a in (x, other) for y, value in onsets[a]),
                         key=lambda n: round(n[1], 2))
+        if gap >= 1.35:
+            (a, high, h), (b, middle, m), (c, low, length) = points
+            # A moving octave can start on the same pitch as a sustained upper half note.
+            octave = (a < b == c and h == 2 and m == length == 1 and abs(high - middle) < .1 * space
+                      and abs(low - middle - 3.5 * space) < .1 * space)
+            # An inner part can move to the right of two outer pitches on one upward stem.
+            if (a == c < b and h == m == length == 1 and min(middle - high, low - middle) > .75 * space):
+                up = _one_stem(a, onsets[a], strokes, space, True)
+                down = [s for s in strokes if .4 < (b - s[0]) / space < .75 and abs(s[1] - middle) < .25 * space
+                        and 2 * space < s[2] - s[1] < 5 * space]
+                if up and up[0] > a and len(down) == 1:
+                    offset[x], anchors[x] = [up, down[0]], [a, b]
+                    for u, y, _ in points:
+                        chords[round(u, 2), round(y, 2)] = 1 if u == a else 2
+                    targets[round(b, 2), round(middle, 2)] = x
+                    onsets[x] = [(high, h), (middle, m)]
+                    del onsets[other]
+                continue
+            if not octave:
+                continue
         result = _trio_stems(points, strokes, space)
         if result is None:
             result = _inner_part(points, strokes, beams, space)

@@ -1832,6 +1832,30 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(beats(stems[1:]), [])
         self.assertEqual(beats(stems[:2]), [])
 
+    def test_upper_half_and_lower_octaves_share_the_first_pitch(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 62.5, 2), (88, 62.5, 1), (88, 80, 1), (110, 65, 1), (110, 82.5, 1)]
+        stems = [(82.8, 50, 62), (85.2, 63, 97.5), (107.2, 65.5, 99)]
+
+        def beats(lines):
+            voices = {}
+            times = [e[2] for e in _attacks(notes, lines, [], [], 5, True, [], [], targets={}, chords=voices)]
+            return times, [voices.get((110, y)) for y in (65, 82.5)]
+
+        self.assertEqual(beats(stems), ([0, 1], [2, 2]))
+        self.assertEqual(beats(stems[1:])[1], [None, None])
+
+    def test_displaced_middle_pitch_uses_the_lower_voice(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(80, 72.5, 1), (80, 85, 1), (89, 80, 1), (120, 75, 1), (120, 85, 1)]
+        stems = [(83, 60, 84), (86, 81, 95), (123, 59, 74.5), (117, 85.5, 99)]
+        voices = {}
+        events = list(_attacks(notes, stems, [], [], 5, True, [], [], targets={}, chords=voices))
+        self.assertEqual([e[2] for e in events], [0, 1])
+        self.assertEqual([voices[k] for k in [(80, 72.5), (80, 85), (89, 80)]], [1, 1, 2])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

@@ -82,6 +82,18 @@ class OffsetStemTest(unittest.TestCase):
         self.assertEqual(read('down'), 3)
         self.assertEqual(read('up'), 1)
 
+    def test_inner_eighth_with_a_dot_starts_with_the_surrounding_chord(self):
+        def read(distance, place):
+            value = Fraction(3, 4)
+            bar = [[note(80, value, 1, 0), note(80, value, 1, 5)], [note(80 + distance, value, 2, place)],
+                   [note(112, Fraction(1, 4), 1, 4), note(112, Fraction(1, 4), 2)]]
+            vector_voices.align([bar], 5)
+            return [len(col) for col in bar]
+
+        self.assertEqual(read(10, 3), [3, 2])
+        self.assertEqual(read(10, 6), [2, 1, 2])
+        self.assertEqual(read(13, 3), [2, 1, 2])
+
     def test_displaced_unison_with_two_independent_rhythms(self):
         def read(last, shift=11):
             bar = [[note(60, 1, 1)], [note(60 + shift, Fraction(3, 2), 2)],
