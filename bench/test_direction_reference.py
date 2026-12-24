@@ -1646,6 +1646,30 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertFalse(_three_parts(notes, lines, [], 5))
         self.assertFalse(_three_parts(notes, lines[:-1], beam, 5))
 
+    def test_downward_smufl_flag_above_the_staff(self):
+        from bench.direction_reference import _events, _staves
+
+        def beats(y):
+            chars = [(0xe241, 0, (57, y), (57, y - 6, 63, y))]
+            spans = [*self.spans, dict(font='Leland', size=20, chars=chars)]
+            staff, = _staves(self.paths)
+            return [e[3] for e in _events(spans, staff, 0)]
+
+        self.assertEqual(beats(51), [0, 1, 3])
+        self.assertEqual(beats(85), [])
+
+    def test_period_code_at_common_time_width(self):
+        from bench.direction_reference import _events, _staves
+
+        def beats(width):
+            chars = [(ord('.'), 0, (50, 80), (50, 72, 50 + width, 80))]
+            spans = [*self.spans, dict(font='Petrucci', size=20, chars=chars)]
+            staff, = _staves(self.paths)
+            return [e[3] for e in _events(spans, staff, 0)]
+
+        self.assertEqual(beats(8.46), [0, 1, 3])
+        self.assertEqual(beats(2.48), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

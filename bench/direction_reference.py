@@ -1768,7 +1768,9 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             # SMuFL flags start at the stem tip. Legacy fonts offset the flag by one staff space.
             if code in (0xe240, 0xe241) and font in _READABLE:
                 sign = 1 if code == 0xe240 else -1
-                if top - 6 * space < y < bottom + 6 * space:
+                # A downward flag high above the staff belongs to the line above.
+                if ((sign > 0 and top - 6 * space < y < high - space)
+                        or (sign < 0 and low + space < y < bottom + 6 * space)):
                     symbols.append(((x + box[2]) / 2, y + sign * space, sign))
                 continue
             if (font == 'Petrucci' and code == ord('˚') and abs(size / space - 4) < .15
@@ -1869,6 +1871,10 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 diamonds.append((center, y))
             elif font == 'Maestro' and ch == '_' and abs(width - .422) < .002 and y > bottom:
                 # A ledger line can cross the breve below the staff.
+                continue
+            elif (font == 'Petrucci' and ch == '.' and abs(width - .423) < .002
+                  and abs(y - top - 2 * space) < .1 * space and center < left + 14 * space):
+                # A subset can use the period code for the common time sign.
                 continue
             elif font == 'Petrucci' and ch == '_' and abs(width - 0.423) < 0.002:
                 # The ledger line below a breve does not change the rhythm.
