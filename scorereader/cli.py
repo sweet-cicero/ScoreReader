@@ -36,19 +36,17 @@ key of the page before in the same hymn (sharps +, flats -), for a page that sho
 --words gives a list of words (a text file: plain text, or lines of a word and its count; SCOREREADER_WORDS names it
 too; plain text also tells which words follow each other, which mends short misread words with --tesseract). With it the words of a scan are read: the letter shapes of the hymn are grouped, and the groups are named so
 that the page reads like the words of the list (scorereader.letters, scorereader.lyrics). `hymn` reads the words of all
-pages together, which names the letters better than one page alone. Without a list a scan gives its notes only.
+pages together, which names the letters better than one page alone.
 
---tesseract reads the words of a scan with Tesseract in place of the reader's own letters (scorereader.ocr). Tesseract
-is a small text reader that must be installed on this computer; it is the only program of another maker that the
-reader calls, it reads the rows of words alone, and the reader works without it.
+Use --tesseract to read scanned lyrics with the local Tesseract program (scorereader.ocr).
+If Tesseract is available, the reader also checks printed directions when lyric OCR is off.
 --second names a folder with a larger language file of Tesseract (its standard or its 'best' eng.traineddata; several
 folders with the path separator between them; SCOREREADER_OCR_SECOND names them too). A row that the first file
 does not read as words of the list alone is read with it as well, and the reading that fits the list best is kept.
 
-The reader's small network (scorereader.headnet) takes a second look at each note head, and a head is read as the
-other kind (filled or hollow) where the network is sure of that kind. Its weights ship with the reader and it runs with
-NumPy and OpenCV. --headnet names other weights, and --headnet off reads the notes by the rules alone
-(SCOREREADER_HEADNET says the same).
+The local neural networks use NumPy and OpenCV. Use --headnet FILE to select compatible HeadNet weights.
+Use --headnet off or SCOREREADER_HEADNET=off to disable neural inference.
+The reader can still use templates for dynamics and ornaments.
 
 A PDF page is made into an image at 300 dpi with pdftoppm. A page that is a photo kept with no size of its own (a
 phone picture at 72 dpi makes a page of 42 by 56 inches) is made as long as an A4 page at 300 dpi.
@@ -2118,8 +2116,7 @@ def main(argv=None) -> int:
                         help="the folder of a second language file of Tesseract (or SCOREREADER_OCR_SECOND), as its standard "
                              "'eng.traineddata': a second opinion on the rows that the first file does not read whole")
     parser.add_argument('--headnet', default=None,
-                        help="other weights for the small network that takes a second look at each note head, or 'off' for the rules "
-                             "alone (or SCOREREADER_HEADNET); its own weights ship with the reader")
+                        help="select HeadNet weights or use 'off' to disable neural inference (SCOREREADER_HEADNET)")
     parser.add_argument('--key-before', type=int, default=None,
                         help='the key of the page before in the same hymn (sharps +, flats -), for a page that shows no key signature')
     parser.add_argument('--abc', action='store_true',

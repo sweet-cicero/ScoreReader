@@ -22,13 +22,26 @@ words of each hymn in their order, so the list also tells which words follow eac
 The wide test (every score of LitChoir) is run with scripts outside this repository, because it needs the app's
 scans and typed hymns.
 
-`bench/headnet/` trains the small network of `scorereader/headnet.py` (filled head, hollow head, no head):
-`build.py` cuts the reader's own crop around every read head of a run of the wide test, labelled by the scorer
-against the typed hymn, and `train.py` trains it with JAX on the CPU (`pip install jax optax`), held out by hymn
-or on everything. The weights trained on everything ship with the reader (`scorereader/headnet.npz`); other weights
-are given with `SCOREREADER_HEADNET=<file>.params.npz`, and `SCOREREADER_HEADNET=off` reads by the rules alone. The
-shipped weights saw LitChoir's pages, the kit's among them, so a measure on those pages names the weights of the fold
-that never saw the hymn, or reads with the network off.
+## Local models and the fallback test
+
+The reader uses [local models](../README.md#built-in-local-neural-networks) with NumPy and OpenCV.
+The package also includes templates for dynamics and ornaments. These templates remain available when the neural networks are off.
+
+Run the suite twice from the repository root. Start with default settings.
+
+```sh
+python -m bench.test_suite
+SCOREREADER_HEADNET=off python -m bench.test_suite
+```
+
+The suite reads the environment variable. The ScoreReader CLI also accepts `--headnet off`.
+The second run checks the fallback. Use default settings for the normal product test.
+
+The original training scripts in `bench/headnet/` use JAX. They support separate folds by hymn.
+Use `SCOREREADER_HEADNET=<file>.params.npz` to select compatible HeadNet weights.
+If no legacy file is present, the reader checks the installed classifiers.
+For LitChoir evaluation, use weights that exclude the test hymn or disable the models.
+Record all active weights and any training overlap. Keep fold weights outside Git.
 
 ## Score markings
 

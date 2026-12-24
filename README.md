@@ -7,7 +7,7 @@ Most sheet-music scanners work well on crisp modern computer prints, then fall a
 ### Why it's built this way
 
 - **100% private and offline.** Everything runs on your own computer. Nothing is uploaded, and you don't need an account, internet connection, GPU, or heavy AI framework.
-- **Music rules + built-in local neural networks.** ScoreReader pairs straightforward sheet-music logic with local neural networks bundled right in this repository (~163 MB total). They run on a regular CPU using only Python, NumPy, and OpenCV. You can pass `--headnet off` to switch all neural networks off and run rules-only mode.
+- **Music rules and local neural networks.** ScoreReader runs on a CPU with Python, NumPy, and OpenCV. Use `--headnet off` to test the fallback.
 - **It shows its work.** One command exports color-coded images of the page so you can see at a glance which ink marks were recognized as lines, stems, notes, or text — and `--review` writes a self-contained offline `<name>.review.html` proofreading report highlighting only low-confidence bars, notes, and syllables directly on the page scan, with built-in multi-part Solo/Mute browser audio playback and one-click `.musicxml`/`.abc` downloads.
 
 ScoreReader is still under active development. See [How well it works today](#how-well-it-works-today) before relying on it without proofreading.
@@ -100,7 +100,7 @@ One guiding idea runs through the whole program: **the page explains itself.** A
 
 ## Built-in local neural networks
 
-ScoreReader bundles local neural networks directly in `scorereader/` (~163 MB total). They run completely offline using only NumPy and OpenCV — no cloud calls and no PyTorch required to read music.
+ScoreReader includes local models in `scorereader/`. They run offline with NumPy and OpenCV.
 
 | What it handles | Model files | Plain-English job |
 |---|---|---|
@@ -111,7 +111,7 @@ ScoreReader bundles local neural networks directly in `scorereader/` (~163 MB to
 | **Reading scanned Byzantine neumes** | `byznet.npz` *(1.5 MB)* | Reads isolated Byzantine neumes, timing marks (klasma, dipli, gorgon), barlines, and inline martyriai from monochrome or color scans and outlined PDFs, paired with bidirectional martyria-constrained Viterbi pitch anchoring across the page. |
 | **Reading handwritten lyrics** | `lyricnet.npz` *(14 MB)*, `lexicon.txt.gz` | Reads rows of handwritten English words directly from the page and checks spelling against a built-in dictionary of common choir words. |
 
-Pass `--headnet off` to turn all neural networks off and read by geometric rules alone.
+Use `--headnet off` to disable neural inference. The reader can still use the templates for dynamics and ornaments.
 
 ---
 
