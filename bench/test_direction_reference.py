@@ -1871,6 +1871,34 @@ class DirectionReferenceTest(unittest.TestCase):
         self.assertEqual(voice(stems), 2)
         self.assertIsNone(voice(stems[:-1]))
 
+    def test_paired_rests_release_the_lower_voice_first(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(70, 65, 1), (70, 75, 1), (92, 65, 1), (137, 87.5, 1), (160, 80, 1), (181, 82.5, 1)]
+        stems = [(73, 48, 64), (67, 76, 92), (95, 48, 64), (134, 88, 105), (157, 81, 96), (178, 83, 99)]
+        signs = [(76, 53, 1), (98, 53, 1), (137, 100, -1)]
+
+        def times(positions):
+            return [e[2] for e in _attacks(notes, stems, [], [], 5, True, [(115, .5)], signs, targets={},
+                                           top=70, positioned=positions)]
+
+        self.assertEqual(times([(137, 62.5, .5), (160, 67.5, 2)]), [0, .5, 1.5, 2, 3])
+        self.assertEqual(times([(160, 67.5, 2)]), [0, .5])
+
+    def test_a_rest_before_a_sustained_third_part_can_overlap_a_chord(self):
+        from bench.direction_reference import _attacks
+
+        notes = [(70, 62.5, 1), (70, 72.5, 1), (95, 62.5, 2), (96, 70, 4), (104, 70, 2),
+                 (129, 65, 2), (129, 87.5, 2)]
+        stems = [(73, 50, 62), (67, 73, 88), (98, 50, 62), (101, 71, 86), (132, 51, 64), (126, 88, 104)]
+
+        def times(heads):
+            return [e[2] for e in _attacks(heads, stems, [], [], 5, True, [(70, 1)], [], targets={},
+                                           top=70, chords={})]
+
+        self.assertEqual(times(notes), [0, 1, 3])
+        self.assertEqual(times(notes[:3] + notes[4:]), [])
+
     def test_second_beam_must_reach_both_stems(self):
         from bench.direction_reference import _beam_count
 

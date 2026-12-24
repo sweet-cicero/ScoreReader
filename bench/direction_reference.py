@@ -1157,6 +1157,12 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
             if split and targets is not None and top is not None and duration in (0.5, 1, 2):
                 # A central rest beside one outer pitch can silence the other part.
                 near = [a for a in columns if abs(a - x) < .25 * space]
+                # A third part can rest before a whole note that shares a pitch with a displaced half.
+                if (duration == 1 and len(near) == 1 and len(onsets[near[0]]) == 2 and chords is not None
+                        and all(d == 1 for _, d in onsets[near[0]])):
+                    entry = next((a for a in columns if a > near[0]), None)
+                    if entry in offset and any(d == 4 and abs(a - entry) < .25 * space for a, _, d in heads):
+                        continue
                 if len(near) == 1 and len(onsets[near[0]]) == 1:
                     if near[0] in concurrent:
                         return
@@ -1173,7 +1179,9 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                 during_hold = (split and targets is not None and before is not None and following is not None
                                and duration in (.5, 1) and len(onsets[before]) == 2
                                and len(onsets[following]) == 1)
-                if (following is not None and (not split or shared or during_hold)
+                paired = (duration == .5 and following in concurrent and concurrent[following][0] == .5
+                          and before is not None and len(onsets[before]) == 1)
+                if (following is not None and (not split or shared or during_hold or paired)
                         and not any(x < a < following for a, _, _ in symbols)):
                     delays[following] += duration
                     continue
@@ -1208,7 +1216,7 @@ def _attacks(heads, strokes, beams, blockers, space, split, rests, symbols, thre
                           and not _beamed_neighbors(x, columns[i + 1], onsets, strokes, beams, space)):
             return
         if x in delays:
-            if split and len(group) == 1:
+            if split and len(group) == 1 and x not in concurrent:
                 # Only the shorter part can rest and then sing before the other part releases.
                 moving = int(next_onsets[1] < next_onsets[0])
                 next_onsets[moving] += delays[x]
@@ -1936,7 +1944,8 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
             if not left <= center <= right or y <= low:
                 continue
             ch = chr(code)
-            if (font in ('Maestro', 'Petrucci') and ch in ('Œ', 'Ó', '‰')
+            if ((font in ('Maestro', 'Petrucci') and ch in ('Œ', 'Ó', '‰')
+                 or font == 'FinaleMaestro' and code == 0xe4e5 and abs(width - .253) < .002)
                     and abs(size / space - 4) < .12 and .85 < abs(y - top - 2 * space) / space < 3.6):
                 side_rests.append((center, y, _RESTS[ch]))
             line = 4 if font in ('Sonata', 'Vivo', 'NWC2STDA') else (3 if kind == 'treble' else 1)
@@ -2477,6 +2486,18 @@ def _events(spans: list[dict], geometry, staff, short=(), grace_targets=None, lo
                 if x not in limits:
                     continue
                 nearby = [(a, b, v) for a, b, v in notes if abs(a - x) < 1.4 * space]
+                if not nearby and split and duration == 1 and y < top:
+                    # Both parts rest for an eighth. An eighth note fills the rest of the upper silence.
+                    paired = [(u, d) for u, d in pauses if abs(x - u) < .15 * space and d == .5]
+                    next_heads = [(a, b, v) for a, b, v in notes if a > x]
+                    if len(paired) == 1 and len(next_heads) >= 2:
+                        a, b, value = next_heads[0]
+                        if (value == 1 and b > top + 2 * space and 3 * space < a - x < 7 * space
+                                and next_heads[1][0] - a > 2 * space
+                                and any(abs(u - a) < .2 * space and f == -1 for u, _, f in signs)):
+                            limits.remove(x)
+                            positioned.append((a, y, .5))
+                            continue
                 if not nearby and split and duration == .5 and abs(y - top - 2 * space) < 1.2 * space:
                     # An eighth rest in a moving part can sit one line above the center.
                     if (notes and notes[0][0] < x < notes[-1][0]
