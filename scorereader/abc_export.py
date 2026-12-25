@@ -221,6 +221,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 'fermata_inverted': bool(item.get('fermata_inverted')),
                 'articulations': item.get('articulations', ()),
                 'ornaments': item.get('ornaments', ()),
+                'mark_placement': item.get('mark_placement', {}),
                 'notes': [],
                 'graces': [],
             })
@@ -433,10 +434,11 @@ _ABC_DIRECTIONS = {'segno': '!segno!', 'coda': '!coda!', 'da-capo': '!D.C.!', 'd
 _ABC_SYMBOLS = {
     'strong-accent': '!marcato!',
     'breath-mark-upbow': '!breath!',
-    'staccato': '.', 'accent': '!accent!', 'tenuto': '!tenuto!', 'breath-mark': '!breath!', 'caesura': '"^//"',
+    'staccato': '.', 'accent': '!accent!', 'tenuto': '!tenuto!', 'breath-mark': '!breath!',
     'trill-mark': '!trill!', 'mordent': '!lowermordent!', 'inverted-mordent': '!uppermordent!',
-    'turn': '!turn!', 'inverted-turn': '!invertedturn!', 'tremblement': '"^Tremblement"',
+    'turn': '!turn!', 'inverted-turn': '!invertedturn!',
 }
+_ANNOTATED_SYMBOLS = {'caesura': '//', 'tremblement': 'Tremblement'}
 
 
 def _marking_abc(item: dict) -> str:
@@ -504,7 +506,16 @@ def _symbols_abc(events: list[dict]) -> str:
         for group in ('articulations', 'ornaments'):
             if event.get(group):
                 marks |= Counter(event[group])
-    return ''.join(_ABC_SYMBOLS[mark] * count for mark, count in marks.items())
+    symbols = []
+    for mark, count in marks.items():
+        if mark in _ANNOTATED_SYMBOLS:
+            below = any(e.get('mark_placement', {}).get(mark) == 'below' for e in events)
+            side = '_' if below else '^'
+            symbol = f'"{side}{_ANNOTATED_SYMBOLS[mark]}"'
+        else:
+            symbol = _ABC_SYMBOLS[mark]
+        symbols.append(symbol * count)
+    return ''.join(symbols)
 
 
 def _editorial_abc(notes: list[dict]) -> str:

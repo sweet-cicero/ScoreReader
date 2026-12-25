@@ -119,6 +119,19 @@ class MarkingParserTest(unittest.TestCase):
         self.assertIn('<breath-mark>upbow</breath-mark>', xml)
         self.assertNotIn('<breath-mark/>', xml)
 
+    def test_positioned_symbols_below_notes_and_rests(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'D', 4, articulations=['caesura'],
+                   ornaments=['tremblement'], mark_placement={'caesura': 'above', 'tremblement': 'below'})],
+                   rests=[dict(onset=1, length=1, voice=1, articulations=['caesura'],
+                               mark_placement={'caesura': 'below'})])
+        abc, _ = self.check_score(bar)
+        self.assertIn('"^//"', abc)
+        self.assertIn('"_Tremblement"', abc)
+        self.assertIn('"_//"z', abc)
+        for text in ('//', 'Tremblement'):
+            with self.subTest(text=text), self.assertRaises(AssertionError):
+                assert_abc_markings([[bar]], parse_abc(abc.replace(f'"_{text}"', f'"^{text}"')))
+
     def test_chord_rest_and_grace(self):
         marks = dict(articulations=['accent', 'tenuto', 'staccato'], ornaments=sorted(ORNAMENTS))
         bar = dict(key=1, clef='G', notes=[

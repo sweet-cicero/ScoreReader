@@ -517,6 +517,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 arrows = Counter()
                 parentheses = set()
                 upbows = set()
+                symbol_sides = {}
                 enclosed_levels = set()
                 wedge_ids = {}
                 wedge_count = 0
@@ -662,10 +663,11 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             for label in _tempo_labels(text):
                                 markings.append(dict(mark='metronome', onset=pos, text=label,
                                                      placement='above' if annotation[1] == '^' else 'below'))
-                        elif text == '//':
-                            articulations.append('caesura')
-                        elif text == 'Tremblement':
-                            ornaments.append('tremblement')
+                        elif text in ('//', 'Tremblement'):
+                            mark = 'caesura' if text == '//' else 'tremblement'
+                            target = articulations if text == '//' else ornaments
+                            target.append(mark)
+                            symbol_sides[len(events), mark] = 'above' if annotation[1] == '^' else 'below'
                         elif word_mark(text):
                             dynamics.append({'onset': pos, 'mark': word_mark(text), 'text': text,
                                              'placement': 'above' if annotation[1] == '^' else 'below'})
@@ -996,6 +998,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
 
                 assert not wedge_ids, f'Unmatched wedge remark in {b_content!r}.'
                 assert not enclosed_levels, f'Unmatched dynamic remark in {b_content!r}.'
+                for (index, mark), side in symbol_sides.items():
+                    events[index].setdefault('mark_placement', {})[mark] = side
                 for index in upbows:
                     assert index <= len(events), f'Unmatched breath remark in {b_content!r}.'
                     marks = events[index - 1]['articulations']
@@ -1211,6 +1215,11 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
         want = sorted(repeated.elements())
         got = sorted((e['onset'], mark) for e in parsed['events'] for mark in e[key])
         assert got == want, f'{label} {key} {got} != {want}'
+    for n in source:
+        for mark, side in n.get('mark_placement', {}).items():
+            if mark in ('caesura', 'tremblement'):
+                event = next(e for e in parsed['events'] if e['onset'] == _frac(n['onset']))
+                assert event.get('mark_placement', {}).get(mark) == side, f'{label} {mark} changed sides.'
     holds = {}
     for n in source:
         if n.get('fermata'):
