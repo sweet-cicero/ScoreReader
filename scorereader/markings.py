@@ -430,6 +430,36 @@ _TEMPO_CHANGES = frozenset({
 })
 
 
+def _next_ritardando(staves, staff_bars, i, symbol, space):
+    """Check a ritardando at the bottom of a scan strip against the next choir entrance."""
+    if i + 2 >= len(staves) or not symbol.get('box') or symbol.get('placement'):
+        return None
+    current, upper, lower = staves[i:i + 3]
+    bottom = current.get('bottom')
+    if (bottom is None or 'top' not in upper or 'rows' not in upper
+            or current.get('system') == upper.get('system') or upper.get('system') != lower.get('system')
+            or upper.get('number') != 0 or not 0 <= bottom - symbol['box'][3] < space
+            or upper['top'] <= bottom or abs(current['x0'] - upper['x0']) > space):
+        return None
+    # Ignore the blank strip that separates the two systems in the cleaned image.
+    above = upper['rows'][0] - upper['top'] + bottom - symbol['y']
+    if above > symbol['y'] - current['rows'][-1] + space:
+        return None
+    # A short upbeat leads into a sustained chord on both staves.
+    x = symbol['x']
+    for high, low in zip(staff_bars.get(i + 1, ()), staff_bars.get(i + 2, ())):
+        for note in high['notes']:
+            if (note.get('voice', 1) != 1 or note.get('rest') or note['length'] < 1.5 or note['onset'] % 1
+                    or 'x' not in note or not 0 < note['x'] - x <= 2.5 * space):
+                continue
+            if (any(n.get('voice', 1) == 1 and n['length'] == .5 and n['onset'] + .5 == note['onset']
+                    and not n.get('rest') and 0 < x - n.get('x', x) < 2 * space for n in high['notes'])
+                    and any(n['onset'] == note['onset'] and n['length'] >= 1.5 and not n.get('rest')
+                            and 'x' in n and abs(n['x'] - note['x']) < .5 * space for n in low['notes'])):
+                return note['x']
+    return None
+
+
 def _change_x(staff: dict, bars: list[dict], symbol: dict, space: float) -> float:
     """Locate a printed tempo change near a phrase or a barline."""
     x = symbol['x']
@@ -608,6 +638,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         if owner is None:
             continue
         i, side, space = owner
+        if mark == 'ritardando' and side == 'below' and 'rows' in staves[i]:
+            entry = _next_ritardando(staves, staff_bars, i, symbol, space)
+            if entry is not None:
+                i, side = i + 1, 'above'
+                space = (staves[i]['rows'][-1] - staves[i]['rows'][0]) / 4
+                symbol = dict(symbol, staff=i, target_x=entry)
         if mark == 'staccato' and 'rows' in staves[i]:
             # The dot of the italic i can sit just above the OCR box for rit.
             if any(left <= symbol['x'] <= right and top - 0.25 * (bottom - top) <= symbol['y'] <= bottom

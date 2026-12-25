@@ -41,6 +41,25 @@ class TempoChangeTest(unittest.TestCase):
         mark, = expression.vector([word], staves)
         self.assertEqual(mark['staff'], 0)
 
+    def test_ritardando_at_a_scan_strip_boundary(self):
+        def read(gap=80, entry=1.5, bottom=182, length=.5):
+            current = dict(rows=[100, 110, 120, 130, 140], x0=0, x1=400, system=0, number=1, bottom=bottom)
+            top = 182 + gap
+            upper = dict(rows=[top + 32 + i * 10 for i in range(5)], x0=0, x1=400, system=1, number=0, top=top)
+            lower = dict(upper, number=1, rows=[y + 100 for y in upper['rows']])
+            word = dict(_change(150, 172), box=[139, 165, 161, 180])
+            bars = {0: [dict(notes=[_note(166, 5)])],
+                    1: [dict(notes=[_note(137, 1.5, length), _note(168, 2, 1.5)])],
+                    2: [dict(notes=[_note(169, 2, entry)])]}
+            result, = markings.attach([current, upper, lower], bars, [word])
+            return result['staff'], result['placement'], result['onset']
+
+        self.assertEqual(read(), (1, 'above', 2))
+        self.assertEqual(read(gap=120), (1, 'above', 2))
+        self.assertEqual(read(bottom=203), (0, 'below', 5))
+        self.assertEqual(read(entry=1), (0, 'below', 5))
+        self.assertEqual(read(length=.25), (0, 'below', 5))
+
     def test_below_a_shared_chord(self):
         notes = [_note(98), _note(105, voice=2)]
         record, = markings.attach([_staff(100)], {0: [dict(notes=notes)]}, [_change(105, 160)])
