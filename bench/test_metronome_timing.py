@@ -14,6 +14,25 @@ def _speed(x):
     return dict(mark='metronome', text='♩ = 80', x=x, y=75, target_x=x - 10)
 
 
+def test_tempo_heading_above_a_large_beat_glyph():
+    from scorereader import expression
+
+    def read(y):
+        speed = dict(_speed(170), target_x=150, box=[150, 55, 190, 95], staff=0)
+        word = dict(text='Fervently', x0=160, x1=200, top=y - 6, bottom=y + 6)
+        words = expression.without_markings([word], [speed])
+        marks = [speed]
+        if words:
+            marks.append(dict(mark='fervently', text=word['text'], box=[160, y - 6, 200, y + 6],
+                              staff=0, x=180, y=y, target_x=170))
+        bars = [dict(notes=[_note(120, 0, 4)]), dict(notes=[_note(194, 0, 4)])]
+        events = markings.attach([dict(_staff(), barlines=[140])], {0: bars}, marks)
+        return {m['mark']: (m['bar'], m['onset']) for m in events}
+
+    assert read(59) == {'metronome': (1, 0), 'fervently': (1, 0)}
+    assert read(75) == {'metronome': (0, 0)}
+
+
 def test_beat_equation_at_a_double_bar_after_a_completed_phrase():
     from bench.audit_markings import check_exports
 

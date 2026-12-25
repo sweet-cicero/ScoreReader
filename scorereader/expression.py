@@ -1294,7 +1294,11 @@ def without_markings(words: list[dict], marks: list[dict], bands: list[dict] | N
             loc = bands[word['band'][1]]
         x = (word['x0'] + word['x1']) / 2
         y = (loc['top'] + loc['bottom']) / 2
-        if not any(x0 <= x <= x1 and top <= y <= bottom for x0, top, x1, bottom in boxes):
+        # A large music font box can overlap a tempo word on the line above the beat.
+        heading = (tempos and bands is None and any(
+            m['box'][0] <= x <= m['box'][2] and m['box'][1] <= y and loc['bottom'] <= m['y'] for m in tempos)
+            and normalize(word.get('text', '')) in _TEMPOS)
+        if heading or not any(x0 <= x <= x1 and top <= y <= bottom for x0, top, x1, bottom in boxes):
             # Keep the printed phrase start when the reader removes the beat and rate.
             if any(abs(m['target_x'] - word['x0']) < 1 and loc['top'] <= m['y'] <= loc['bottom']
                    and m['box'][0] >= word['x1'] for m in tempos):

@@ -671,9 +671,16 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             if mark == 'metronome' and 'lines' in staves[i] and 'box' in symbol and not symbol.get('opening'):
                 # A wide gap after an opening tempo can put the equation above the second note.
                 left = symbol['box'][0]
-                if any(m['mark'] in _ITALIAN_TEMPOS and m.get('opening') and m.get('staff') == i
-                       and 'box' in m and 0 <= left - m['box'][2] <= 5.5 * space
-                       and abs(m['y'] - symbol['y']) <= space for m in symbols):
+                # A heading directly above the equation sets the time of both instructions.
+                heading = next((m for m in symbols if m.get('staff') == i and 'box' in m and 'target_x' in m
+                                and (m['mark'] in ENGLISH_DIRECTIONS or m['mark'] in _ITALIAN_TEMPOS)
+                                and left <= m['x'] <= symbol['box'][2] and m['box'][3] <= symbol['y']
+                                and 0 < symbol['y'] - m['y'] < 3 * space), None)
+                if heading:
+                    symbol = dict(symbol, target_x=heading['target_x'])
+                elif any(m['mark'] in _ITALIAN_TEMPOS and m.get('opening') and m.get('staff') == i
+                         and 'box' in m and 0 <= left - m['box'][2] <= 5.5 * space
+                         and abs(m['y'] - symbol['y']) <= space for m in symbols):
                     symbol = dict(symbol, target_x=staves[i]['x0'])
                 elif side == 'above' and (start := _section_tempo(staves[i], bars, symbol, space)) is not None:
                     symbol = dict(symbol, target_x=start)

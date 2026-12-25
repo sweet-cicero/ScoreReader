@@ -70,6 +70,16 @@ class MetronomeReferenceTest(unittest.TestCase):
         mark, = tempo_marks([_span('Petrucci', 'Ú', 8), _span('Times', '96', 16)])
         self.assertEqual(mark['text'], '♩ = 96')
 
+    def test_private_maestro_numbers(self):
+        mark, = tempo_marks([_span('Maestro', '\uf068\uf0c8\uf0c1™\uf0bc', 8)])
+        self.assertEqual(mark['text'], '𝅗𝅥 = 120')
+        for speed in ('138', '90', '72', '54', '66'):
+            raw = ''.join(chr(0xf000 + code) for code in ('Ú ' + speed.translate(
+                str.maketrans('0123456789', 'º¡™£¢∞§¶•ª'))).encode('mac_roman'))
+            mark, = tempo_marks([_span('Maestro', raw, 8)])
+            self.assertEqual(mark['text'], '♩ = ' + speed)
+            self.assertEqual(tempo_marks([_span('Text', raw, 8)]), [])
+
     def test_limit_after_beat(self):
         note = _span('Petrucci', 'h', 8)
         rate = _span('Times', 'no faster than 60', 15)

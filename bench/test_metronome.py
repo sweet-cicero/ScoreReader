@@ -593,6 +593,20 @@ class MetronomeTest(unittest.TestCase):
                 self.assertIn('[Q:1/4=140]', to_abc(parts))
             self.assertEqual(check_exports(parts, {}), {})
 
+    def test_private_maestro_equation(self):
+        staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140])
+        for raw, speed in [('\uf0f2\uf020\uf0c1\uf0a3\uf0a5', '138'),
+                           ('\uf0f2\uf0bb\uf0bc', '90'), ('\uf0f2\uf0c1™\uf0bc', '120'),
+                           ('q\uf0c8\uf0bb∞', '95')]:
+            chars = [dict(text=c, x0=100 + i * 6, x1=106 + i * 6, size=16, top=65, bottom=81,
+                          fontname='ABC+Maestro') for i, c in enumerate(raw)]
+            mark, = metronome.vector(chars, {'ABC+Maestro'}, [staff])
+            self.assertEqual(mark['text'], '♩ = ' + speed)
+            self.assertEqual(metronome.vector([dict(c, fontname='Text') for c in chars], set(), [staff]), [])
+            parts = self._relations(mark['text'])
+            self.assertEqual(ET.fromstring(musicxml(parts)).findtext('.//per-minute'), speed)
+            self.assertIn('[Q:1/4=' + speed + ']', to_abc(parts))
+
     def test_distant_tempo_heading(self):
         staff = dict(x0=72, x1=540, lines=[439, 444, 449, 454, 459])
         chars = [dict(text=c, x0=122 + i * 6, x1=128 + i * 6, size=20, top=160, bottom=180,

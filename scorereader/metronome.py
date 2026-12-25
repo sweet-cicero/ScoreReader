@@ -171,8 +171,9 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
     marks = _limits(chars, music_fonts, staves)
     for eq in chars:
         # Petrucci and Maestro use the code for a closing guillemet for the equals sign.
-        combined = eq['text'] == 'Ú' and re.search(r'Maestro|Petrucci', eq['fontname'])
-        music_eq = combined or (_unpack(eq['text']) == '»' and re.search(r'Maestro|Petrucci', eq['fontname']))
+        finale = re.search(r'Maestro|Petrucci', eq['fontname'])
+        combined = finale and eq['text'] in ('Ú', '\uf0f2')
+        music_eq = combined or (finale and (_unpack(eq['text']) == '»' or eq['text'] == '\uf0c8'))
         if not music_eq and (eq['text'] not in ('=', '\uf03d', '\uf0f2') or 'Anastasia' in eq['fontname']):
             continue
         x, y, size = eq['x0'], eq['bottom'], eq['size']
@@ -217,6 +218,9 @@ def vector(chars: list[dict], music_fonts: set, staves: list[dict]) -> list[dict
         for c in digits:
             digit = _unpack(c['text'])
             if music_eq and re.search(r'Maestro|Petrucci', c['fontname']):
+                # Private glyphs store the original Mac Roman byte of each italic digit.
+                if digit != c['text']:
+                    digit = bytes([ord(digit)]).decode('mac_roman')
                 digit = digit.translate(_ITALIC_DIGITS)
             if c['x0'] - right > 0.9 * size or not re.fullmatch(r'[0-9–~-]', digit):
                 break
