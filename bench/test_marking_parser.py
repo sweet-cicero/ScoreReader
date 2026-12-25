@@ -119,6 +119,24 @@ class MarkingParserTest(unittest.TestCase):
         self.assertIn('<breath-mark>upbow</breath-mark>', xml)
         self.assertNotIn('<breath-mark/>', xml)
 
+    def test_sides_of_abc_decorations(self):
+        notes = [_note(0, 1, 1, 'D', 4, articulations=['accent', 'breath-mark'],
+                       mark_placement={'breath-mark': 'above', 'accent': 'below'}),
+                 _note(1, 1, 1, 'F', 4, ornaments=['turn'], mark_placement={'turn': 'below'}),
+                 _note(2, 1, 1, 'G', 4, articulations=['staccato'], mark_placement={'staccato': 'above'})]
+        bar = dict(key=0, clef='G', notes=notes,
+                   markings=[dict(mark='fine', placement='below', voice=1, onset=3)])
+        abc, _ = self.check_score(bar)
+        self.assertIn('[I:ornament above]', abc)
+        self.assertIn('[r:side 1 accent below]', abc)
+        self.assertIn('!fine!', abc)
+        for bad in (abc.replace('[r:side 1 accent below]', ''),
+                    abc.replace('[I:ornament below]', '[I:ornament above]')):
+            with self.assertRaises(AssertionError):
+                assert_abc_markings([[bar]], parse_abc(bad))
+        with self.assertRaises(AssertionError):
+            parse_abc(abc.replace('side 1 accent', 'side 2 accent'))
+
     def test_positioned_symbols_below_notes_and_rests(self):
         bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'D', 4, articulations=['caesura'],
                    ornaments=['tremblement'], mark_placement={'caesura': 'above', 'tremblement': 'below'})],

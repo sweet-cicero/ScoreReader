@@ -499,6 +499,26 @@ def _arrow_accidentals(notes: list[dict], graces: list[dict]) -> str:
     return ''.join(labels)
 
 
+def _position_ornaments(timeline: list[dict], changes: dict, fields: list[str]) -> None:
+    """Keep the side of each decoration in a voice and bar."""
+    for i, event in enumerate(timeline, 1):
+        notes = [event] if event['rest'] else event['notes']
+        onset = event['onset']
+        # A previous instruction can put an upright fermata below the staff.
+        if any(n.get('fermata') and not n.get('fermata_inverted')
+               for n in (*notes, *event.get('graces', ()), *event.get('after_graces', ()))):
+            changes.setdefault(onset, 'above')
+        sides = {mark: side for note in notes for mark, side in note.get('mark_placement', {}).items()
+                 if mark in _ABC_SYMBOLS and (mark in note.get('articulations', ()) or mark in note.get('ornaments', ()))}
+        # ABC gives each note one ornament position. Some readers use the stem for the three close articulations.
+        for mark in sorted(sides, key=lambda m: m in ('accent', 'tenuto', 'staccato')):
+            side = sides[mark]
+            if side not in ('above', 'below'):
+                raise ValueError(f'Invalid placement for {mark} {side!r}.')
+            if changes.setdefault(onset, side) != side:
+                fields.append(f'[r:side {i} {mark} {side}]')
+
+
 def _symbols_abc(events: list[dict]) -> str:
     # ABC applies a decoration before a chord to the entire chord.
     marks = Counter()
@@ -656,7 +676,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
              for item in bar.get(group, ())]
     levels = []
     wedges = []
-    positions = {'volume': {}, 'dynamic': {}}
+    positions = {'volume': {}, 'dynamic': {}, 'ornament': {}}
     for item, render in sorted(items, key=lambda pair: pair[0].get('pass_number', 0)):
         if int(item.get('voice', 1)) == voice:
             onset = _frac(item['onset'])
@@ -698,23 +718,19 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                     tempos[key] = len(row)
                 row.append(render(item))
             else:
-                directions[onset] = directions.get(onset, '') + render(item)
+                label = render(item)
+                if item['mark'] in _ABC_DIRECTIONS and label.startswith('!'):
+                    side = item.get('placement', 'above')
+                    if side not in ('above', 'below'):
+                        raise ValueError(f'Invalid placement for a navigation mark {side!r}.')
+                    positions['ornament'].setdefault(onset, side)
+                directions[onset] = directions.get(onset, '') + label
     # A tempo annotation belongs to the main note, after any grace notes.
     for onset, fields in tempo_fields.items():
         labels = ''.join(field for field in fields if field.startswith('"'))
         if labels:
             directions[onset] = labels + directions[onset]
             tempo_fields[onset] = [field for field in fields if not field.startswith('"')]
-    # Set each position before the first decoration in the bar. Apply later changes before the note or tuplet.
-    for field, changes in positions.items():
-        previous = None
-        for onset, side in sorted(changes.items()):
-            instruction = f'[I:{field} {side}]'
-            if previous is None:
-                prefix_fields.insert(0, instruction)
-            elif previous != side:
-                tempo_fields.setdefault(onset, []).insert(0, instruction)
-            previous = side
     if directions:
         # A voice split can merge consecutive rests. Keep each marked rest onset in the ABC timeline.
         original = timeline
@@ -731,6 +747,18 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                 timeline.append(ev)
         for ev in timeline:
             ev['directions'] = directions.pop(ev['onset'], '')
+
+    _position_ornaments(timeline, positions['ornament'], prefix_fields)
+    # Set each position before the first decoration in the bar. Apply later changes before the note or tuplet.
+    for field, changes in positions.items():
+        previous = None
+        for onset, side in sorted(changes.items()):
+            instruction = f'[I:{field} {side}]'
+            if previous is None:
+                prefix_fields.insert(0, instruction)
+            elif previous != side:
+                tempo_fields.setdefault(onset, []).insert(0, instruction)
+            previous = side
 
     # Keep the playable level. Index native decorations in print order within this bar and voice.
     for i, item in enumerate(sorted(levels, key=lambda d: _frac(d['onset'])), 1):

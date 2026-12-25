@@ -518,6 +518,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 parentheses = set()
                 upbows = set()
                 symbol_sides = {}
+                side_overrides = {}
                 enclosed_levels = set()
                 wedge_ids = {}
                 wedge_count = 0
@@ -561,6 +562,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         wedge_ids[index] = int(remark[2]), remark[3]
                         i += remark.end()
                         continue
+                    if b_content.startswith('[r:side', i):
+                        remark = re.match(r'\[r:side ([1-9]\d*) ([a-z-]+) (above|below)\]', b_content[i:])
+                        assert remark and not events, f'Invalid side remark in {b_content!r}.'
+                        key = int(remark[1]) - 1, remark[2]
+                        assert key not in side_overrides, f'Duplicate side remark in {b_content!r}.'
+                        side_overrides[key] = remark[3]
+                        i += remark.end()
+                        continue
                     if b_content.startswith('[r:upbow', i):
                         remark = re.match(r'\[r:upbow([1-9]\d*)\]', b_content[i:])
                         assert remark and not events, f'Invalid breath remark in {b_content!r}.'
@@ -578,7 +587,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         i += remark.end()
                         continue
                     if b_content.startswith('[I:', i):
-                        instruction = re.match(r'\[I:(volume|dynamic) (above|below)\]', b_content[i:])
+                        instruction = re.match(r'\[I:(volume|dynamic|ornament) (above|below)\]', b_content[i:])
                         assert instruction, f'Invalid placement instruction in {b_content!r}.'
                         positions[instruction[1]] = instruction[2]
                         i += instruction.end()
@@ -629,6 +638,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         continue
                     if ch == '.':
                         articulations.append('staccato')
+                        symbol_sides[len(events), 'staccato'] = positions.get('ornament', '')
                         i += 1
                         continue
                     if ch == '"':
@@ -696,10 +706,13 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             pending_fermata = deco
                         elif deco in _ARTICULATIONS:
                             articulations.append(_ARTICULATIONS[deco])
+                            symbol_sides[len(events), _ARTICULATIONS[deco]] = positions.get('ornament', '')
                         elif deco in _ORNAMENTS:
                             ornaments.append(_ORNAMENTS[deco])
+                            symbol_sides[len(events), _ORNAMENTS[deco]] = positions.get('ornament', '')
                         elif deco in _DIRECTIONS:
-                            markings.append({'onset': pos, 'mark': _DIRECTIONS[deco]})
+                            markings.append({'onset': pos, 'mark': _DIRECTIONS[deco],
+                                             'placement': positions.get('ornament', '')})
                         elif deco in _NATIVE_LEVELS:
                             level = {'onset': pos, 'mark': deco, 'placement': positions.get('volume', '')}
                             level_count += 1
@@ -998,13 +1011,20 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
 
                 assert not wedge_ids, f'Unmatched wedge remark in {b_content!r}.'
                 assert not enclosed_levels, f'Unmatched dynamic remark in {b_content!r}.'
-                for (index, mark), side in symbol_sides.items():
-                    events[index].setdefault('mark_placement', {})[mark] = side
                 for index in upbows:
                     assert index <= len(events), f'Unmatched breath remark in {b_content!r}.'
                     marks = events[index - 1]['articulations']
                     assert 'breath-mark' in marks, f'Missing breath decoration in {b_content!r}.'
                     marks[marks.index('breath-mark')] = 'breath-mark-upbow'
+                    symbol_sides[index - 1, 'breath-mark-upbow'] = symbol_sides[index - 1, 'breath-mark']
+                    if 'breath-mark' not in marks:
+                        del symbol_sides[index - 1, 'breath-mark']
+                for (index, mark), side in symbol_sides.items():
+                    if mark not in ('caesura', 'tremblement'):
+                        side = side_overrides.pop((index, mark), side)
+                    if side:
+                        events[index].setdefault('mark_placement', {})[mark] = side
+                assert not side_overrides, f'Unmatched side remark in {b_content!r}.'
                 pitch_index = 0
                 for event in _grace_events(events):
                     for field in ('graces', 'notes'):
@@ -1183,7 +1203,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
         text = item.get('text') or DIRECTIONS[mark]
         symbol = mark in ('segno', 'coda') or (mark in _DIRECTIONS.values() and text == DIRECTIONS[mark])
         expected.append((_frac(item['onset']), mark, '' if symbol else text,
-                         '' if symbol or mark == 'metronome' else item.get('placement', 'above')))
+                         '' if mark == 'metronome' else item.get('placement', 'above')))
     actual = []
     for item in parsed['markings']:
         side = item.get('placement', '')
@@ -1217,7 +1237,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
         assert got == want, f'{label} {key} {got} != {want}'
     for n in source:
         for mark, side in n.get('mark_placement', {}).items():
-            if mark in ('caesura', 'tremblement'):
+            if mark in n.get('articulations', ()) or mark in n.get('ornaments', ()):
                 event = next(e for e in parsed['events'] if e['onset'] == _frac(n['onset']))
                 assert event.get('mark_placement', {}).get(mark) == side, f'{label} {mark} changed sides.'
     holds = {}

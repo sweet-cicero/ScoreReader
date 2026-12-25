@@ -123,6 +123,15 @@ class MarkExports(unittest.TestCase):
         counts, errors = compare(labels, page, abc)
         self.assertEqual((counts['both'], errors), (2, []))
 
+    def test_abc_must_preserve_the_side_of_an_accent(self):
+        label = dict(_label('accent'), placement='above')
+        page, abc = _page([])
+        event = abc['voices']['P1']['bars'][1]['events'][0]
+        self.assertEqual(event['mark_placement']['accent'], 'above')
+        for side in ('below', None):
+            event['mark_placement']['accent'] = side
+            self.assertEqual(compare([label], page, abc)[1][0]['missing'], ['abc'])
+
     def test_directions_and_note_symbols(self):
         change = _label('cresc.', text='poco a poco cresc.', suffix='al fine')
         word = dict(_label('ritardando', 1, text='rit.'), placement='above')
