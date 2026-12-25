@@ -17,6 +17,13 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_abbreviated_change_to_a_slower_tempo(self):
+        words = [_word('Sl.', 30), _word('Slower', 54, width=46)]
+        mark, = expression.vector(words, _STAVES)
+        self.assertEqual((mark['mark'], mark['text']), ('slightly-slower', 'Sl. Slower'))
+        self.assertIsNone(expression.normalize('Sl.'))
+        self.assertIsNone(expression.normalize('Sing Sl. Slower next time'))
+
     def test_slow_after_the_last_syllable_before_a_faster_verse(self):
         staves = [dict(_STAVES[0], system=0), dict(_STAVES[0], system=1, lines=[270, 280, 290, 300, 310])]
         words = [_word('Slow', 331, 199), _word('Fast', 60, 245), _word('Slow', 410, 245)]

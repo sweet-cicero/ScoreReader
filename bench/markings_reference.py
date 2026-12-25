@@ -492,6 +492,8 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
         key = 'sung slowly'
     if words.strip('() ') == 'in a brisk 4':
         key = 'in a brisk 4'
+    if key == 'sl slower':
+        key = 'slightly slower'
     if key == 'don t hurry':
         key = 'dont hurry'
     if key == 'intonation' and words.strip('() ') != key:

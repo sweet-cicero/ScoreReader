@@ -22,7 +22,7 @@ _NAMES.update({
     'full choir': 'tutti',
     'optional solo': 'solo', 'may be sung as a solo': 'solo', 'chanter (solo)': 'solo',
     'rit': 'ritardando', 'ritard': 'ritardando', 'accel': 'accelerando',
-    'modᵗᵒ': 'moderato', 'modto': 'moderato',
+    'modᵗᵒ': 'moderato', 'modto': 'moderato', 'sl slower': 'slightly-slower',
     'acceler': 'accelerando', 'rall': 'rallentando', 'riten': 'ritenuto',
     'espr': 'espressivo', 'espress': 'espressivo', 'cantab': 'cantabile',
     'tempo io': 'tempo-primo', 'allarg': 'allargando', 'con motto': 'con-moto',

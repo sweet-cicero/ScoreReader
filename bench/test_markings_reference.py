@@ -14,6 +14,11 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_abbreviated_tempo_change(self):
+        heading = _run('Academico-Bold', 'Sl. Slower', x=14, y=40, size=11)
+        mark, = _page([heading])['marks']
+        self.assertEqual((mark['mark'], mark['x']), ('slightly-slower', 39))
+
     def test_stroked_carets(self):
         from bench.markings_reference import _printed_carets
 
