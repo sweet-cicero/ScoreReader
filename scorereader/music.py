@@ -2899,6 +2899,9 @@ def _copy_note_dict(note: dict) -> dict:
         for k, v in note.items()
         if k != 'head'
     }
+    if out.pop('shared_fermata', False):
+        # The original staff displays one sign for all voices that hold this chord.
+        out['fermata'] = True
     out['onset'] = _exp_frac(note.get('onset', 0))
     out['length'] = _exp_frac(note['length'])
     out['voice'] = int(note.get('voice', 1))

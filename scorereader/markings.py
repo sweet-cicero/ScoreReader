@@ -115,7 +115,7 @@ ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
 # The arrow gives a tuning direction. Keep the base pitch if the score gives no interval.
 ACCIDENTAL_ALTERS['flat-up'] = -1
 ACCIDENTAL_ALTERS['sharp-down'] = 1
-NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'fermata_inverted', 'accidental')
+NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'fermata_inverted', 'shared_fermata', 'accidental')
 
 
 _ITALIAN_TEMPOS = frozenset({
@@ -868,6 +868,24 @@ def unison_voice(staves: list[dict], staff_bars: dict[int, list[dict]], symbols:
                 break
             for note in melody:
                 note['voice'] = 1
+
+
+def separate_shared_holds(staff_bars: dict, marks: list[dict]) -> None:
+    """Keep one sign in the score. Keep the other holds for the individual vocal parts."""
+    printed = {(m['staff'], m['bar'], m['voice'], m['onset']) for m in marks
+               if m['mark'] == 'fermata' and not m.get('rest')}
+    if not printed:
+        return
+    for staff, bars in staff_bars.items():
+        for i, bar in enumerate(bars):
+            for n in bar['notes']:
+                if not n.get('fermata') or n.get('rest'):
+                    continue
+                # All pitches of a chord in one voice already share one sign.
+                key = staff, i, int(n.get('voice', 1)), float(n['onset'])
+                if key not in printed:
+                    n['shared_fermata'] = True
+                    n['fermata'] = False
 
 
 def update_notes(note_pairs: list[tuple[dict, dict]]) -> None:

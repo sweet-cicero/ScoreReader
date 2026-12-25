@@ -401,6 +401,40 @@ class FermataTest(unittest.TestCase):
             self.assertEqual(mark['voice'], 2 if pitch == 57 else 1)
             self.assertEqual(bool(low.get('fermata_inverted')), pitch == 57)
 
+    def test_one_sign_in_the_score_and_one_hold_in_each_part(self):
+        from bench.audit_markings import check_exports, check_split
+        from bench.test_abc_roundtrip import _note
+        from scorereader.abc_export import to_abc
+        from scorereader.markings import scan_holds, separate_shared_holds, update_notes
+        from scorereader.music import explode_voices, musicxml
+
+        staff = dict(system=0, rows=[80, 100, 120, 140, 160])
+        dome = dict(x=100, top=50, bottom=65, dome=True)
+        cup = dict(x=100, top=168, bottom=184, dome=False)
+        for holds in ([cup], [dome], [dome, cup]):
+            with self.subTest(holds=holds):
+                notes = [_note(0, 4, 1, 'G', 3, x=100, fermata=True),
+                         _note(0, 4, 2, 'G', 3, x=110, fermata=True)]
+                bars = {0: [dict(key=0, clef='F', notes=notes)]}
+                marks = scan_holds([staff], bars, holds, {0: holds})
+                separate_shared_holds(bars, marks)
+                parts = [bars[0]]
+                report = [{}, {}]
+                update_notes(list(zip(notes, report)))
+                self.assertEqual(sum(bool(n.get('shared_fermata')) for n in report), 2 - len(holds))
+                self.assertEqual(check_exports(parts, {}), {})
+                self.assertEqual(check_split(parts, {}), {})
+                split, _ = explode_voices(parts)
+                self.assertEqual(len(split), 2)
+                self.assertTrue(all(part[0]['notes'][0].get('fermata') for part in split))
+                for score, count in [(parts, len(holds)), (split, 2)]:
+                    xml = musicxml(score)
+                    abc = to_abc(score)
+                    self.assertEqual(xml.count('<fermata'), count)
+                    self.assertEqual(abc.count('fermata!'), count)
+                    self.assertEqual(xml.count('<fermata type="inverted"'), int(cup in holds))
+                    self.assertEqual(abc.count('!invertedfermata!'), int(cup in holds))
+
     def test_release_after_adjacent_heads(self):
         from scorereader.markings import scan_holds, update_notes
 

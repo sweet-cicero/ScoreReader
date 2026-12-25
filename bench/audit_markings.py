@@ -14,6 +14,7 @@ import logging
 import multiprocessing as mp
 import os
 import sys
+import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from functools import partial
 from itertools import chain
@@ -136,7 +137,7 @@ def _note_marks(parts: list) -> Counter:
                     rest = field == 'rests' or n.get('rest')
                     pitch = 'rest' if rest else (n.get('step'), n.get('octave'), n.get('alter', 0), field == 'graces')
                     key = index, n['onset'], pitch
-                    if n.get('fermata'):
+                    if n.get('fermata') or n.get('shared_fermata'):
                         # Splitting a chord can copy the hold onto each part.
                         target = pitch if rest or field == 'graces' else 'note'
                         holds.add((n['onset'], target, n.get('voice', 1), bool(n.get('fermata_inverted'))))
@@ -297,6 +298,13 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
             parsed_abc = {} if labels or mark_labels else None
             row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'],
                                           parsed_abc=parsed_abc)
+            if row['mode'] == 'scan':
+                # Verify the visible signs before the split creates one hold per singer.
+                printed = Counter(bool(m.get('fermata_inverted')) for m in marks if m['mark'] == 'fermata')
+                exported = Counter(f.get('type') == 'inverted'
+                                   for f in ET.fromstring(result['musicxml']).iter('fermata'))
+                if printed != exported:
+                    row['errors']['fermatas'] = f'Printed {printed}. Exported {exported}.'
             if labels:
                 row['pitch_check'] = dict(labels=len(labels))
                 try:
