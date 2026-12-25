@@ -22,6 +22,32 @@ class DirectionReferenceTest(unittest.TestCase):
         self.level = dict(mark='mf', x=140, y=98, size=20)
 
 
+    def test_tempo_choices_use_only_printed_neighbors_in_one_bar(self):
+        def word(y):
+            return [(ord(c), 0, (x, y), (x, y - 10, x + 3, y)) for x, c in zip((89, 92, 95, 98), 'rit.')]
+
+        spans = self.spans + [dict(font='Times', size=10, chars=word(56) + word(162))]
+        mark = dict(mark='ritardando', x=95, y=53, size=10, onset=5, voice=3)
+        self.assertEqual(assignments([mark], spans, self.paths), [])
+        choices, = assignments([mark], spans, self.paths, event_choices=True)
+        self.assertEqual(choices['event_choices'], [dict(onset=0), dict(onset=1)])
+        self.assertNotIn('onset', choices)
+        self.assertEqual((choices['bar'], choices['voice'], choices['placement']), (0, 1, 'above'))
+        self.assertEqual(assignments([mark], spans, self.paths + [_line(93, 70, 93, 90)], event_choices=True), [])
+        self.assertEqual(assignments([mark], spans + [_symbol('Œ', 100)], self.paths, event_choices=True), [])
+        self.assertEqual(assignments([mark], self.spans, self.paths, event_choices=True), [])
+
+    def test_centered_caesura_has_two_possible_voices(self):
+        spans = self.spans + [_symbol('œ', 80, 85)]
+        mark = dict(mark='caesura', x=96, y=80, size=20)
+        self.assertEqual(assignments([mark], spans, self.paths, notes=True), [])
+        paths = self.paths + [_line(77, 85, 77, 102)]
+        pause, = assignments([mark], spans, paths, notes=True, event_choices=True)
+        self.assertEqual(pause['onset'], 0)
+        self.assertNotIn('voice', pause)
+        self.assertEqual(pause['event_choices'], [dict(voice=1, placement='above'), dict(voice=2, placement='below')])
+        self.assertEqual(assignments([mark], self.spans, self.paths, notes=True, event_choices=True), [])
+
     def test_noteworthy_splits_a_double_bar_between_staves(self):
         from bench.direction_reference import _short_barlines
 

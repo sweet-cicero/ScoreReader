@@ -6,6 +6,7 @@ on visible staves. Both ends of a hairpin must align with attacks. It checks ope
 marks and tempo changes that have clear printed positions. It skips ambiguous voices and durations.
 It also checks where a sung repeat count starts before a short barline.
 Use --notes for articulations, fermatas, breaths, and caesuras.
+Use --event-choices to check uncertain tempo changes and centered caesuras separately.
 Use bench.compare_markings on the output to compare these partial labels with a reader audit.
 """
 from __future__ import annotations
@@ -2824,7 +2825,7 @@ def _opening_breath(mark, marks, spans, symbols, geometry, short, staff):
                 voice=voice, placement='above', size=mark.get('size', 4 * space))
 
 
-def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, short) -> list[dict]:
+def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, short, *, event_choices=False) -> list[dict]:
     symbols = list(_note_positions(spans))
     staves = [(g[:4], list(_events(spans, g, i, short[i], band=_pitch_band(geometry, i), earlier=geometry[:i])))
               for i, g in enumerate(geometry)]
@@ -2851,6 +2852,10 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
             side = 'above'
         elif y > top + 2.75 * space:
             side = 'below'
+        elif event_choices and name == 'caesura':
+            side = None
+            events = list(_events(spans, geometry[staff], staff, short[staff], lower_targets={}, chord_targets={},
+                                  band=_pitch_band(geometry, staff), earlier=geometry[:staff]))
         else:
             continue
         after = name in ('breath-mark', 'caesura')
@@ -2869,12 +2874,17 @@ def _note_assignments(marks: list[dict], spans: list[dict], geometry: list, shor
             event = choices[0]
         nx, ny, bar, time, _, count = event
         # A PDF can draw the same unison head twice. Require a separate pitch for voice 2.
-        if count == 2 and side == 'below' and not any(
+        if count == 2 and side != 'above' and not any(
                 abs(sx - nx) < 0.25 * space and 0.25 * space < sy - ny < 7 * space
                 for sx, sy, kind in symbols if kind == 'head'):
             continue
         voice = 2 if count == 2 and side == 'below' else 1
         label = {k: mark[k] for k in ('mark', 'size', 'x', 'y', 'shape') if k in mark}
+        if side is None:
+            if count == 2:
+                options = [dict(voice=1, placement='above'), dict(voice=2, placement='below')]
+                labels.append(dict(label, staff=staff, bar=bar, onset=time, event_choices=options))
+            continue
         labels.append(dict(label, staff=staff, bar=bar, voice=voice, onset=time, placement=side))
     return labels
 
@@ -3380,15 +3390,60 @@ def _slurred_return(mark, marks, visible, paths, events, space):
     return False
 
 
+def _tempo_choices(mark, visible, spans, staves, short, images):
+    """Identify the attacks on each side of a tempo change in one bar."""
+    name, x, y = mark['mark'], mark['x'], mark['y']
+    if name not in ('ritardando', 'a-tempo') or not staves:
+        return None
+    # A PDF can include two copies of a word on different staves in one text span.
+    pattern = r'rit\.' if name == 'ritardando' else r'\(a\s+tempo\)'
+    words = []
+    for span in visible:
+        size = span['size']
+        row = [c for c in span['chars'] if abs(c[2][1] - y) < .55 * size]
+        text = ''.join(chr(c[0]) for c in row)
+        if re.fullmatch(pattern, text, re.I) and abs((row[0][2][0] + row[-1][3][2]) / 2 - x) < .1 * size:
+            words.append((text, row[0][2][0]))
+    if len(words) != 1:
+        return None
+    rows = sorted((abs((y - g[0]) / g[3] - 2), i) for i, g in enumerate(staves) if g[1] <= x <= g[2])
+    if not rows or len(rows) > 1 and rows[1][0] - rows[0][0] < .75:
+        return None
+    distance, staff = rows[0]
+    if not 2.5 < distance < 6.5:
+        return None
+    geometry = staves[staff]
+    top, _, _, space = geometry[:4]
+    events = sorted(_events(spans, geometry, staff, short[staff], lower_targets={},
+                            band=_pitch_band(staves, staff), earlier=staves[:staff]))
+    text, start = words[0]
+    # A long return to tempo can align at the opening parenthesis or the center.
+    anchor = start if name == 'a-tempo' else x
+    for left, right in zip(events, events[1:]):
+        if not left[0] < anchor < right[0] or left[2] != right[2] or left[3] >= right[3]:
+            continue
+        if name == 'a-tempo' and not (anchor - left[0] < 1.5 * space and abs(right[0] - x) < 1.5 * space):
+            continue
+        # Skip gaps with a printed rest or an unresolved note.
+        if any(left[0] + .3 * space < sx < right[0] - .3 * space and top - 4 * space < sy < top + 8 * space
+               for sx, sy, _ in _note_positions(spans)):
+            continue
+        label = {key: mark[key] for key in ('mark', 'x', 'y', 'size') if key in mark}
+        index = staff + sum(iy < top for iy in images)
+        return dict(label, staff=index, bar=left[2], voice=1, placement='above' if y < top else 'below',
+                    text=text, event_choices=[dict(onset=p[3]) for p in (left, right)])
+    return None
+
+
 def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, notes: bool = False,
-                page=None) -> list[dict]:
+                page=None, event_choices: bool = False) -> list[dict]:
     """Use only the printed mark position, size and wording from the supplied labels."""
     visible = [s for s in spans if s['size'] > 0 and s.get('type') != 3 and s.get('opacity') != 0]
     spans, staves = _music_geometry(visible, paths, page)
     short = _short_barlines(staves, spans)
     images = _image_staves(page, staves)
     if notes:
-        found = _note_assignments(marks, spans, staves, short)
+        found = _note_assignments(marks, spans, staves, short, event_choices=event_choices)
         for mark in found:
             mark['staff'] += sum(y < staves[mark['staff']][0] for y in images)
         return found
@@ -3508,6 +3563,13 @@ def assignments(marks: list[dict], spans: list[dict], paths: list[dict], *, note
                 anchor.update(x2=mark['x2'], end_bar=ends[0][0], end_onset=ends[0][1])
             found.append(dict(anchor, staff=index, bar=bar, onset=onset, voice=1, placement=placement,
                               target_x=round(nx, 2), target_y=round(ny, 2)))
+    if event_choices:
+        assigned = {(m['mark'], m['x'], m['y']) for m in found}
+        for mark in marks:
+            if (mark['mark'], mark['x'], mark['y']) in assigned:
+                continue
+            if choice := _tempo_choices(mark, visible, spans, staves, short, images):
+                found.append(choice)
     return found
 
 
@@ -3516,6 +3578,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('positions', type=Path)
+    parser.add_argument('--event-choices', action='store_true', help='Include uncertain events as separate choices.')
     parser.add_argument('--notes', action='store_true', help='Check the timing of marks on notes.')
     parser.add_argument('--out', required=True, type=Path)
     args = parser.parse_args()
@@ -3533,11 +3596,16 @@ def main() -> int:
                 paths = page.get_cdrawings()
                 if not paths:
                     continue
-                marks = assignments(labels, _visible_spans(page), paths, notes=args.notes, page=page)
+                marks = assignments(labels, _visible_spans(page), paths, notes=args.notes, page=page,
+                                    event_choices=args.event_choices)
             if marks:
-                counts['assigned_pages'] += 1
-                counts['assigned'] += len(marks)
-                counts['later'] += sum(m['bar'] > 0 or m['onset'] > 0 for m in marks)
+                exact = [m for m in marks if 'event_choices' not in m]
+                if exact:
+                    counts['assigned_pages'] += 1
+                    counts['assigned'] += len(exact)
+                    counts['later'] += sum(m['bar'] > 0 or m['onset'] > 0 for m in exact)
+                if len(marks) > len(exact):
+                    counts['choices'] += len(marks) - len(exact)
                 print(json.dumps(dict(pdf=row['pdf'], page=row['page'], coverage='partial', marks=marks)), file=dst)
     print(json.dumps(counts))
     return 0
