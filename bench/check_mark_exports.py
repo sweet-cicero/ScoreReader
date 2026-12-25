@@ -93,8 +93,8 @@ def _matches(item, label, onset, xml):
     mark = label['mark']
     if mark == 'fermata':
         return all(key not in label or label[key] == item[key] for key in ('fermata_inverted', 'grace', 'rest'))
-    # ABC decorations and inline tempo fields have no side. Text annotations have a side.
-    if (xml or item.get('placement')) and item.get('placement') != label['placement']:
+    # The ABC exporter specifies a side for dynamics. Some other decorations have no side.
+    if (xml or mark.removesuffix('-stop') in DYNAMICS or item.get('placement')) and item.get('placement') != label['placement']:
         return False
     if 'parentheses' in label and bool(item.get('parentheses')) != label['parentheses']:
         return False

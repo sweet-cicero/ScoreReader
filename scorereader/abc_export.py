@@ -411,10 +411,10 @@ def _format_note_token(note: dict, bar_alters: dict[tuple[str, int], int], key_m
 _ABC_LEVELS = frozenset({'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'})
 
 
-def _dynamic_abc(item: dict) -> str:
+def _dynamic_abc(item: dict, *, as_text: bool = False) -> str:
     """Use positioned text for marks that have no ABC 2.1 decoration."""
     mark = item['mark']
-    if mark in _ABC_LEVELS:
+    if mark in _ABC_LEVELS and not as_text:
         return f'!{mark}!'
     if mark in HAIRPINS:
         return f'!{mark}(!'
@@ -644,11 +644,22 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     items = [(item, render) for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc))
              for item in bar.get(group, ())]
     levels = []
+    positions = {'volume': {}, 'dynamic': {}}
     for item, render in sorted(items, key=lambda pair: pair[0].get('pass_number', 0)):
         if int(item.get('voice', 1)) == voice:
             onset = _frac(item['onset'])
-            if item['mark'] in _ABC_LEVELS:
-                levels.append(item)
+            if item['mark'] in _ABC_LEVELS or item['mark'].removesuffix('-stop') in HAIRPINS:
+                side = item.get('placement', 'below')
+                if side not in ('above', 'below'):
+                    raise ValueError(f'Invalid placement for a dynamic mark {side!r}.')
+                if item['mark'] in _ABC_LEVELS:
+                    if positions['volume'].setdefault(onset, side) != side:
+                        # One position applies to all level decorations on the note. Print the other level as text.
+                        directions[onset] = directions.get(onset, '') + _dynamic_abc(item, as_text=True)
+                        continue
+                    levels.append(item)
+                else:
+                    positions['dynamic'].setdefault(onset, side)
             if item['mark'] == 'metronome':
                 # An inline Q field must precede note annotations, slurs, and grace notes.
                 directions.setdefault(onset, '')
@@ -681,6 +692,16 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         if labels:
             directions[onset] = labels + directions[onset]
             tempo_fields[onset] = [field for field in fields if not field.startswith('"')]
+    # Set each position before the first decoration in the bar. Apply later changes before the note or tuplet.
+    for field, changes in positions.items():
+        previous = None
+        for onset, side in sorted(changes.items()):
+            instruction = f'[I:{field} {side}]'
+            if previous is None:
+                prefix_fields.insert(0, instruction)
+            elif previous != side:
+                tempo_fields.setdefault(onset, []).insert(0, instruction)
+            previous = side
     if directions:
         # A voice split can merge consecutive rests. Keep each marked rest onset in the ABC timeline.
         original = timeline

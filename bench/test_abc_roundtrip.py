@@ -57,7 +57,8 @@ _ORNAMENTS = {
     'trill': 'trill-mark', 'lowermordent': 'mordent', 'uppermordent': 'inverted-mordent',
     'turn': 'turn', 'invertedturn': 'inverted-turn',
 }
-_DYNAMIC_TEXT = frozenset({
+_NATIVE_LEVELS = frozenset({'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'})
+_DYNAMIC_TEXT = _NATIVE_LEVELS | frozenset({
     'cresc.', 'decresc.', 'dim.', 'ppppp', 'pppppp', 'fffff', 'ffffff', 'fp', 'pf',
     'sf', 'sfp', 'sfpp', 'sfzp', 'sffz', 'fz', 'rf', 'rfz', 'n',
 })
@@ -518,6 +519,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 upbows = set()
                 enclosed_levels = set()
                 level_count = 0
+                positions = {}
                 editorial = []
                 dynamics: list[dict] = []
                 markings: list[dict] = []
@@ -563,6 +565,12 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         assert index not in parentheses, f'Duplicate accidental remark in {b_content!r}.'
                         parentheses.add(index)
                         i += remark.end()
+                        continue
+                    if b_content.startswith('[I:', i):
+                        instruction = re.match(r'\[I:(volume|dynamic) (above|below)\]', b_content[i:])
+                        assert instruction, f'Invalid placement instruction in {b_content!r}.'
+                        positions[instruction[1]] = instruction[2]
+                        i += instruction.end()
                         continue
                     # Inline key, meter, or tempo.
                     if ch == '[' and i + 2 < n and b_content[i + 2] == ':' and b_content[i + 1] in 'KMQ':
@@ -680,8 +688,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             ornaments.append(_ORNAMENTS[deco])
                         elif deco in _DIRECTIONS:
                             markings.append({'onset': pos, 'mark': _DIRECTIONS[deco]})
-                        elif deco in {'p', 'pp', 'ppp', 'pppp', 'f', 'ff', 'fff', 'ffff', 'mp', 'mf', 'sfz'}:
-                            level = {'onset': pos, 'mark': deco}
+                        elif deco in _NATIVE_LEVELS:
+                            level = {'onset': pos, 'mark': deco, 'placement': positions.get('volume', '')}
                             level_count += 1
                             if level_count in enclosed_levels:
                                 level['parentheses'] = True
@@ -698,7 +706,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             open_hairpins[kind] += -1 if stop else 1
                             if open_hairpins[kind] < 0:
                                 raise AssertionError(f'Voice {vid} has a {kind} stop without a start.')
-                            dynamics.append({'onset': pos, 'mark': kind + ('-stop' if stop else '')})
+                            dynamics.append({'onset': pos, 'mark': kind + ('-stop' if stop else ''),
+                                             'placement': positions.get('dynamic', '')})
                         else:
                             raise AssertionError(f'Unexpected decoration !{deco}! in {b_content!r}')
                         i = end + 1
@@ -1127,7 +1136,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
 
     assert parsed['key_accidentals'] == bar.get('key_accidentals', {}), f'{label} key accidentals changed.'
     expected_marks = sorted(
-        (_frac(d['onset']), d['mark'], d.get('placement', 'below') if d['mark'] in _DYNAMIC_TEXT else '',
+        (_frac(d['onset']), d['mark'], d.get('placement', 'below'),
          d.get('text', d['mark']), bool(d.get('parentheses')))
         for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == voice
     )

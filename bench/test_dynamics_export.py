@@ -109,6 +109,31 @@ class DynamicsExport(unittest.TestCase):
         assert_marking_roundtrip(parts, restored)
         return abc, ET.fromstring(xml)
 
+    def test_direction_sides_in_abc(self):
+        bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'D', 4) for i in range(4)],
+                   dynamics=[_mark('f', 2), _mark('p', 0, placement='above'),
+                             _mark('crescendo', 0, number=1), _mark('crescendo-stop', 2, number=1),
+                             _mark('diminuendo', 3, placement='above', number=2),
+                             _mark('diminuendo-stop', 4, placement='above', number=2)])
+        abc, _ = self.check_score([[bar]])
+        self.assertIn('[I:volume above]', abc)
+        self.assertIn('[I:dynamic below]', abc)
+        self.assertIn('[I:volume below]', abc)
+        self.assertIn('[I:dynamic above]', abc)
+        for field in ('volume', 'dynamic'):
+            with self.subTest(field=field):
+                bad = abc.replace(f'[I:{field} above]', f'[I:{field} below]')
+                with self.assertRaises(AssertionError):
+                    assert_roundtrip([[bar]], parse_abc(bad))
+
+    def test_matching_levels_on_opposite_sides(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'D', 4)],
+                   dynamics=[_mark('f', 0, placement='above'), _mark('f', 0)])
+        abc, _ = self.check_score([[bar]])
+        self.assertIn('[I:volume above]', abc)
+        self.assertIn('!f!"_f"D', abc)
+        self.assertEqual(abc.count('!f!'), 1)
+
     def test_parenthesized_levels(self):
         from scorereader.dynamics import attach
         from scorereader.vector_dynamics import text_marks

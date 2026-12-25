@@ -45,8 +45,10 @@ class MarkExports(unittest.TestCase):
                 counts, errors = compare([dict(label, **{field: value})], page, abc)
                 self.assertEqual((counts['both'], len(errors)), (0, 1))
         counts, errors = compare([dict(label, placement='above')], page, abc)
-        self.assertEqual(errors[0]['missing'], ['xml'])
-        self.assertEqual(counts['abc'], 1)
+        self.assertEqual(errors[0]['missing'], ['xml', 'abc'])
+        self.assertEqual(counts['abc'], 0)
+        del abc['voices']['P1']['bars'][1]['dynamics'][0]['placement']
+        self.assertEqual(compare([label], page, abc)[1][0]['missing'], ['abc'])
 
     def test_parentheses_on_a_dynamic_level(self):
         label = _label('mf', parentheses=True)
