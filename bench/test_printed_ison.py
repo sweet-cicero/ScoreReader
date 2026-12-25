@@ -10,6 +10,22 @@ def _event(x, voice=1, place=3, *, whole=False, lyric=None, size=20):
 
 
 class PrintedIson(unittest.TestCase):
+    def test_opening_breve_one_step_below_a_syllable_before_unison(self):
+        def read(place=2, lyric=None, pairs=2):
+            breve = _event(110, place=place, whole=True, lyric=lyric)
+            breve['head']['breve'] = True
+            bar = [[_event(100, lyric='have')], [breve], [_event(130, place=5, lyric='mercy')]]
+            for x in (160, 190)[:pairs]:
+                note = _event(x)
+                bar.append([note, dict(note, voice=2, stem_x=x - 3)])
+            marks, = _drones([bar], [], 5)
+            return [m['x'] for m in marks if not m.get('stop_ison')], bar[1][0]['x']
+
+        self.assertEqual(read(), ([100], 130))
+        self.assertEqual(read(lyric='a'), ([], 110))
+        self.assertEqual(read(pairs=1), ([], 110))
+        self.assertEqual(read(place=1), ([], 110))
+
     def test_ison_repeated_after_the_barline_does_not_delay_the_syllable(self):
         def read(edge):
             def cue(x):

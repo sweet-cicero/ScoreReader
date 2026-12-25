@@ -5145,9 +5145,14 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float, *, edg
                         and len(bar[place - 1]) == 1):
                     previous = bar[place - 1][0]
                     after_unison = place - 2 in unisons and previous['head'].get('lyric')
-                    if (previous['stem_x'] is not None and previous['place'] == low['place']
+                    # A breve can start one step below the first syllable before a written unison.
+                    opening = (place == 1 and len(unisons) >= 2 and previous['place'] == low['place'] + 1
+                               and previous['head'].get('lyric') and len(following) == 1
+                               and following[0]['stem_x'] is not None and following[0]['head'].get('lyric')
+                               and following[0]['x'] - low['x'] > 2 * gap)
+                    if (previous['stem_x'] is not None and (previous['place'] == low['place'] or opening)
                             and 1.3 * gap < low['x'] - previous['x'] < (3 if after_unison else 2.45) * gap):
-                        # A breve beside the same pitch starts with the syllable to its left.
+                        # Start the ison with the syllable to its left.
                         if found and abs(found[-1]['x'] - previous['x']) < 0.2 * gap:
                             found[-1]['second_ison'] = low
                         else:
