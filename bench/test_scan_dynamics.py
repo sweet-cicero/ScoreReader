@@ -16,6 +16,32 @@ from scorereader.scan_dynamics import detect
 FONT = cv2.FONT_HERSHEY_TRIPLEX | cv2.FONT_ITALIC
 
 
+def test_short_diminuendo_tip_before_the_first_piano() -> None:
+    from scorereader.dynamics import attach
+    from scorereader.scan_dynamics import _leading_tip
+
+    ink = np.zeros((190, 400), np.uint8)
+    for y in (38, 58):
+        cv2.line(ink, (60, y), (76, 48), 1, 3)
+    tip = _leading_tip(ink, 110, 50, 20)
+    assert tip and tip['x'] < 62 and tip['x2'] > 74
+    assert _leading_tip(np.fliplr(ink).copy(), 366, 50, 20) is None
+    assert _leading_tip(ink, 110, 75, 20) is None
+    note = dict(x=102, onset=0, length=1, voice=1)
+    rest = dict(x=176, onset=1, length=1, voice=1, rest=True)
+    staff = dict(rows=[90, 110, 130, 150, 170], system=0, number=0, x0=20, x1=380)
+    level = dict(mark='p', x=110, y=50, leading_tip=tip)
+    bar = dict(notes=[note, rest])
+    change, piano = attach([staff], {0: [bar]}, [level])
+    assert change['mark'] == 'diminuendo' and change['continuation']
+    assert 'onset' not in change and (change['end_bar'], change['end_onset']) == (0, 0)
+    assert piano['mark'] == 'p' and piano['onset'] == 0
+    assert [m['mark'] for m in bar['dynamics']] == ['p']
+    for first, second in [(note, dict(rest, rest=False)), (dict(note, x=71), rest)]:
+        found = attach([staff], {0: [dict(notes=[first, second])]}, [level])
+        assert not any(m.get('continuation') for m in found)
+
+
 def test_score() -> None:
     for marked in (False, True):
         page = drawn_check.draw()

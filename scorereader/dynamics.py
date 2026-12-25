@@ -3331,6 +3331,15 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
         if identity in seen:
             continue
         seen.add(identity)
+        # A tied note can end just before a rest on the new page. Its level closes the preceding wedge.
+        tip = symbol.get('leading_tip')
+        if (tip and 'rows' in staves[i] and staves[i].get('system') == 0 and first.time == (0, 0)
+                and not first.rest and first.length <= 1 and abs(first.x - symbol['x']) < space
+                and 0.5 * space < first.x - tip['x2'] < 2 * space
+                and any(p.rest and p.voice == first.voice and p.time == (0, first.length) for p in anchors[i])
+                and not any(abs(other['x2'] - tip['x2']) < space for other, *_ in wedges.get(i, ()))):
+            detected.append(dict(tip, mark='diminuendo', continuation=True, staff=i, placement=side,
+                                 bar=0, voice=first.voice, end_bar=0, end_onset=0.0))
         if j in tips:
             # The preceding page already ends this wedge at the barline.
             record.update(continuation=True, bar=first.bar, voice=first.voice,

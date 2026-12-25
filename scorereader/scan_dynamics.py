@@ -1601,6 +1601,27 @@ def _short_words(ink: np.ndarray, space: float, boxes: list[tuple]):
             yield dict(mark=name, text=text, x=x, y=y, box=[left, top, right, bottom])
 
 
+def _leading_tip(ink: np.ndarray, x: float, y: float, space: float) -> dict | None:
+    """Find a short closing wedge immediately to the left of a soft level."""
+    from .articulations import _accent
+
+    left, top = max(0, round(x - 4 * space)), max(0, round(y - 1.25 * space))
+    crop = ink[top:round(y + 1.25 * space), left:round(x)]
+    if not crop.size:
+        return None
+    _, labels, boxes, _ = cv2.connectedComponentsWithStats(crop.astype(np.uint8))
+    for index, (a, b, w, h, _) in enumerate(boxes[1:], 1):
+        center = top + b + h / 2
+        right = left + a + w
+        if (not a or not b or not 0.55 * space < w < 1.4 * space or not 0.65 * h < w < 1.3 * h
+                or not 0.7 * space < h < 1.45 * space or abs(center - y) > 0.4 * space
+                or not 1.1 * space < x - right < 2.5 * space):
+            continue
+        if _accent(labels[b:b + h, a:a + w] == index):
+            return dict(x=float(left + a), x2=float(right), y=float(center))
+    return None
+
+
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return each dynamic mark and its center in clean page coordinates."""
     if not staves:
@@ -1669,4 +1690,9 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
     for x, y, w, mark in _letter_pairs(ink, space, staves):
         if not any(abs(m['x'] - x) < max(space, w / 2) and abs(m['y'] - y) < space for m in found):
             found.append({'x': x, 'y': y, 'mark': mark})
+    for level in found:
+        if level['mark'] in ('p', 'pp', 'ppp', 'mp'):
+            tip = _leading_tip(ink, level['x'], level['y'], space)
+            if tip:
+                level['leading_tip'] = tip
     return found
