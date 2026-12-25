@@ -26,6 +26,28 @@ def test_keep_the_downbeat_without_a_tie_or_both_barlines():
         assert (fall['bar'], fall['onset']) == (1, 0)
 
 
+def test_parallel_swells_interpolate_from_three_downbeats():
+    def read(other_tip=190, other_system=0, next_x=276):
+        staves = _staves(2)
+        staves[1]['system'] = other_system
+        marks, bars = [], {}
+        for i, staff in enumerate(staves):
+            staff.update(x1=380, barlines=(20, 140, 260, 380))
+            first, second = _bar((36, 0, 4, 1)), _bar((156, 0, 4, 1))
+            first['notes'][0].update(midi=64, tie_start=True)
+            second['notes'][0].update(midi=64, tie_stop=True)
+            bars[i] = [first, second, _bar((next_x, 0, 2, 1))]
+            marks.extend([_rise(i, 30, 96), dict(_rise(i, 118, other_tip if i else 188), mark='diminuendo')])
+        result = attach(staves, bars, marks)
+        rise, fall = [m for m in result if m['staff'] == 0]
+        return rise['end_onset'], fall['onset'], fall['end_onset']
+
+    assert read() == (2.5, 2.5, 1)
+    assert read(other_system=1) == (3, 3, 1.5)
+    assert read(other_tip=220) == (3, 3, 1.5)
+    assert read(next_x=297) == (3, 3, 1.5)
+
+
 def test_taper_ends_inside_a_tied_whole_before_the_next_bar():
     staves = _staves(1)
     staves[0]['barlines'] = (20, 140, 260, 380)

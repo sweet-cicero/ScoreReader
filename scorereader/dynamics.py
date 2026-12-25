@@ -2688,7 +2688,36 @@ def _full_bar_swells(group: list, edges: list[float], points: list[_Anchor]) -> 
         group[j + 1] = fall, peak, release, placement, gap
 
 
-def _tied_swells(group: list, bars: list[dict], edges: list[float]) -> None:
+def _parallel_tie(first, entry, bars, edges, rise, fall, peers, space):
+    """Use equally spaced downbeats when several parts show the same swell on tied whole notes."""
+    if first.length != 4 or entry.length != 4 or entry.bar + 1 >= len(bars):
+        return None
+    if any(n['onset'] or n['length'] != 4 for bar in (first.bar, entry.bar) for n in bars[bar]['notes']):
+        return None
+    left, right, edge = edges
+    if edge is None or abs((right - left) - (edge - right)) > space:
+        return None
+    after = next((n['x'] for n in bars[entry.bar + 1]['notes']
+                  if not n['onset'] and n.get('voice', 1) == first.voice and n.get('x') is not None), None)
+    if after is None or after <= edge:
+        return None
+    width = entry.x - first.x
+    if max(abs(right - left - width), abs(after - entry.x - width)) > 1.25 * space:
+        return None
+    center = (rise['x2'] + fall['x']) / 2
+    if not any(a['mark'] == 'crescendo' and b['mark'] == 'diminuendo'
+               and abs(a['x'] - rise['x']) < space and abs(b['x2'] - fall['x2']) < space
+               and abs((a['x2'] + b['x']) / 2 - center) < space for a, b in peers):
+        return None
+    # Use the same spacing rule on both sides of the tie. The barlines precede the noteheads.
+    beat = Fraction(round(8 * (center - first.x) / width), 2)
+    end = Fraction(round(8 * (fall['x2'] - entry.x) / (after - entry.x)), 2)
+    if 0 < beat < 4 and 0 < end < 4:
+        return beat, end
+    return None
+
+
+def _tied_swells(group: list, bars: list[dict], edges: list[float], peers=()) -> None:
     """Estimate the common peak of two wedges before a tie crosses a barline."""
     for j, (rise, first, end, side, space) in enumerate(group[:-1]):
         fall, entry, stop, placement, gap = group[j + 1]
@@ -2708,14 +2737,14 @@ def _tied_swells(group: list, bars: list[dict], edges: list[float]) -> None:
         if (left is None or right is None or not first.x < rise['x2'] < fall['x'] < right < entry.x
                 or fall['x2'] <= entry.x):
             continue
-        # Use the nearest quarter beat in the first bar. Both wedges share this estimate.
         middle = (rise['x2'] + fall['x']) / 2
-        beat = Fraction(round(first.length * (middle - left) / (right - left)))
+        edge = min((e for e in edges if e > entry.x), default=None)
+        shared = _parallel_tie(first, entry, bars, (left, right, edge), rise, fall, peers, space)
+        beat = shared[0] if shared else Fraction(round(first.length * (middle - left) / (right - left)))
         if 0 < beat < first.length:
             peak = replace(first, x=middle, onset=beat, length=first.length - beat)
             group[j] = rise, first, replace(peak, length=Fraction(0)), side, space
             # A short taper can end inside the tied note, well before the next downbeat.
-            edge = min((e for e in edges if e > entry.x), default=None)
             if (edge and entry.bar + 1 < len(bars) and entry.length >= 2
                     and stop.time in ((entry.bar, entry.length), (entry.bar + 1, 0))
                     and entry.x + gap < fall['x2'] < edge - 3 * gap
@@ -2723,7 +2752,7 @@ def _tied_swells(group: list, bars: list[dict], edges: list[float]) -> None:
                             for n in bars[entry.bar]['notes'])):
                 # Quantize the printed distance between barlines to the nearest eighth note.
                 ticks = round(2 * entry.length * (fall['x2'] - right) / (edge - right))
-                offset = Fraction(ticks, 2)
+                offset = shared[1] if shared else Fraction(ticks, 2)
                 if 0 < offset < entry.length:
                     stop = replace(entry, x=fall['x2'], onset=offset, length=Fraction(0))
             group[j + 1] = fall, peak, stop, placement, gap
@@ -3189,7 +3218,12 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
             _upper_swells(group, anchors[i])
         else:
             _full_bar_swells(group, staves[i].get('barlines', []), anchors[i])
-            _tied_swells(group, staff_bars[i], staves[i].get('barlines', []))
+            if len(group) >= 2:
+                system = staves[i].get('system')
+                peers = [(a[0], b[0]) for k, pairs in wedges.items()
+                         if k != i and system is not None and staves[k].get('system') == system
+                         for a, b in zip(pairs, pairs[1:])]
+                _tied_swells(group, staff_bars[i], staves[i].get('barlines', []), peers)
         _swells(group, 'rows' in staves[i])
         levels = [(m, a, side) for j, m, a, _, side, _ in events
                   if j == i and m['mark'] in LEVELS and not m.get('repeat')]
