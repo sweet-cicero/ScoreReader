@@ -108,7 +108,7 @@ class MarkExports(unittest.TestCase):
         abc['voices']['P1']['bars'][1]['markings'].clear()
         self.assertEqual(compare([label], page, abc)[1][0]['missing'], ['abc'])
 
-    def test_match_the_stop_to_the_same_musicxml_wedge(self):
+    def test_match_the_stop_to_the_same_wedge_in_both_formats(self):
         label = _label('crescendo', end_bar=0, end_onset=2, x2=100)
         notes = [_note(i, 1, 2, 'D', 4) for i in range(3)]
         dynamics = [_label('crescendo', number=1), _label('crescendo', 1, number=2),
@@ -117,8 +117,11 @@ class MarkExports(unittest.TestCase):
         page = dict(parts=parts, notes=[dict(staff=3, bar=0)], part_notes=notes[:1], musicxml=musicxml(parts))
         abc = parse_abc(to_abc(parts), strict_meter=False)
         counts, errors = compare([label], page, abc)
-        self.assertEqual(errors[0]['missing'], ['xml'])
-        self.assertEqual((counts['both'], counts['abc']), (0, 1))
+        self.assertEqual(errors[0]['missing'], ['xml', 'abc'])
+        self.assertEqual((counts['both'], counts['abc']), (0, 0))
+        labels = [dict(label, end_onset=3), dict(label, onset=1)]
+        counts, errors = compare(labels, page, abc)
+        self.assertEqual((counts['both'], errors), (2, []))
 
     def test_directions_and_note_symbols(self):
         change = _label('cresc.', text='poco a poco cresc.', suffix='al fine')

@@ -644,6 +644,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     items = [(item, render) for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc))
              for item in bar.get(group, ())]
     levels = []
+    wedges = []
     positions = {'volume': {}, 'dynamic': {}}
     for item, render in sorted(items, key=lambda pair: pair[0].get('pass_number', 0)):
         if int(item.get('voice', 1)) == voice:
@@ -660,6 +661,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                     levels.append(item)
                 else:
                     positions['dynamic'].setdefault(onset, side)
+                    wedges.append(item)
             if item['mark'] == 'metronome':
                 # An inline Q field must precede note annotations, slurs, and grace notes.
                 directions.setdefault(onset, '')
@@ -723,6 +725,13 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     for i, item in enumerate(sorted(levels, key=lambda d: _frac(d['onset'])), 1):
         if item.get('parentheses'):
             prefix_fields.append(f'[r:dyn(){i}]')
+    # Native hairpin decorations have no number. Keep the pairing and side when two hairpins share a voice.
+    for i, item in enumerate(sorted(wedges, key=lambda d: _frac(d['onset'])), 1):
+        number = int(item.get('number', 1))
+        side = item.get('placement', 'below')
+        override = '' if side == positions['dynamic'][_frac(item['onset'])] else f' {side}'
+        if number != 1 or override:
+            prefix_fields.append(f'[r:wedge {i} {number}{override}]')
     # A visible annotation would print the sign twice. Use one inline remark per parenthesized accidental.
     # Number the pitches from one in each voice and bar. Include grace notes in their written order.
     pitches = (note for ev in timeline if not ev['rest'] for group in ('graces', 'notes', 'after_graces')

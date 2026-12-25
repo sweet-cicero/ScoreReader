@@ -473,7 +473,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
         tied_in: dict[tuple[str, int], int] = {}
         verse_state: dict[int, dict[str, bool]] = {}
         bars_out: list[dict] = []
-        open_hairpins = {'crescendo': 0, 'diminuendo': 0}
+        open_hairpins = {}
         line_bar_counts: list[int] = []
         next_bar_fwd = False
         open_ending = None
@@ -518,6 +518,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 parentheses = set()
                 upbows = set()
                 enclosed_levels = set()
+                wedge_ids = {}
+                wedge_count = 0
                 level_count = 0
                 positions = {}
                 editorial = []
@@ -548,6 +550,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         index = int(remark[1])
                         assert index not in enclosed_levels, f'Duplicate dynamic remark in {b_content!r}.'
                         enclosed_levels.add(index)
+                        i += remark.end()
+                        continue
+                    if b_content.startswith('[r:wedge', i):
+                        remark = re.match(r'\[r:wedge ([1-9]\d*) ([1-9]\d*)(?: (above|below))?\]', b_content[i:])
+                        assert remark and not events and not dynamics, f'Invalid wedge remark in {b_content!r}.'
+                        index = int(remark[1])
+                        assert index not in wedge_ids, f'Duplicate wedge remark in {b_content!r}.'
+                        wedge_ids[index] = int(remark[2]), remark[3]
                         i += remark.end()
                         continue
                     if b_content.startswith('[r:upbow', i):
@@ -703,11 +713,21 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         elif deco in {'crescendo(', 'crescendo)', 'diminuendo(', 'diminuendo)'}:
                             kind = deco[:-1]
                             stop = deco.endswith(')')
-                            open_hairpins[kind] += -1 if stop else 1
-                            if open_hairpins[kind] < 0:
-                                raise AssertionError(f'Voice {vid} has a {kind} stop without a start.')
+                            wedge_count += 1
+                            number, override = wedge_ids.pop(wedge_count, (1, None))
+                            side = positions.get('dynamic', '')
+                            if override:
+                                assert any(d.get('number') and d['onset'] == pos and d['placement'] == side
+                                           for d in dynamics), 'A side override needs a second hairpin.'
+                                side = override
+                            if stop:
+                                if open_hairpins.pop(number, None) != (kind, side):
+                                    raise AssertionError(f'Voice {vid} has no matching start for {kind} {number}.')
+                            else:
+                                assert number not in open_hairpins, f'Voice {vid} repeats wedge number {number}.'
+                                open_hairpins[number] = kind, side
                             dynamics.append({'onset': pos, 'mark': kind + ('-stop' if stop else ''),
-                                             'placement': positions.get('dynamic', '')})
+                                             'placement': side, 'number': number})
                         else:
                             raise AssertionError(f'Unexpected decoration !{deco}! in {b_content!r}')
                         i = end + 1
@@ -974,6 +994,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if rest_after.startswith('(3:2:1'):
                             raise AssertionError(f'Adjacent (3:2:1 markers in {b_content!r}')
 
+                assert not wedge_ids, f'Unmatched wedge remark in {b_content!r}.'
                 assert not enclosed_levels, f'Unmatched dynamic remark in {b_content!r}.'
                 for index in upbows:
                     assert index <= len(events), f'Unmatched breath remark in {b_content!r}.'
@@ -1081,7 +1102,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 if is_last_w and not any(t not in ('*', '_') for t in all_tokens_in_line):
                     raise AssertionError(f'Voice {vid} emitted empty/all-skip trailing w: line: {w_body!r}')
 
-        if any(open_hairpins.values()):
+        if open_hairpins:
             raise AssertionError(f'Voice {vid} has an open hairpin.')
         if slur_depth != 0:
             raise AssertionError(f'Voice {vid} ended with unclosed slur_depth={slur_depth}')
@@ -1137,11 +1158,11 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     assert parsed['key_accidentals'] == bar.get('key_accidentals', {}), f'{label} key accidentals changed.'
     expected_marks = sorted(
         (_frac(d['onset']), d['mark'], d.get('placement', 'below'),
-         d.get('text', d['mark']), bool(d.get('parentheses')))
+         d.get('text', d['mark']), bool(d.get('parentheses')), d.get('number', 1))
         for d in bar.get('dynamics', ()) if int(d.get('voice', 1)) == voice
     )
     actual_marks = sorted((d['onset'], d['mark'], d.get('placement', ''), d.get('text', d['mark']),
-                           bool(d.get('parentheses'))) for d in parsed['dynamics'])
+                           bool(d.get('parentheses')), d.get('number', 1)) for d in parsed['dynamics'])
     assert actual_marks == expected_marks, f'{label} dynamics {actual_marks} != {expected_marks}'
 
     passes = sorted((_frac(d['onset']), d['pass_number'], d['mark']) for d in bar.get('dynamics', ())

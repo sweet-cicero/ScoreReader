@@ -109,6 +109,30 @@ class DynamicsExport(unittest.TestCase):
         assert_marking_roundtrip(parts, restored)
         return abc, ET.fromstring(xml)
 
+    def test_overlapping_hairpins_in_two_bars(self):
+        notes = [_note(i, 1, 1, 'E', 4) for i in range(2)]
+        first = dict(key=0, clef='G', notes=notes,
+                     dynamics=[_mark('crescendo', 1, number=2), _mark('crescendo', 0, number=1)])
+        last = dict(key=0, clef='G', notes=deepcopy(notes),
+                    dynamics=[_mark('crescendo-stop', 0, number=2), _mark('crescendo-stop', 1, number=1)])
+        parts = [[first, last]]
+        abc, _ = self.check_score(parts)
+        self.assertIn('[r:wedge 2 2]', abc)
+        self.assertIn('[r:wedge 1 2]', abc)
+        for code in ('', '[r:wedge 1 3]', '[r:wedge 1 2 above]', '[r:wedge 3 2]'):
+            with self.subTest(code=code), self.assertRaises(AssertionError):
+                parse_abc(abc.replace('[r:wedge 1 2]', code))
+
+    def test_opposite_hairpins_on_the_same_chord(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 2, 1, 'E', 4), _note(0, 2, 1, 'C', 4)],
+                   dynamics=[_mark('crescendo', 0, number=1),
+                             _mark('diminuendo', 0, placement='above', number=2),
+                             _mark('crescendo-stop', 2, number=1),
+                             _mark('diminuendo-stop', 2, placement='above', number=2)])
+        abc, _ = self.check_score([[bar]])
+        self.assertIn('[r:wedge 2 2 above]', abc)
+        self.assertIn('[r:wedge 4 2 above]', abc)
+
     def test_direction_sides_in_abc(self):
         bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'D', 4) for i in range(4)],
                    dynamics=[_mark('f', 2), _mark('p', 0, placement='above'),
