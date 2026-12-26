@@ -1836,7 +1836,11 @@ def _flat_strokes(bare, row, space, edges):
                     or any(x < edge < note['cx'] for edge in edges)):
                 continue
             stem = part['stems'][0]
-            if (space >= 12 and (note.get('sign') == -1 or stem.get('floating'))
+            # A short shaft on the left can look like an up stem. Check both right edges for stem ink.
+            single_stem = (part.get('from_handdet') and stem.get('handdet_stem')
+                           and _outer_stem(bare, note, space, 'up', reach=1.4)
+                           and not _outer_stem(bare, part, space, 'up', reach=1.4))
+            if (space >= 12 and (confirmed or stem.get('floating') or single_stem)
                     and _filled_flat(bare, part, space, confirmed=confirmed)
                     and not any(h is not part and x - .7 * space < h['cx'] < note['cx'] - .6 * space for h in row)):
                 note['sign'] = -1

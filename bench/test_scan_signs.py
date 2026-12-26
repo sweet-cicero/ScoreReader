@@ -1759,6 +1759,30 @@ def test_filled_flat_with_a_short_left_shaft_before_an_upper_quarter():
             assert not found and upper.get('sign') is None
 
 
+def test_flat_shaft_is_not_a_separate_stem_before_a_handwritten_chord():
+    from scorereader.scan_signs import _flat_strokes
+
+    for case in ('flat', 'missing chord stem', 'separate note', 'barline'):
+        layers = _scene()
+        ink = layers['bare']
+        upper = _note(layers, 264, 144, 'up')
+        lower = _note(layers, 262, 176, 'down')
+        part = dict(_note(layers, 184, 145, 'up'), from_handdet=True)
+        part['stems'][0].update(x=174, end=94, handdet_stem=True)
+        cv2.line(ink, (174, 94), (174, 155), 1, 5)
+        cv2.rectangle(ink, (174, 132), (199, 151), 1, -1)
+        if case != 'missing chord stem':
+            cv2.line(ink, (284, 48), (284, 144), 1, 4)
+        if case == 'separate note':
+            cv2.line(ink, (204, 52), (204, 145), 1, 4)
+        edges = [228] if case == 'barline' else []
+        found = list(_flat_strokes(ink, [upper, lower, part], 32, edges))
+        if case == 'flat':
+            assert found == [part] and upper['sign'] == -1
+        else:
+            assert not found and upper.get('sign') is None
+
+
 def test_short_flat_before_two_offset_heads():
     from scorereader.scan_signs import _flat_strokes
 
