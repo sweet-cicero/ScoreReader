@@ -147,6 +147,24 @@ class MarginalNavigationTest(unittest.TestCase):
             only, = scan_navigation.endings(self.grey, [a, b])
             self.assertEqual((only['staff'], only['pass_number']), (0, 1))
 
+    def test_raised_letters_touch_the_second_ending(self):
+        a = dict(self.staff, system=0, thick=2, top=20)
+        b = dict(a, system=1, rows=[280, 290, 300, 310, 320], top=210)
+        self.grey[60:75, 385:389] = 0
+        self.grey[59:68, 396:410] = 0
+        self.grey[260:275, 88:98] = 0
+        self.grey[252:265, 100:114] = 0
+        for x, y in ((420, 64), (114, 264)):
+            for i in range(6):
+                left = x + 9 * i
+                self.grey[y:y + 11, left:left + 6] = 0
+        self.grey[270:272, 120:124] = 0
+        with patch('scorereader.ocr._line', return_value=[('ending', 0, 60, 90)]):
+            marks = list(scan_navigation.endings(self.grey, [a, b]))
+            self.assertEqual([(m['pass_number'], m['target_x']) for m in marks], [(1, 385), (2, 88)])
+        with patch('scorereader.ocr._line', return_value=[('chorus', 0, 60, 90)]):
+            self.assertFalse(list(scan_navigation.endings(self.grey, [a, b])))
+
     def test_remove_only_a_head_and_stem_inside_an_ending_number(self):
         heading = dict(staff=1, box=[87, 260, 171, 274])
         two = dict(staff=1, cx=92, cy=271, stems=[dict(end=260)], hollow=False)

@@ -46,14 +46,30 @@ def _captions(grey, staff, first, top=None, bottom=None):
         suffix = [(a, b, c, d) for a, b, c, d in near if a - x < (2.07 if first else 2.45) * space
                   and c < 2.39 * space and a + c - x < (3.19 if first else 3.94) * space]
         stop = max((a + c for a, _, c, _ in suffix), default=x)
+        # The raised "nd" can touch the first letters of "ending".
+        # Locate its right edge above the lowercase letters.
+        shared = False
+        if not first and stop == x:
+            for a, b, c, d in near:
+                if not (0.55 * space < a - x < 1.55 * space and 2.39 * space <= c < 4.5 * space
+                        and 0.3 * space < y - b < 1.25 * space and abs(b + d - y - h) < 0.3 * space):
+                    continue
+                raised = grey[b:y + round(0.12 * h), a:a + c] < 160
+                cols = np.flatnonzero(raised.any(axis=0))
+                if cols.size:
+                    edge = a + int(cols[-1]) + 1
+                    if 2.22 * space <= edge - x < 3.94 * space and a + c - edge > space:
+                        stop = edge
+                        shared = True
+                        break
         if stop - x < (1.85 if first else 2.22) * space:
             continue
         under = any(b > y + 0.28 * h and d < 0.55 * space and c > max(2.35 * d, 0.65 * space)
                     and a - x >= 0.42 * space for a, b, c, d in suffix)
         if first and joined and not under:
             continue
-        start = min((a for a, _, c, d in near if a >= stop - 0.12 * space
-                     and d > 0.46 * space and c > 0.53 * space), default=right)
+        start = stop if shared else min((a for a, _, c, d in near if a >= stop - 0.12 * space
+                                         and d > 0.46 * space and c > 0.53 * space), default=right)
         if start - stop > 1.6 * space:
             continue
         upper = max(top, round(y - 0.87 * space))
