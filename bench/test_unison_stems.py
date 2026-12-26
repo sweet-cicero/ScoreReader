@@ -21,6 +21,18 @@ class UnisonStemTest(unittest.TestCase):
         self.heads = [quarter(100), quarter(190, unison=True)]
         self.bars = {0: []}
 
+    def test_shared_accidental_after_a_breve_ison(self):
+        first = dict(quarter(60, True), dot=True)
+        first['stems'] = [first['stems'][1]]
+        cue = dict(quarter(60), hollow=True, breve=True, place=-7, cy=220, stems=[])
+        eighth = dict(quarter(130, True), tails={'up': 1, 'down': 1})
+        signed = dict(quarter(200, True), sign=-1, accidental='flat-up')
+        last = dict(quarter(280, True), hollow=True)
+        bar, = staff_columns(self.layers['staves'][0], [first, cue, eighth, signed, last], [], 20)
+        for column in bar[1:]:
+            self.assertEqual(sorted(n['voice'] for n in column), [1, 2])
+        self.assertEqual([n['head']['accidental'] for n in bar[2]], ['flat-up', 'flat-up'])
+
     def test_altered_eighth_between_shared_quarters(self):
         import cv2
         import numpy as np

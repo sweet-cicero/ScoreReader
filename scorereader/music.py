@@ -1169,6 +1169,8 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                             bad_evs = [
                                 ev for ev in notes_c
                                 if ev['voice'] == v_hold and not ev['head'].get('hollow')
+                                # Opposite stems on one head start a unison. Keep one note in each voice.
+                                and not any(m['head'] is ev['head'] for m in move_evs)
                                 and ev['stem_x'] is not None
                                 and ((v_hold == 2 and float(ev['place']) >= hi_h + 3.0)
                                      or (v_hold == 1 and float(ev['place']) <= lo_h - 3.0))
