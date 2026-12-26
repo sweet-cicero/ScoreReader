@@ -38,6 +38,23 @@ class MarginalNavigationTest(unittest.TestCase):
                 self.assertFalse(list(scan_navigation.read(self.grey, [self.staff], 10, [])))
         self.assertIsNone(expression.normalize('Repeat 1th section'))
 
+    def test_separate_words_confirm_a_handwritten_section_number(self):
+        for a, b in ((340, 398), (415, 436), (450, 515)):
+            self.grey[47:67, a:b] = 0
+        for first, number, last, expected in (
+            ('Regeat', '1st', 'section', 'Repeat 1st section'),
+            ('Repeat', '3rd', 'section', 'Repeat 3rd section'),
+            ('Repeat', '1th', 'section', None),
+            ('Rest', '1st', 'section', None),
+            ('Repeat', '1st', 'verse', None),
+        ):
+            with self.subTest(first=first, number=number, last=last):
+                words = [[(s, 0, 50, 65)] for s in ('unclear', first, number, last)]
+                with patch.object(scan_navigation, '_read', return_value='unclear'):
+                    with patch('scorereader.ocr._line', side_effect=words):
+                        found = scan_navigation._ordinal_repeat(self.grey, self.staff, 10)
+                        self.assertEqual(found and found[0], expected)
+
     def test_vertical_pass_count_requires_the_full_column(self):
         self.staff['repeat_edges'] = [(518, 'repeat_backward')]
         for j in range(6):

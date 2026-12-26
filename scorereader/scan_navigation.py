@@ -235,6 +235,26 @@ def _ordinal_repeat(grey, staff, space):
         return 'Repeat 1st section', box
     if re.fullmatch(r'Repeat \w+ section', text, re.I) and normalize(text) == 'repeat':
         return text, box
+    # The three words can have different baselines. Read the ordinal as a single short line.
+    tokens = []
+    for cols, mode in zip(words, ('7', '13', '7')):
+        start, end = int(cols[0]), int(cols[-1]) + 1
+        _, y, _, h = cv2.boundingRect(mask[:, start:end])
+        patch = strip[y:y + h, start:end]
+        image = cv2.resize(patch, (max(1, round(26 * (end - start) / h)), 26), interpolation=cv2.INTER_AREA)
+        image = cv2.copyMakeBorder(image, 9, 9, 11, 11, cv2.BORDER_CONSTANT, value=255)
+        try:
+            result = ocr._line(image, lang='eng', psm=mode)
+        except OSError:
+            return
+        if len(result) != 1:
+            return
+        tokens.append(result[0][0])
+    first, ordinal, last = tokens
+    command = f'Repeat {ordinal.lower()} section'
+    if (re.fullmatch(r'Re[pg]eat', first, re.I) and last.lower() == 'section'
+            and re.fullmatch(r'[1-9](?:st|nd|rd|th)', ordinal, re.I) and normalize(command) == 'repeat'):
+        return command, box
 
 
 def _count_above(grey, staff, space):
