@@ -246,6 +246,21 @@ class VectorAccidentalsTest(unittest.TestCase):
             self.assertEqual(xml.findtext('.//key-step'), step)
             self.assertEqual(xml.findtext('.//key-accidental'), 'flat-up')
 
+    def test_an_arrow_does_not_change_a_second_pitch(self):
+        for glyph, y, width, step in [('head black', 110, 5, 'B'), ('head breve', 115, 12, 'G')]:
+            with self.subTest(glyph=glyph):
+                result = _page([
+                    _sign('head black', 61, 115),
+                    _sign('flat', 85, 111.9 if y == 110 else 113.1, 5, accidental='flat-up'),
+                    _sign('head black', 90, 112.5), _sign(glyph, 99, y, width), _sign('head black', 140, 115),
+                ])
+                self.assertEqual([(n['step'], n['accidental']) for n in result['notes'] if n.get('accidental')],
+                                 [('A', 'flat-up')])
+                self.assertTrue(all(n['alter'] == 0 for n in result['notes'] if n['step'] == step))
+                self.assertEqual(result['musicxml'].count('<accidental>flat-up</accidental>'), 1)
+                self.assertEqual(to_abc(result['parts']).count('♭↑'), 1)
+                self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_offset_arrow_baseline(self):
         result = _page([
             _sign('flat', 80, 110.6, 5, accidental='flat-up'), _sign('head black', 89, 112.5),

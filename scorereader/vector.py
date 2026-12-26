@@ -3893,8 +3893,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 if not 0 <= head['x0'] - sign['x'] <= reach:
                     continue
                 # An arrow can have a shifted baseline. Prefer the closer pitch in a chord.
+                # The same arrow must not change a later grace note or a nearby ison at another pitch.
                 if sign.get('accidental') and any(
-                        h['staff'] == head['staff'] and abs(h['cx'] - head['cx']) < gap
+                        h['staff'] == head['staff'] and (
+                            abs(h['cx'] - head['cx']) < gap
+                            or (h['place'] != head['place'] and sign['x'] <= h['x0'] < head['x0']))
                         and abs(h['cy'] - sign['y']) < abs(head['cy'] - sign['y']) for h in heads):
                     continue
                 between = [other for other in heads if other is not head and other['staff'] == head['staff']
