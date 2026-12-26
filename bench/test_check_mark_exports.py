@@ -33,6 +33,25 @@ def _page(dynamics, markings=()):
 
 
 class MarkExports(unittest.TestCase):
+    def test_breath_comma_and_upbow_share_a_note(self):
+        page, _ = _page([])
+        parts = page['parts']
+        note = parts[0][1]['notes'][0]
+        marks = ['breath-mark-upbow', 'breath-mark']
+        note.update(articulations=marks, mark_placement=dict.fromkeys(marks, 'above'))
+        page['musicxml'] = musicxml(parts)
+        abc = parse_abc(to_abc(parts), strict_meter=False)
+        comma = dict(_label('breath-mark'), placement='above')
+        upbow = dict(comma, shape='upbow')
+        for labels in ([comma, upbow], [upbow, comma]):
+            counts, errors = compare(labels, page, abc)
+            self.assertEqual(errors, [])
+            self.assertEqual(counts['both'], 2)
+        for labels in ([comma, comma], [upbow, upbow]):
+            counts, errors = compare(labels, page, abc)
+            self.assertEqual(counts['both'], 1)
+            self.assertEqual(errors[0]['missing'], ['xml', 'abc'])
+
     def test_staff_offset_and_single_second_voice(self):
         label = _label('mf')
         page, abc = _page([label])

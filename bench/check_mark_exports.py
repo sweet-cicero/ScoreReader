@@ -98,7 +98,8 @@ def _matches(item, label, onset, xml):
         return False
     if 'parentheses' in label and bool(item.get('parentheses')) != label['parentheses']:
         return False
-    if 'shape' in label and item.get('shape') != label['shape']:
+    # A comma and a V can share a note. Each label must match its own symbol.
+    if (mark == 'breath-mark' or 'shape' in label) and item.get('shape') != label.get('shape'):
         return False
     if 'text' in label:
         text = label['text'] + (' ' + label['suffix'] if label.get('suffix') else '')
