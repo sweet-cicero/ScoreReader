@@ -34,6 +34,24 @@ class ArticulationTest(unittest.TestCase):
         for x in (619, 631):
             cv2.line(self.bare, (x, 119), (x + 19, 79), 1, 2)
 
+    def test_pauses_before_the_next_beat_on_a_widely_spaced_staff(self):
+        bare = np.zeros((275, 1830), np.uint8)
+        staff = dict(self.staff, x1=1760)
+        heads = [dict(cx=x, cy=130, staff=0, stems=[]) for x in (100, 650, 1200)]
+        cv2.circle(bare, (1140, 78), 7, 1, -1)
+        cv2.polylines(bare, [np.int32([(1146, 78), (1145, 87), (1142, 92), (1136, 96)])], False, 1, 2)
+        for x in (1700, 1712):
+            cv2.line(bare, (x, 97), (x + 19, 57), 1, 2)
+
+        def pauses(notes, **changes):
+            marks = detect({'bare': bare}, [dict(staff, **changes)], notes)
+            return sorted((m['target_x'], m['mark']) for m in marks)
+
+        self.assertEqual(pauses(heads), [(650, 'breath-mark'), (1200, 'caesura')])
+        self.assertEqual(pauses(heads, barlines=[810], rest_x=[1470]), [])
+        self.assertEqual(pauses(heads[1:], x1=1820), [])
+        self.assertEqual(pauses([dict(heads[0], cx=550), *heads[1:]]), [(1200, 'caesura')])
+
     def _draw_written_accents(self, xs, y):
         for x in xs:
             shape = np.int32([(x - 4, y - 10), (x + 10, y - 4), (x - 10, y + 10)])

@@ -800,6 +800,27 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
     return results
 
 
+def _spaced_pause(heads: list[dict], staff: dict, x: float, y: float) -> dict | None:
+    """A pause can sit just before the next beat or final barline on a widely spaced staff."""
+    sp = staff['space']
+    if not staff['rows'][0] - 3 * sp < y < staff['rows'][0]:
+        return None
+    target = max((h for h in heads if h['cx'] < x), key=lambda h: h['cx'], default=None)
+    if target is None or x - target['cx'] <= 22 * sp:
+        return None
+    start = target['cx']
+    end = min((h['cx'] for h in heads if h['cx'] >= x), default=staff['x1'])
+    if not sp <= end - x <= 4 * sp:
+        return None
+    # Use the preceding interval to distinguish regular beats from an empty stretch of staff.
+    previous = max((h['cx'] for h in heads if h['cx'] < start - sp), default=None)
+    if previous is None or not 0.8 <= (end - start) / (start - previous) <= 1.25:
+        return None
+    if any(start + sp < p < end - sp for key in ('barlines', 'rest_x') for p in staff.get(key, ())):
+        return None
+    return target
+
+
 def _near_head(heads: list[dict], x: float, y: float, sp: float, mark: str) -> dict | None:
     if mark in ('breath-mark', 'staccato') and any(
             abs(h['cx'] - x) < 0.4 * sp and abs(h['cy'] - y) < 0.4 * sp for h in heads):
@@ -1318,6 +1339,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         pauses = _pauses(bare, staff)
         for mark, cx, cy in pauses:
             target = _near_head(own, cx, cy, sp, mark)
+            if target is None:
+                target = _spaced_pause(own, staff, cx, cy)
             if mark == 'breath-mark' and not _isolated_comma(bare, cx, cy, sp, top):
                 continue
             if target is not None and not in_words(cx, cy, mark):
