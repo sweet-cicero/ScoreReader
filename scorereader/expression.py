@@ -2181,6 +2181,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         words.extend(_scan_words(ink, boxes[i:i + 100], exe))
     _read_stacked(ink, stacked, words)
     scan_tempo.restore_words(ink, words)
+    scan_counts.restore_response_period(ink, words, staves[-1])
     for instruction, movement, number in zip(words, words[1:], words[2:]):
         if _key(instruction['text']) == 'attacca' and _key(movement['text']) in ('movement', 'mvt'):
             _movement_number(ink, number)

@@ -36,6 +36,42 @@ def ledger_note(mark: dict, staves: list[dict], ink) -> bool:
                for _, _, w, h, area in parts)
 
 
+def restore_response_period(ink, words: list[dict], staff: dict) -> None:
+    """Check for a period beside a descender before a spoken repeat count."""
+    rows = staff['rows']
+    space = (rows[-1] - rows[0]) / 4
+    for count in words:
+        if not re.fullmatch(r'\((?:twice|thrice|[1-9]\d? times)\)', count['text'], re.I):
+            continue
+        y = (count['top'] + count['bottom']) / 2
+        if y - rows[-1] < 6 * space:
+            continue
+        word = max((w for w in words if w['x1'] <= count['x0'] and w['top'] < y < w['bottom']),
+                   key=lambda w: w['x1'], default=None)
+        if not word or not word['text'].lower().endswith(('g', 'j', 'p', 'q', 'y')):
+            continue
+        top, bottom = round(word['top']), round(word['bottom'])
+        left, right = round(word['x0']), round(word['x1'])
+        h = bottom - top
+        crop = ink[top:bottom, max(0, left):round(count['x0'])]
+        if not crop.size:
+            continue
+        parts = cv2.connectedComponentsWithStats(crop)[2][1:].tolist()
+        # The last letter extends below the baseline of the other letters.
+        if not any(0.11 * h < w < 0.3 * h and 0.75 * k <= w <= 1.3 * k and area > 0.5 * w * k
+                   and 0.6 * h < b + k < 0.92 * h and -0.1 * h <= left + a - right < 0.3 * h
+                   and any(c < a and height > 0.4 * h and abs(d + height - b - k) < 0.1 * h
+                           for c, d, _, height, _ in parts)
+                   for a, b, w, k, area in parts):
+            continue
+        # Require a complete response between the final lyrics and the next line of prose.
+        fixed = dict(word, text=word['text'] + '.')
+        mark = dict(text=count['text'], y=y, box=[count['x0'], count['top'], count['x1'], count['bottom']])
+        spoken_response(mark, [fixed if w is word else w for w in words], staff)
+        if mark.get('after_note'):
+            word['text'] = fixed['text']
+
+
 def spoken_response(mark: dict, words: list[dict], staff: dict) -> None:
     """Keep a count with the spoken response below the last line of music."""
     if not re.fullmatch(r'\((?:twice|thrice|[1-9]\d? times)\)', mark.get('text', ''), re.I):

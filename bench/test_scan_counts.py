@@ -47,6 +47,28 @@ class FalseCountTest(unittest.TestCase):
         self.assertIn(text, to_abc([bars]))
         self.assertIsNone(ElementTree.fromstring(xml).find('.//repeat').get('times'))
 
+    def test_period_after_a_descender_before_a_spoken_count(self):
+        import numpy as np
+
+        staff = dict(x0=20, x1=500, rows=[80, 90, 100, 110, 120])
+        words = [dict(text=t, x0=x, x1=x + w, top=y, bottom=y + 24)
+                 for t, x, w, y in [('Sing', 70, 40, 144), ('now.', 210, 44, 144),
+                                   ('Have', 20, 49, 202), ('mercy', 75, 64, 202),
+                                   ('(thrice)', 153, 76, 202), ('Glory', 20, 51, 250)]]
+        ink = np.zeros((290, 510), np.uint8)
+        ink[206:221, 113:122] = 1
+        ink[207:226, 126:139] = 1
+        scan_counts.restore_response_period(ink, words, staff)
+        self.assertEqual(words[3]['text'], 'mercy')
+        ink[218:221, 141:144] = 1
+        scan_counts.restore_response_period(ink, words[:-1], staff)
+        self.assertEqual(words[3]['text'], 'mercy')
+        scan_counts.restore_response_period(ink, words, staff)
+        self.assertEqual(words[3]['text'], 'mercy.')
+        mark, = expression.vector(words, [staff])
+        scan_counts.spoken_response(mark, words, staff)
+        self.assertEqual((mark['text'], mark['target_x']), ('Have mercy. (thrice)', 500))
+
     def test_widely_spaced_lyrics(self):
         staff = dict(x0=20, x1=500, rows=[100, 110, 120, 130, 140])
         count = dict(text='THRICE', x0=180, x1=257, top=175, bottom=191)
