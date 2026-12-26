@@ -507,6 +507,66 @@ def align_repeat_bars(grey, staves, indices, heads, bars):
                             heads.remove(h)
 
 
+def _broken_strokes(ink, staff):
+    """Follow a thin pen stroke through four spaces on a heavy staff."""
+    space, rows = staff['space'], staff['rows']
+    left = max(round(2 * space), round(staff['x0'] + 4 * space))
+    right = min(ink.shape[1] - round(space), round(staff['x1'] - 1.5 * space))
+    if right <= left or rows[0] < space or rows[-1] + space >= len(ink):
+        return []
+    strips = [ink[round(y + .27 * space):round(y + .73 * space), left:right] for y in rows[:4]]
+    if not all(strip.size for strip in strips):
+        return []
+    centers = []
+    for strip in strips:
+        profile = strip.mean(axis=0) >= .46
+        ends = np.flatnonzero(np.diff(np.r_[0, profile, 0]))
+        candidates = [(a + b - 1) / 2 for a, b in zip(ends[::2], ends[1::2])
+                      if .07 * space <= b - a <= .32 * space]
+        if not candidates:
+            return []
+        centers.append(np.asarray(candidates))
+    found = []
+    pad, radius = round(.65 * space), round(.21 * space)
+    for x in centers[0]:
+        path = [round(cs[np.argmin(abs(cs - x))]) for cs in centers]
+        if (max(path) - min(path) > .4 * space or max(abs(np.diff(path, 2))) > .16 * space
+                or min(path) < pad or max(path) + pad >= right - left):
+            continue
+        for u, strip in zip(path, strips):
+            line = strip[:, u-radius:u+radius+1]
+            if (line.any(axis=1).mean() < .72 or strip[:, u-pad:u-radius].mean() > .05
+                    or strip[:, u+radius+1:u+pad+1].mean() > .05):
+                break
+        else:
+            # A stem can extend past the outer staff lines.
+            if any(ink[round(y - .22 * space):round(y + .22 * space), left+u-radius:left+u+radius+1].mean() > .07
+                   for u, y in ((path[0], rows[0] - .6 * space), (path[-1], rows[-1] + .6 * space))):
+                continue
+            found.append(left + sum(path) / 4)
+    return found
+
+
+def _broken_pairs(ink, upper, lower, top, bottom):
+    """Require three matching pairs. Use a clear pair to measure the offset between the staves."""
+    space = (upper['space'] + lower['space']) / 2
+    if space < 12 or min(upper.get('thick', 0), lower.get('thick', 0)) < .2 * space:
+        return []
+    offsets = [b - a for a in top for b in bottom if .1 * space <= abs(b - a) < .8 * space
+               and upper['x0'] + 4 * space < a < upper['x1'] - 1.5 * space]
+    if not offsets or np.ptp(offsets) > .34 * space:
+        return []
+    shift = np.median(offsets)
+    upper_strokes, lower_strokes = (_broken_strokes(ink, staff) for staff in (upper, lower))
+    pairs = [(x, y) for x in upper_strokes for y in lower_strokes if abs(x + shift - y) < .2 * space]
+    if len(pairs) < 3 or not any(abs(x - t) < .4 * space and abs(y - b) < .4 * space
+                                 for x, y in pairs for t in top for b in bottom):
+        return []
+    if any(b[0] - a[0] < 4 * space for a, b in pairwise(pairs)):
+        return []
+    return pairs
+
+
 def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
     """Check adjacent bars on a single staff or matching strokes on adjacent staves."""
     staves = layers['staves']
@@ -530,6 +590,7 @@ def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
             matches = [(x, y, da and db) for x, u, da in a for y, v, db in b
                        if abs(x - y) < 0.55 * space and max(u, v) > 135]
         if min(upper.get('thick', 0), lower.get('thick', 0)) >= 0.19 * space:
+            matches.extend((x, y, False) for x, y in _broken_pairs(layers['ink'], upper, lower, bars[i], bars[i + 1]))
             small_top, small_bottom = [], []
             top_strokes = _thick_strokes(layers['ink'], upper, paired=True, resized=small_top)
             bottom_strokes = _thick_strokes(layers['ink'], lower, paired=True, resized=small_bottom)

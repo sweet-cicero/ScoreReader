@@ -18,6 +18,37 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_broken_pen_strokes_follow_the_offset_between_staves(self):
+        from scorereader.scan_barlines import add_paired_bars
+
+        for staff in self.staves:
+            staff['thick'] = 5
+        for case in ('complete', 'one staff', 'no anchor', 'stem', 'notehead', 'offset'):
+            with self.subTest(case=case):
+                ink = self.ink.copy()
+                for index, top in enumerate((40, 240)):
+                    for x in (150, 295, 480):
+                        if index and x == 150 and case == 'one staff':
+                            continue
+                        mid = x + index * (14 if case == 'offset' and x == 150 else 6)
+                        for y in range(81):
+                            if y % 20 != 11:
+                                start = mid - 1 + round((y - 40) / 18)
+                                ink[top + y, start:start + 3] = 1
+                if case == 'stem':
+                    ink[20:40, 147:150] = 1
+                if case == 'notehead':
+                    ink[66:75, 136:149] = 1
+                bars = {0: [480], 1: [] if case == 'no anchor' else [486]}
+                add_paired_bars(dict(staves=self.staves, ink=ink), bars)
+                if case == 'complete':
+                    for i in (0, 1):
+                        self.assertEqual(len(bars[i]), 3)
+                        for expected, actual in zip((150, 295, 480), sorted(bars[i])):
+                            self.assertAlmostEqual(actual, expected + i * 6, delta=1)
+                else:
+                    self.assertEqual(bars, {0: [480], 1: [] if case == 'no anchor' else [486]})
+
     def test_faded_upper_barline_before_a_natural(self):
         from scorereader.scan_barlines import restore_signed_bars
 
