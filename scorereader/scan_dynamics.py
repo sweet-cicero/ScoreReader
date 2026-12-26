@@ -24,6 +24,22 @@ def _feature(crop: np.ndarray) -> np.ndarray:
     return image.ravel() / max(0.01, np.linalg.norm(image))
 
 
+def _scores(vectors, aspects, features, ratios):
+    # Retain the aspect ratio separately. A stretched single p can resemble a pair of letters.
+    scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
+    scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
+    return scores
+
+
+def is_fortissimo(crop: np.ndarray) -> bool:
+    """Check a possible navigation sign against the same templates as the dynamic letters."""
+    names, ratios, features, limits = _templates()
+    h, w = crop.shape
+    scores = _scores([_feature(crop)], [w / h], features, ratios)[0]
+    best = scores.argmax()
+    return bool(names[best] == 'ff' and scores[best] >= limits[best])
+
+
 def _boxes(ink: np.ndarray, space: float, staves: list[dict], *, separate: bool = False):
     # Join adjacent letters in a mark. Vertical dilation would join a descender to the next staff.
     radius = 0 if separate else max(1, round(0.22 * space))
@@ -1640,9 +1656,7 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         names, ratios, features, limits = _templates()
         xs, ys, widths, heights, vectors = zip(*boxes)
         aspects = np.divide(widths, heights)
-        # Retain the aspect ratio separately. A stretched single p can resemble a pair of letters.
-        scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
-        scores -= 0.32 * np.abs(np.log(np.asarray(aspects)[:, None] / ratios))
+        scores = _scores(vectors, aspects, features, ratios)
         for i, j in enumerate(scores.argmax(axis=1)):
             if scores[i, j] < limits[j]:
                 if names[j] not in WORDS or heights[i] >= 1.2 * space:

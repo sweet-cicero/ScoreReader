@@ -118,6 +118,45 @@ class OrnamentTest(unittest.TestCase):
         self.assertEqual(detect({'space': 22, 'ink': ink}, [staff]), [])
 
     @unittest.skipUnless(shutil.which('rsvg-convert'), 'Install rsvg-convert for the engraving test.')
+    def test_engraved_fortissimo_preserves_notes_without_adding_a_segno(self):
+        try:
+            import verovio
+        except ImportError:
+            self.skipTest('Install Verovio for the engraving test.')
+        from bench.audit_markings import check_exports, page_marks
+        from bench.check_mark_exports import compare
+        from tools.verovio_synth import _render_svg_to_grey
+
+        levels = ('p', 'mf', 'ff', 'sfz')
+        notes = ''.join(f'<direction placement="above"><direction-type><dynamics><{level}/></dynamics>'
+                        '</direction-type></direction><note><pitch><step>C</step><octave>5</octave></pitch>'
+                        '<duration>1</duration><type>quarter</type></note>' for level in levels)
+        score = ('<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Voice</part-name>'
+                 '</score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>1</divisions>'
+                 '<time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef>'
+                 f'</attributes>{notes}</measure></part></score-partwise>')
+        labels = [dict(mark=level, staff=0, bar=0, voice=1, onset=i, placement='above')
+                  for i, level in enumerate(levels)]
+        for font, width, spacing in (('Leipzig', 1160, 0.75), ('Petaluma', 1478, 0.65)):
+            with self.subTest(font=font):
+                toolkit = verovio.toolkit()
+                toolkit.setOptions(dict(font=font, adjustPageHeight=True, adjustPageWidth=True, breaks='none',
+                                        header='none', footer='none', spacingLinear=spacing,
+                                        spacingNonLinear=spacing, pageMarginTop=150))
+                self.assertTrue(toolkit.loadData(score))
+                grey = _render_svg_to_grey(toolkit.renderToSVG(1), width)
+                staves = drawn_check.find_staves(grey)
+                systems = drawn_check.find_systems(grey, staves)
+                result = drawn_check.read_page(*drawn_check.clean_page(grey, staves, systems))
+                self.assertCountEqual([m['mark'] for m in page_marks(result)], levels)
+                self.assertEqual([(n['midi'], n['onset']) for n in result['notes']], [(72, i) for i in range(4)])
+                abc = {}
+                self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml'], parsed_abc=abc), {})
+                counts, errors = compare(labels, result, abc)
+                self.assertEqual(errors, [])
+                self.assertEqual(counts['both'], len(labels))
+
+    @unittest.skipUnless(shutil.which('rsvg-convert'), 'Install rsvg-convert for the engraving test.')
     def test_engraved_score(self):
         try:
             import verovio

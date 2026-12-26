@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .scan_dynamics import is_fortissimo
+
 
 @lru_cache(maxsize=1)
 def _templates() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -149,6 +151,11 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         # One pixel of extra ink can close the loops of a small turn.
         small_turn = gap < 12 and aspects[i] > 1.6 and mark in ('turn', 'inverted-turn')
         if scores[i, j] >= (0.73 if navigation or small_turn else 0.815):
+            if mark == 'segno':
+                # A small pair of f letters can resemble the diagonal stroke and dots of a segno.
+                x, y = round(xs[i] - widths[i] / 2), round(ys[i] - heights[i] / 2)
+                if is_fortissimo(ink[y:y + heights[i], x:x + widths[i]]):
+                    continue
             if mark == 'coda' and not _coda(ink, xs[i], ys[i], widths[i], heights[i]):
                 continue
             if mark == 'mordent' and _ledger_head(ink, staves, xs[i], ys[i], widths[i], heights[i], gap):
