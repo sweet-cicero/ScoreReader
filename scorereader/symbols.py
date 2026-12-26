@@ -10250,10 +10250,17 @@ def without_f_marks(layers: dict, heads: list[dict]) -> list[dict]:
     if not F_SIGN:
         return heads
     space = layers['space']
-    strokes = [(stroke, rows) for stroke in layers['strokes'] if stroke['slim']
-               for rows in [_f_cross(stroke, space)] if rows]
-    if len(strokes) < 2:
+    strokes = [(stroke, rows) for stroke in layers['strokes'] for rows in [_f_cross(stroke, space)] if rows]
+    if len(strokes) < 2 or not any(stroke['slim'] for stroke, _ in strokes):
         return heads
+
+    def pair(a, b):
+        # One letter can exceed the stroke width limit. Check that both letters have the same size.
+        if a['slim'] == b['slim']:
+            return a['slim']
+        return (abs(a['width'] - b['width']) <= 0.12 * space
+                and max(abs(a[k] - b[k]) for k in ('y0', 'y1')) <= 0.25 * space)
+
     out = []
     for head in heads:
         if head['hollow'] and len(head['stems']) == 1 and abs(head['place']) > 4.6:
@@ -10264,6 +10271,7 @@ def without_f_marks(layers: dict, heads: list[dict]) -> list[dict]:
                    and all(any(abs(line - row) <= 2 for row in rows) for line in head.get('ledgers') or [])]
             if any(other is not stroke and (other['x'] - head['cx']) * (stroke['x'] - head['cx']) < 0
                    and abs(other['x'] - stroke['x']) <= F_SIGN[3] * space
+                   and pair(stroke, other)
                    and any(abs(row - line) <= 2 for row in rows for line in others)
                    for stroke, rows in own for other, others in strokes):
                 continue        # the letter at the mark's other side, on the same crossbar

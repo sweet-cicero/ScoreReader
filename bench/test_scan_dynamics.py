@@ -456,6 +456,29 @@ def test_piano_descender() -> None:
         assert [m['mark'] for m in found] == expected, (text, found)
 
 
+def test_bold_forte_pair_does_not_add_a_half_note() -> None:
+    from scorereader.symbols import without_f_marks
+
+    def letter(x, slim):
+        arm = np.zeros(44)
+        arm[16:21] = 13
+        return dict(x=x, y0=20, y1=63, width=8, slim=slim, xs=np.linspace(x + 5, x - 4, 44),
+                    left=arm, right=arm)
+
+    left, right = letter(60, True), letter(80, False)
+    head = dict(cx=71, cy=27, place=8, hollow=True, stems=[dict(x=60, end=63)], ledgers=[38])
+
+    def heads(*strokes):
+        return without_f_marks(dict(space=20, strokes=strokes), [head])
+
+    assert heads(left, right) == []
+    assert heads(left) == [head]
+    assert heads(left, dict(right, width=16)) == [head]
+    assert heads(left, dict(right, y0=26, y1=69)) == [head]
+    assert heads(dict(left, slim=False), right) == [head]
+    assert heads(left, dict(right, xs=np.full(44, 80))) == [head]
+
+
 def test_staff_contact() -> None:
     staff = {'rows': [140, 160, 180, 200, 220], 'x0': 30, 'x1': 440}
     for mark in ('ff', 'pp', 'mf'):
