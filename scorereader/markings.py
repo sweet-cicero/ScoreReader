@@ -792,6 +792,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         key = (i, bi, onset, voice, mark)
         if mark == 'fermata' and any(event is g for g in bars[bi].get('graces', ())):
             key += (event['x'],)
+        if mark == 'breath-mark':
+            # A penciled comma can precede a printed V on the same note.
+            key += (symbol.get('shape'),)
         if mark in ('metronome', 'repeat'):
             # Two beat equations or two repeat commands can apply at the same time.
             key += (symbol.get('text'),)

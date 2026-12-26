@@ -150,6 +150,21 @@ class MarkingsTest(unittest.TestCase):
         self.assertIn('!breath!!breath!C', to_abc([bars]))
         self.assertEqual(check_exports([bars], {}), {})
 
+    def test_a_comma_and_a_v_on_the_same_note(self):
+        from bench.audit_markings import check_exports
+        from bench.test_abc_roundtrip import _note
+        from scorereader.abc_export import to_abc
+
+        bars = [dict(notes=[_note(0, 2, 1, 'C', 4, x=85)], clef='G', key=0)]
+        comma = dict(mark='breath-mark', staff=0, x=115, y=95, target_x=85)
+        vee = dict(comma, shape='upbow', x=132, y=88)
+        records = attach(self.staves, {0: bars}, [vee, comma, comma.copy()])
+        self.assertEqual([m.get('shape') for m in records], ['upbow', None])
+        abc = to_abc([bars])
+        self.assertEqual(abc.count('!breath!'), 2)
+        self.assertIn('[r:upbow1]', abc)
+        self.assertEqual(check_exports([bars], {}), {})
+
     def test_breath_mark_in_the_right_margin(self):
         note = dict(x=284, onset=3, length=1, voice=1)
         bars = {0: [dict(notes=[note])]}

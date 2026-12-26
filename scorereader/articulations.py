@@ -703,6 +703,35 @@ def _written_comma(bare: np.ndarray, piece: np.ndarray, x: int, y: int, sp: floa
     return False
 
 
+def _bar_breaths(bare: np.ndarray, staff: dict) -> list[tuple[float, float]]:
+    """Find the two arms of a V that meet the barline at the top of a staff."""
+    sp = staff['space']
+    if sp < 8 or not len(staff.get('barlines', ())):
+        return []
+    # A barline between two staves can also run through the center of the V.
+    shape = np.zeros((51, 41), np.uint8)
+    cv2.polylines(shape, [np.int32([(6, 5), (20, 40), (34, 5)])], False, 1, 2)
+    cv2.line(shape, (20, 40), (20, 50), 1, 2)
+    joined = shape.copy()
+    cv2.line(joined, (20, 0), (20, 40), 1, 2)
+    step, top = sp / 20, staff['rows'][0]
+    found = []
+    for x in staff['barlines']:
+        transform = np.float32([[step, 0, x - 25 * step], [0, step, top - 45 * step]])
+        crop = cv2.warpAffine(bare, transform, (51, 61), flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
+        for mask in (shape, joined):
+            scores = cv2.matchTemplate(crop, mask, cv2.TM_CCOEFF_NORMED)
+            _, best, _, (u, v) = cv2.minMaxLoc(scores)
+            if best < 0.69:
+                continue
+            # Require ink along both arms. A vertical stroke alone can match the joined barline.
+            arms = crop[v:v + 32, u:u + 41]
+            if all(arms[:, a:b][shape[:32, a:b] > 0].mean() > 0.58 for a, b in ((0, 18), (23, 41))):
+                found.append((float(x + (u - 5) * step), float(top + (v - 22.5) * step)))
+                break
+    return found
+
+
 def _v_breaths(bare: np.ndarray, staff: dict) -> list[tuple[float, float]]:
     """Read a large handwritten V above the staff. The arms can have breaks near the tip."""
     top, sp = staff['rows'][0], staff['space']
@@ -1345,7 +1374,7 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 continue
             if target is not None and not in_words(cx, cy, mark):
                 out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
-        for cx, cy in _v_breaths(bare, staff):
+        for cx, cy in _v_breaths(bare, staff) + _bar_breaths(bare, staff):
             target = _near_head(own, cx, cy, sp, 'breath-mark')
             if target is not None and not in_words(cx, cy, 'breath-mark'):
                 out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx']),

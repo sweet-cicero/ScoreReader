@@ -181,6 +181,21 @@ class ArticulationTest(unittest.TestCase):
         marks = detect(dict(bare=self.bare), [self.staff], self.heads)
         self.assertEqual({m['target_x']: m.get('shape') for m in marks}, {100: 'upbow', 460: None})
 
+    def test_breath_touches_the_top_of_a_barline(self):
+        self.staff['barlines'] = [180, 300, 420, 550]
+        for x in self.staff['barlines']:
+            cv2.line(self.bare, (x, 100), (x, 180), 1, 3)
+        cv2.line(self.bare, (300, 55), (300, 100), 1, 3)
+        for x in (180, 300):
+            cv2.polylines(self.bare, [np.int32([(x - 14, 65), (x, 100), (x + 14, 65)])], False, 1, 2)
+        # Reject a single arm and a pair of parallel stems.
+        cv2.line(self.bare, (406, 65), (420, 100), 1, 2)
+        for x in (536, 564):
+            cv2.line(self.bare, (x, 65), (x, 100), 1, 2)
+        marks = detect(dict(bare=self.bare), [self.staff], self.heads)
+        self.assertEqual([(m['target_x'], m['mark'], m.get('shape')) for m in marks],
+                         [(100, 'breath-mark', 'upbow'), (220, 'breath-mark', 'upbow')])
+
     def test_breath_in_parentheses(self):
         for start in (130, -50):
             cv2.ellipse(self.bare, (505, 65), (20, 20), 0, start, start + 100, 1, 2)
