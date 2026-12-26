@@ -9519,6 +9519,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # A natural can identify a quarter note that touches a stemless ison cue.
     if width == 1 and not diamond_cues and not any(letters.values()) and layers.get('crisp_page'):
         heads, cues = stemless_isons(staves, heads, bars, all_rests)
+        if not cues:
+            from .drone import small_isons
+            heads, cues = small_isons(layers, heads, bars)
         if cues:
             letters = cues
             layers['ocr_breves'].extend(dict(m['head'], is_breve=True) for row in cues.values()
@@ -10556,7 +10559,11 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                     bar = _trimmed_d
                     holding['last'] = None
                 for note in bar:
-                    note.pop('head', None)
+                    head = note.pop('head', None)
+                    if head and head.get('small_ison') and not note.get('tie_stop'):
+                        part_notes.append(note)
+                        notes.append(dict(note, staff=index, bar=_bi_d, ison=True,
+                                          onset=float(note['onset']), length=float(note['length'])))
                 drone.append({'notes': bar, 'clef': clefs[index], 'key': keys[index]})
         quiet = voice_rests(staff, built, plan_with_rests, bars[index], leftover_rests, space,
                             places.get(staff['number']), layers.get('repaired_stripes')) if REST_VOICE else {}

@@ -969,6 +969,85 @@ def _written_harmony(line, marks, edges, space):
     return set()
 
 
+def _small_natural(strip, pieces, x, y, space):
+    """Check for a natural to the left of a small ledger note."""
+    for a, b, w, h, _ in pieces:
+        if not (0.38 * space < w < 0.68 * space and 1.55 * space < h < 2.25 * space
+                and 0.88 * space < x - a - w / 2 < 1.55 * space and abs(b + h / 2 - y) < 0.2 * space):
+            continue
+        glyph = strip[b:b + h, a:a + w]
+        left, right = glyph[:, :w // 2], glyph[:, w // 2:]
+        end = h // 5
+        if (not left[:end].any(axis=1).all() or right[:end].any()
+                or not right[-end:].any(axis=1).all() or left[-end:].any()):
+            continue
+        # Two crossbars enclose a single opening at the center.
+        holes = cv2.connectedComponentsWithStats(1 - glyph)[2][1:]
+        if any(0 < u < w - width and 0 < v < h - height and area > 0.04 * w * h
+               for u, v, width, height, area in holes):
+            return True
+    return False
+
+
+def small_isons(layers: dict, heads: list[dict], bars: dict) -> tuple[list[dict], dict]:
+    """Find repeated small whole notes below a melody and a signed cue on the first ledger line."""
+    staves = layers['staves']
+    cues = {i: [] for i in range(len(staves))}
+    repeated = set()
+    signed = False
+    removed = set()
+    for i, staff in enumerate(staves):
+        space = staff['space']
+        if not np.isfinite(space) or space < 14:
+            continue
+        base = staff['rows'][4]
+        top = max(0, round(base - 0.6 * space))
+        strip = layers['bare'][top:round(base + 2.4 * space)]
+        if not strip.size:
+            continue
+        row = [h for h in heads if h['staff'] == i]
+        holes = cv2.connectedComponentsWithStats(1 - strip)[2][1:].tolist()
+        pieces = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+        for a, b, w, h, area in holes:
+            x = a + (w - 1) / 2
+            y = b + (h - 1) / 2
+            if not (space < x < strip.shape[1] - space and 0.24 * space < w < 0.56 * space and area > 0.6 * w * h):
+                continue
+            offset = (top + y - base) / space
+            if abs(offset - 0.5) < 0.12 and 0.4 * space < h < 0.64 * space:
+                place, sign = -5, None
+            elif (0.72 < offset < 0.95 and 0.15 * space < h < 0.35 * space
+                  and any(abs(u + width / 2 - x) < 0.2 * space and 0 < v - b - h < 0.24 * space
+                          and 0.24 * space < width < 0.56 * space and 0.15 * space < height < 0.35 * space
+                          for u, v, width, height, _ in holes)
+                  and _small_natural(strip, pieces, x, base + space - top, space)):
+                # The ledger line divides the white center into two openings.
+                place, sign = -6, 0
+            else:
+                continue
+            # A small whole note has a thick arc on both sides of the opening.
+            if not all(strip[b:b + h, round(x + side * 0.4 * space)].mean() > 0.65 for side in (-1, 1)):
+                continue
+            if not any(n.get('stems') and 2 <= round(n['place']) - place <= 7
+                       and -0.25 * space <= n['cx'] - x <= 1.55 * space
+                       and not any(min(x, n['cx']) < edge < max(x, n['cx']) for edge in bars.get(i, ()))
+                       for n in row):
+                continue
+            if sign is None:
+                repeated.add(i)
+            else:
+                signed = True
+            cy = staff['rows'][2] - place * space / 2
+            cue = dict(staff=i, cx=x, cy=cy, x0=x - 0.6 * space, x1=x + 0.6 * space,
+                       place=place, hollow=True, stems=[], tails={}, sign=sign, small_ison=True)
+            cues[i].append(dict(x=x, place=place, voice=1, length=Fraction(4), stem_x=None, head=cue))
+            removed.update(id(n) for n in row if n['hollow'] and not n.get('stems')
+                           and round(n['place']) == place and abs(n['cx'] - x) < 0.25 * space)
+    if not signed or len(repeated) < 2:
+        return heads, {}
+    return [h for h in heads if id(h) not in removed], cues
+
+
 def stemless_isons(staves: list[dict], heads: list[dict],
                    bars: dict[int, list[float]], rests: list[dict] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
     """Read ison changes on a chant page with repeated stemless cues."""

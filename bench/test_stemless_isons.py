@@ -18,6 +18,38 @@ class StemlessIsonTest(unittest.TestCase):
                       head(0, 350, place=-2), head(0, 350, place=-5, stem=False),
                       head(1, 70, stem=False), head(1, 110), head(1, 190)]
 
+    def test_natural_beside_a_small_ison_on_a_ledger_line(self):
+        import cv2
+        import numpy as np
+
+        from scorereader.drone import small_isons
+
+        staves = [dict(x0=10, x1=450, space=24, rows=list(range(y, y + 97, 24))) for y in (35, 210, 385)]
+        ink = np.zeros((600, 490), np.uint8)
+        heads = [head(0, 190, -3), head(1, 190, -1), head(1, 181, -5, stem=False), head(2, 240, -4)]
+        for staff in staves[:2]:
+            y = staff['rows'][4] + 12
+            cv2.ellipse(ink, (181, y), (14, 9), 0, 0, 360, 1, -1)
+            cv2.ellipse(ink, (181, y), (5, 6), 0, 0, 360, 0, -1)
+        y = staves[2]['rows'][4] + 24
+        cv2.ellipse(ink, (213, y), (14, 9), 0, 0, 360, 1, -1)
+        cv2.ellipse(ink, (213, y), (5, 6), 0, 0, 360, 0, -1)
+        cv2.line(ink, (197, y), (229, y), 1, 1)
+        layers = dict(bare=ink, staves=staves)
+        self.assertEqual(small_isons(layers, heads, {}), (heads, {}))
+        cv2.line(ink, (181, y - 22), (181, y + 6), 1, 2)
+        cv2.line(ink, (191, y - 7), (191, y + 22), 1, 2)
+        for dy in (-6, 6):
+            cv2.line(ink, (181, y + dy), (191, y + dy - 1), 1, 3)
+        melody, cues = small_isons(layers, heads, {})
+        self.assertEqual(melody, [heads[0], heads[1], heads[3]])
+        self.assertEqual([row[0]['place'] for row in cues.values()], [-5, -5, -6])
+        note, = build_staff(staves[2], [], [], 'G', 2, 24, [[[cues[2][0]]]])[0]
+        self.assertEqual((note['midi'], note['accidental']), (60, 'natural'))
+        self.assertEqual(small_isons(layers, heads, {2: [226]}), (heads, {}))
+        ink[staves[0]['rows'][4]:staves[1]['rows'][0]] = 0
+        self.assertEqual(small_isons(layers, heads, {}), (heads, {}))
+
     def test_the_melody_and_ison_start_together(self):
         melody, cues = stemless_isons(self.staves, self.heads, {})
         self.assertEqual([[m['x'] for m in row] for row in cues.values()], [[70, 350], [70]])
