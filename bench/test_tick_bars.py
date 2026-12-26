@@ -36,6 +36,23 @@ class TickBarsTest(unittest.TestCase):
             self.layers[name][235, 357] = 0
         self.assertEqual(bar_lines(self.layers, []), {0: [217.5], 1: [217.5]})
 
+    def test_short_strokes_with_rough_edges_on_both_sides(self):
+        for i, staff in enumerate(self.layers['staves']):
+            top = staff['rows'][0]
+            for name in ('ink', 'bare'):
+                mask = self.layers[name]
+                for start in (170, 270, 390):
+                    x = start + 4 * i
+                    mask[top:top + 41, x:x + 3] = 1
+                    mask[top:top + 19, x - 1] = 1
+                    mask[top + 17:top + 30, x + 3] = 1
+                # The outer columns of a tilted stroke can have small gaps.
+                mask[top:top + 3, 270 + 4 * i] = 0
+                mask[top + 37:top + 41, 272 + 4 * i] = 0
+                # Reject a stroke with no continuous column.
+                mask[top + 18, 390 + 4 * i:393 + 4 * i] = 0
+        self.assertEqual(bar_lines(self.layers, []), {0: [171, 271], 1: [175, 275]})
+
     def test_paired_strokes_to_the_middle_line(self):
         for i in (0, 1):
             self.short(i, 217 + i)

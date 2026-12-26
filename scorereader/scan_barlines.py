@@ -23,21 +23,31 @@ def add_ticks(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> 
         # Staff removal leaves the stroke that crosses the top line.
         _, _, boxes, _ = cv2.connectedComponentsWithStats(bare[y0:y1].astype(np.uint8))
         for a, b, w, h, area in boxes[1:]:
-            if w > 0.2 * space or area < 0.7 * w * h:
+            if w > 0.25 * space or area < 0.7 * w * h:
                 continue
             start = y0 + b - top
             if 0.8 * space <= h <= 1.2 * space and abs(start + (h - 1) / 2) < 0.13 * space:
+                if w > 0.2 * space:
+                    continue
                 style = 'tick_barlines'
             # Staff removal can erase the ends of a thick stroke at both staff lines.
             elif (-0.12 * space < start < 0.24 * space
                   and 1.76 * space < start + h - 1 < 2.12 * space):
-                if area < 0.85 * w * h:
-                    # Ignore one rough edge if at least two columns span the full stroke.
-                    solid = bare[y0 + b:y0 + b + h, a:a + w].all(axis=0)
-                    if w < 3 or solid.sum() != w - 1 or (solid[0] and solid[-1]):
+                if area < 0.85 * w * h or w > 0.2 * space:
+                    # Check the core of a short stroke before removing rough edges.
+                    fill = bare[y0 + b:y0 + b + h, a:a + w].astype(bool).sum(axis=0)
+                    solid = fill == h
+                    if w >= 3 and solid.sum() == w - 1 and not (solid[0] and solid[-1]):
+                        a += int(not solid[0])
+                        w -= 1
+                    elif (w >= 5 and not solid[0] and not solid[-1] and solid[1:-1].any()
+                          and fill[1:-1].min() >= 0.85 * h):
+                        a += 1
+                        w -= 2
+                    else:
                         continue
-                    a += int(not solid[0])
-                    w -= 1
+                    if w > 0.2 * space:
+                        continue
                 style = 'short_barlines'
             else:
                 continue
@@ -50,7 +60,8 @@ def add_ticks(layers: dict, heads: list[dict], bars: dict[int, list[float]]) -> 
     for (_, style), group in groups.items():
         for i, x in group:
             space = staves[i]['space']
-            if (any(j != i and abs(x - other) <= 0.2 * space for j, other in group)
+            tolerance = 0.22 if style == 'short_barlines' else 0.2
+            if (any(j != i and abs(x - other) <= tolerance * space for j, other in group)
                     and all(abs(x - edge) >= 0.9 * space for edge in bars[i])):
                 bars[i].append(x)
                 staves[i][style].append(x)
