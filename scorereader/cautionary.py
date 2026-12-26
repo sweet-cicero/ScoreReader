@@ -86,3 +86,80 @@ def recover(layers: dict, heads: list[dict]) -> None:
                    for a, b in ((0, 17), (17, 32), (32, 49))):
                 note.update(sign=sign, parentheses=True)
                 break
+
+
+def _editorial_candidates(ink, staff):
+    """Find parenthesized signs in the margins above and below a staff."""
+    space = staff['space']
+    if not np.isfinite(space) or space < 8:
+        return
+    x0 = max(0, round(staff.get('x0', 0) - space))
+    x1 = min(ink.shape[1], round(staff.get('x1', ink.shape[1]) + space))
+    for side, row in ((-1, staff['rows'][0]), (1, staff['rows'][4])):
+        y0 = max(0, round(row - (6.8 if side < 0 else 0.85) * space))
+        y1 = min(ink.shape[0], round(row + (0.85 if side < 0 else 6.8) * space))
+        strip = ink[y0:y1, x0:x1]
+        if min(strip.shape) < 3 * space:
+            continue
+        for size in (13, 16, 19):
+            scale = size / space
+            norm = cv2.resize(strip, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+            for sign, mask in _SYMBOLS.items():
+                h, w = mask.shape
+                if norm.shape[0] < h or norm.shape[1] < w:
+                    continue
+                scores = cv2.matchTemplate(norm, mask, cv2.TM_CCOEFF_NORMED)
+                if scores.max() < 0.55:
+                    continue
+                peaks = cv2.dilate(scores, np.ones((13, 13), np.uint8))
+                for y, x in zip(*np.where((scores >= 0.55) & (scores == peaks))):
+                    cy = y0 + (y + h / 2) / scale
+                    if not 0.85 <= (cy - row) * side / space <= 5:
+                        continue
+                    sample = norm[y:y + h, x:x + w]
+                    # All three accidentals have an upper shaft. A piano sign has a descender.
+                    if np.count_nonzero(sample[:12, 17:23].any(axis=1)) < 9:
+                        continue
+                    if sign != -1 and np.count_nonzero(sample[-12:, 26:31].any(axis=1)) < 9:
+                        continue
+                    covered = cv2.bitwise_and(sample, mask)
+                    if all(cv2.countNonZero(covered[:, a:b]) >= 0.45 * cv2.countNonZero(mask[:, a:b])
+                           for a, b in ((0, 17), (17, 32), (32, 49))):
+                        cx = x0 + (x + w / 2) / scale
+                        yield float(scores[y, x]), float(cx), float(cy), sign
+
+
+def editorial(layers: dict, note_pairs: list[tuple[dict, dict]]) -> None:
+    """Attach an optional accidental to the nearest chord note. Keep the written pitch."""
+    staves = layers['staves']
+    candidates = []
+    for index in {note['staff'] for _, note in note_pairs if not note.get('ison')}:
+        candidates.extend(_editorial_candidates(layers['bare'], staves[index]))
+    seen = []
+    for _, x, y, sign in sorted(candidates, reverse=True):
+        choices = []
+        for event, note in note_pairs:
+            if note.get('ison'):
+                continue
+            staff = staves[note['staff']]
+            space = staff['space']
+            if not np.isfinite(space) or space < 8:
+                continue
+            dx = abs(note['x'] - x) / space
+            offset = (staff['rows'][2] - y) / space
+            distance = abs(offset - note['place'] / 2)
+            if dx > 0.75 or not 2.85 <= abs(offset) <= 7 or not 1.5 <= distance <= 7.5:
+                continue
+            side = 'above' if offset > 0 else 'below'
+            rank = (abs(offset), round(dx, 2), distance, note['voice'] != (1 if offset > 0 else 2))
+            choices.append((rank, event, note, side, space))
+        if not choices:
+            continue
+        _, event, note, side, space = min(choices, key=lambda c: c[0])
+        # Two staff margins or template sizes can give the same sign.
+        if any(max(abs(x - u), abs(y - v)) <= 0.6 * space for u, v in seen):
+            continue
+        seen.append((x, y))
+        item = dict(mark={-1: 'flat', 0: 'natural', 1: 'sharp'}[sign], placement=side, parentheses=True, x=x, y=y)
+        event.setdefault('accidental_marks', []).append(item)
+        note['accidental_marks'] = event['accidental_marks']

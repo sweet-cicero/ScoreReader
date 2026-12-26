@@ -1206,6 +1206,61 @@ def _parentheses(ink, x, y, width):
         cv2.polylines(ink, [np.int32(points)], False, 1, 2)
 
 
+@pytest.mark.parametrize('sign,side', [('flat', 'above'), ('natural', 'below'), ('sharp', 'above')])
+def test_editorial_accidental_keeps_the_written_pitch(sign, side):
+    from scorereader import cautionary
+
+    layers = _scene()
+    layers['staves'][0].update(rows=[96, 112, 128, 144, 160], space=16)
+    ink = layers['bare']
+    upper = dict(staff=0, x=200, place=0, voice=1, step='B', octave=4, alter=0, midi=71)
+    lower = dict(upper, place=-2, voice=2, step='G', midi=67)
+    other = dict(upper, x=233)
+    pairs = [(dict(n), n) for n in (upper, lower, other)]
+    y = 64 if side == 'above' else 192
+    if sign == 'flat':
+        cv2.line(ink, (195, y - 21), (195, y + 10), 1, 2)
+        path = [(195, y - 4), (199, y - 7), (204, y - 6), (205, y), (202, y + 5), (195, y + 10)]
+        cv2.polylines(ink, [np.int32(path)], False, 1, 3)
+    elif sign == 'natural':
+        cv2.line(ink, (196, y - 20), (196, y + 7), 1, 2)
+        cv2.line(ink, (204, y - 7), (204, y + 20), 1, 2)
+        for dy in (-6, 7):
+            cv2.line(ink, (196, y + dy), (204, y + dy - 2), 1, 3)
+    else:
+        for direction in (-1, 1):
+            x = 200 + 4 * direction
+            cv2.line(ink, (x, y - 19), (x, y + 19), 1, 2)
+            cv2.line(ink, (191, y + 2 + 6 * direction), (209, y - 2 + 6 * direction), 1, 3)
+    cautionary.editorial(layers, pairs)
+    assert all('accidental_marks' not in note for _, note in pairs)
+    _parentheses(ink, 200, y, 16 if sign == 'flat' else 20)
+    cautionary.editorial(layers, pairs)
+    for event, note in pairs:
+        assert event == note
+        assert note['alter'] == 0 and note['midi'] == (67 if note is lower else 71)
+        if note is (upper if side == 'above' else lower):
+            mark, = note['accidental_marks']
+            assert mark['mark'] == sign and mark['placement'] == side and mark['parentheses']
+            assert abs(mark['x'] - 200) < 2 and abs(mark['y'] - y) < 2
+        else:
+            assert 'accidental_marks' not in note
+
+
+def test_parenthesized_piano_is_not_an_editorial_flat():
+    from scorereader import cautionary
+
+    layers = _scene()
+    layers['staves'][0].update(rows=[96, 112, 128, 144, 160], space=16)
+    ink = layers['bare']
+    _parentheses(ink, 200, 64, 16)
+    cv2.line(ink, (195, 57), (195, 84), 1, 2)
+    cv2.ellipse(ink, (200, 64), (5, 7), 0, 0, 360, 1, 3)
+    note = dict(staff=0, x=200, place=0, voice=1)
+    cautionary.editorial(layers, [(dict(note), note)])
+    assert 'accidental_marks' not in note
+
+
 def test_parentheses_around_a_known_sharp():
     from scorereader import cautionary
 
