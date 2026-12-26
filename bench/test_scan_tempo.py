@@ -289,6 +289,23 @@ class TempoTest(unittest.TestCase):
             ink[:, 35:47] = 0
             self.assertFalse(list(changes(ink, [staff], read_words=True)))
 
+    def test_tempo_capital_touches_a_dynamic_below_the_word(self):
+        ink = np.zeros((280, 360), np.uint8)
+        staff = dict(x0=10, x1=345, rows=[180, 200, 220, 240, 260])
+        ink[80:116, 155:175] = 1
+        ink[108:115, 121:156] = 1
+        ink[115:178, 116:124] = 1
+        for x in (179, 199, 219, 239, 259):
+            ink[90:116, x:x + 16] = 1
+        dynamic = dict(mark='mf', x=125, y=143)
+        with patch('scorereader.ocr._line', return_value=[('Slower', 0, 108, 92)]):
+            mark, = changes(ink, [staff], [dynamic], read_words=True)
+            self.assertEqual((mark['mark'], mark['staff']), ('slower', 0))
+            self.assertLessEqual(mark['box'][0], 155)
+            self.assertEqual(mark['box'][3], 116)
+            self.assertFalse(list(changes(ink, [staff], read_words=True)))
+            self.assertFalse(list(changes(ink, [staff], [dict(dynamic, x=15)], read_words=True)))
+
     def test_rit_at_the_staff_line(self):
         ink = np.zeros((140, 220), np.uint8)
         staff = dict(x0=10, x1=210, rows=[90, 110, 130, 150, 170])

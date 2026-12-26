@@ -374,7 +374,7 @@ def _above_clef(strip, parts, space):
     return None
 
 
-def _clef_tempo(strip, box, left, top, staff, space):
+def _tempo_word(strip, box, left, top, staff, space):
     from .expression import _TEMPOS, normalize
     from .ocr import _line
 
@@ -392,6 +392,43 @@ def _clef_tempo(strip, box, left, top, staff, space):
         return dict(mark=mark, text=text, staff=staff, target_x=left + x + space,
                     x=left + (x + a) / 2, y=top + (y + b) / 2, box=[left + x, top + y, left + a, top + b])
     return None
+
+
+def _tempo_above_dynamic(ink, staff, space, edge, index, dynamics):
+    """Separate a capital letter from a dynamic that touches its lower left corner."""
+    from .dynamics import LEVELS
+
+    for mark in dynamics:
+        if mark['mark'] not in LEVELS or not 0.5 < (edge - mark['y']) / space < 4:
+            continue
+        if not staff['x0'] <= mark['x'] <= staff['x1']:
+            continue
+        left = max(0, round(mark['x'] - 3 * space))
+        top = max(0, round(mark['y'] - 5 * space))
+        strip = ink[top:edge, left:round(mark['x'] + 14 * space)]
+        if not strip.size:
+            continue
+        parts = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
+        for x, y, w, h, _ in parts:
+            if not (x <= mark['x'] - left < x + w and y < mark['y'] - top < y + h
+                    and 2.4 * space < h < 6.8 * space and 1.4 * space < w < 5.5 * space):
+                continue
+            # Read the baseline from the separate letters on the right.
+            letters = sorted((a, b, c, d) for a, b, c, d, _ in parts
+                             if a >= x + w - 0.15 * space and 0.25 * space < c < 2.1 * space
+                             and 0.7 * space < d < 2.1 * space and abs(b - y) < 0.85 * space)
+            run = []
+            end = x + w
+            for a, b, c, d in letters:
+                if a - end > 0.6 * space or (run and abs(b + d - run[0]) > 0.3 * space):
+                    break
+                run.append(b + d)
+                end = a + c
+            if len(run) < 4 or not 1.1 * space < max(run) - y < 2.2 * space:
+                continue
+            start = max(x, round(letters[0][0] - 1.35 * space))
+            if tempo := _tempo_word(strip, (start, y, end, max(run)), left, top, index, space):
+                yield tempo
 
 
 def _script_rit(strip, parts, space, left, top, staff):
@@ -643,9 +680,11 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None
         if not strip.size:
             continue
         parts = cv2.connectedComponentsWithStats(strip)[2][1:].tolist()
-        if read_words and (box := _above_clef(strip, parts, space)):
-            if tempo := _clef_tempo(strip, box, left, top, i, space):
-                yield tempo
+        if read_words:
+            if box := _above_clef(strip, parts, space):
+                if tempo := _tempo_word(strip, box, left, top, i, space):
+                    yield tempo
+            yield from _tempo_above_dynamic(ink, staff, space, edge, i, dynamics)
         yield from _italic_rit(strip, parts, space, left, top, i)
         if staff.get('thick', 0) >= 0.15 * space:
             yield from _script_rit(strip, parts, space, left, top, i)
