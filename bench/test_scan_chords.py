@@ -16,6 +16,23 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_paired_dots_after_the_last_half_notes_with_two_stems(self):
+        for case in ('both', 'one dot', 'quarter', 'offset', 'another note'):
+            with self.subTest(case=case):
+                bare = np.zeros((410, 450), np.uint8)
+                upper = dict(_head(310, -4), tails={'up': 0, 'down': 0})
+                lower = dict(_head(312, 1), staff=1, cy=298, tails={'up': 0, 'down': 0})
+                bare[130:136, 342:351] = 1
+                if case != 'one dot':
+                    bare[292:300, 341:345] = 1
+                if case == 'quarter':
+                    lower['hollow'] = False
+                if case == 'offset':
+                    lower['cx'] -= 30
+                row = [_head(283, 0), upper] if case == 'another note' else [upper]
+                scan_chords._final_dots(bare, 20, row, [lower], [252])
+                self.assertEqual((upper['dot'], lower['dot']), (case == 'both', case == 'both'))
+
     def test_dotted_half_below_a_displaced_quarter_between_unisons(self):
         staff = dict(rows=[60, 80, 100, 120, 140], space=20, x0=0, x1=460)
         for case in ('pair', 'no dot', 'eighth', 'no final unison', 'other bar'):

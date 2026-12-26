@@ -757,6 +757,39 @@ def _paired_breves(layers, heads, bars):
                 previous = x
 
 
+def _final_dots(bare, space, top, bottom, edges):
+    """Confirm two augmentation dots before timing an instruction at the final release."""
+    if bare is None or not top or not bottom or space < 12:
+        return
+    pair = [max(row, key=lambda n: n['cx']) for row in (top, bottom)]
+    if (abs(pair[0]['cx'] - pair[1]['cx']) > 0.5 * space or all(n.get('dot') for n in pair)
+            or any(not n['hollow'] or n.get('tails') != {'up': 0, 'down': 0} for n in pair)):
+        return
+    start = max((x for x in edges if x < pair[0]['cx'] - space), default=None)
+    if start is None or any(sum(n['cx'] > start for n in row) != 1 for row in (top, bottom)):
+        return
+    dots = []
+    for note in pair:
+        x, y = note['cx'], note['cy']
+        left, upper = round(x + 0.8 * space), max(0, round(y - 1.1 * space))
+        crop = bare[upper:round(y + 0.65 * space), left:round(x + 2.5 * space)]
+        if not crop.size:
+            return
+        pieces = cv2.connectedComponentsWithStats(crop)[2][1:]
+        # A narrow pen stroke can make one of the dots tall and the other wide.
+        found = [left + a + w / 2 for a, b, w, h, area in pieces
+                 if 0.16 * space <= min(w, h) <= max(w, h) <= 0.5 * space
+                 and area > 0.6 * w * h and 0.045 * space ** 2 < area < 0.18 * space ** 2
+                 and 1.1 * space < left + a + w / 2 - x < 2.1 * space
+                 and -0.7 * space < upper + b + h / 2 - y < 0.25 * space]
+        if len(found) != 1:
+            return
+        dots.append(found[0])
+    if abs(dots[0] - dots[1]) <= 0.55 * space:
+        for note in pair:
+            note.update(dot=True, dot_sure=True)
+
+
 def _dotted_pairs(bare, space, top, bottom):
     """Read the common dotted rhythm of two pairs when the last flag touches the head."""
     if (bare is None or len(top) != 6 or len(bottom) != 6
@@ -900,6 +933,7 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                     _halves_above_quarters([h for h in row if left < h['cx'] < right], staff['space'])
             if size == 2 and staff.get('number') == 0:
                 peer = [n for n in heads if n['staff'] == i + 1]
+                _final_dots(layers.get('bare'), staff['space'], row, peer, bars.get(i, ()))
                 heads.extend(_reciting_chord(layers['ink'], staff, i, row, peer, bars.get(i, ())))
                 for left, right in pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
                     group = [h for h in row if left < h['cx'] < right]
