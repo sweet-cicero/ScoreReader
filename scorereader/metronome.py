@@ -725,7 +725,12 @@ def scan(layers: dict, staves: list[dict], words: list[dict] | None = None) -> l
         # A light green equals sign can disappear from the binary image of the heading.
         top = round((staves[0].get('rows') or staves[0]['lines'])[0])
         if top > 0:
-            heading = (layers['grey'][:top] < 160).astype('uint8')
-            rects = cv2.connectedComponentsWithStats(heading)[2][1:]
-            marks.extend(_scan_equations(heading, space, rects, staves[:1], digit_ink=ink))
+            for threshold in (160, 85):
+                # A lower threshold can separate the bars of a blurred equals sign.
+                heading = (layers['grey'][:top] < threshold).astype('uint8')
+                rects = cv2.connectedComponentsWithStats(heading)[2][1:]
+                beats = _scan_equations(heading, space, rects, staves[:1], digit_ink=ink)
+                if beats:
+                    marks.extend(beats)
+                    break
     return _paired_beats(marks)

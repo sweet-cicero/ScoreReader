@@ -469,6 +469,29 @@ class MetronomeTest(unittest.TestCase):
             mark, = scan()
             self.assertEqual(mark['text'], '♩ = 150')
 
+    def test_dark_strokes_separate_a_blurred_equals_sign(self):
+        import numpy as np
+
+        grey = np.full((170, 280), 255, np.uint8)
+        grey[24:60, 41:43] = 32
+        grey[50:60, 33:43] = 32
+        grey[49:57, 50:63] = 116
+        grey[49:51, 50:63] = 32
+        grey[55:57, 50:63] = 32
+        for x in (70, 86, 102):
+            grey[36:60, x:x + 13] = 32
+        staff = dict(x0=10, x1=250, rows=[80, 100, 120, 140, 160])
+
+        def scan():
+            ink = (grey < 160).astype(np.uint8)
+            return metronome.scan(dict(ink=ink, grey=grey, space=20), [staff])
+
+        with patch('scorereader.ocr._line', return_value=[('126', 2, 60, 93)]):
+            mark, = scan()
+            self.assertEqual(mark['text'], '♩ = 126')
+            grey[55:57, 50:63] = 116
+            self.assertEqual(scan(), [])
+
     def test_joined_digits(self):
         import numpy as np
 
