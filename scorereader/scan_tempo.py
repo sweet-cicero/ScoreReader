@@ -355,11 +355,13 @@ def _above_clef(strip, parts, space):
     edge = strip.shape[0]
     letters = sorted((x, y, w, h) for x, y, w, h, _ in parts if x < 18 * space
                      and 0.25 * space < w < 1.4 * space and 0.55 * space < h < 1.8 * space
-                     and 0.48 * space < edge - y - h < 2.4 * space)
+                     and edge - y - h < 2.4 * space)
     for i, (x, y, w, h) in enumerate(letters):
         if x > 7 * space:
             break
-        if not any(0 < x - a - k < space and b + j == edge and b < y + h
+        # When the word touches the staff line, require a gap between the clef and the first letter.
+        gap = 0.5 * space if edge - y - h <= 0.48 * space else 0
+        if not any(gap < x - a - k < space and b + j == edge and b < y + h
                    for a, b, k, j, _ in parts):
             continue
         run = letters[i:i + 1]
