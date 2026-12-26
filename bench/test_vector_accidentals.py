@@ -348,6 +348,19 @@ class VectorAccidentalsTest(unittest.TestCase):
         self.assertEqual(sorted((n['accidental'], n['accidental_x']) for n in result['notes']),
                          [('flat', 90), ('flat', 96)])
 
+    def test_two_stems_on_offset_copies_of_a_signed_unison(self):
+        for kind in ('head black', 'head half'):
+            with self.subTest(kind=kind):
+                result = _page([
+                    _sign('head black', 70, 110), _sign('sharp', 105, 115, 4),
+                    _sign(kind, 111, 115), _sign(kind, 111.7, 115),
+                ], [dict(x=111.35, top=115, bottom=131.5), dict(x=117.35, top=98, bottom=115)])
+                signed = [(n['voice'], n['step'], n['alter']) for n in result['notes'] if n.get('accidental')]
+                self.assertEqual(signed, [(1, 'G', 1), (2, 'G', 1)])
+                self.assertEqual(result['musicxml'].count('<accidental>sharp</accidental>'), 2)
+                self.assertEqual(to_abc(result['parts']).count('^G'), 2)
+                self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
     def test_distinct_pitches_on_overlapping_heads(self):
         result = _page([
             _sign('head black', 100, 112.5), _sign('flat', 94, 112.5, 4, paired_head=100, paired_order=4),

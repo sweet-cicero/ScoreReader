@@ -3559,6 +3559,27 @@ def _unique_heads(heads, signs=()):
     return unique
 
 
+def _shared_stem_heads(column: list[dict]) -> None:
+    """Keep one note in each voice if two copies of a head use the same two stems."""
+    if len(column) != 4 or any(e.get('rest') for e in column):
+        return
+    heads = {id(e['head']): e['head'] for e in column}
+    if len(heads) != 2:
+        return
+    first, second = sorted(heads.values(), key=lambda h: h['cx'])
+    if (abs(first['cx'] - second['cx']) > 0.21 * first['gap']
+            or {s['direction'] for s in first['stems']} != {'up', 'down'}
+            or any(first.get(k) != second.get(k) for k in (
+                'cy', 'small', 'place', 'hollow', 'whole', 'stems', 'tails', 'dot', 'sign', 'local_signs'))):
+        return
+    pairs = [[e for e in column if e['head'] is h] for h in (first, second)]
+    if any({e['voice'] for e in pair} != {1, 2} for pair in pairs):
+        return
+    if sorted((e['voice'], e['length']) for e in pairs[0]) != sorted((e['voice'], e['length']) for e in pairs[1]):
+        return
+    column[:] = pairs[1] if second.get('lyrics_all') and not first.get('lyrics_all') else pairs[0]
+
+
 def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
@@ -4228,6 +4249,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if width > 1 and index in printed_rests:
                 for column_bar in plan:
                     _rest_during_hold(column_bar, printed_rests[index], gap)
+            # Identify the ison and the vocal parts before removing a second copy of the same unison.
+            for measure in plan:
+                for column in measure:
+                    _shared_stem_heads(column)
             melody = build_staff(staff, [], bars[index], clef, keys[index], gap, plan, measure_keys=measure_keys)
             opening = []
             if len(sys_st) > 1 and melody and melody[0]:
