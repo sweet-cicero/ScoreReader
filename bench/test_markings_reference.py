@@ -229,6 +229,13 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page([first, dict(last, font='Small')])['marks'], [])
         self.assertEqual(_page([first])['marks'], [])
 
+    def test_singer_on_the_last_pass(self):
+        heading = _run('Helvetica-Oblique', 'THIRD TIME (Clergy):', x=20, size=11)
+        lyric = _run('Helvetica', ' Some words', x=124, size=11)
+        mark, = _page([heading, lyric])['marks']
+        self.assertEqual((mark['mark'], mark['text']), ('repeat', 'THIRD TIME (Clergy):'))
+        self.assertEqual(_page([_run('Times', 'THIRD TIME (Title):')])['marks'], [])
+
     def test_complete_return_and_destination(self):
         for text in ('Repeat the first Idiomelon on page 6, then continue with the following.',
                      'Repeat the previous Sticheron, and then continue with the following:',

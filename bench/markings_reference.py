@@ -766,7 +766,8 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         if not _in_sentence(x0, x1, y, size, font, spans):
             yield dict(_entry('repeat', (x0 + x1) / 2, y - size * .33, size), text=count)
         return
-    if _PART_PASSES.fullmatch(' '.join(count.split())):
+    if (_PART_PASSES.fullmatch(' '.join(count.split()))
+            or re.fullmatch(r'third time \((?:clergy|choir|cantor|people)\):', cue)):
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]
         yield dict(_entry('repeat', (x0 + x1) / 2, y - size * 0.33, size), text=' '.join(count.split()))

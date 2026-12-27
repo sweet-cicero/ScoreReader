@@ -800,6 +800,20 @@ class ExpressionTest(unittest.TestCase):
             low = [dict(w, top=156, bottom=170) for w in words]
             self.assertEqual(expression.vector(low, [staff]), [])
 
+    def test_singer_for_a_third_pass_after_a_repeat_bar(self):
+        staff = dict(_STAVES[0], repeat_edges=[(495, 'repeat_backward')])
+        count = _word('(TWICE)', 428, 165, 60)
+        heading = [_word(t, 20 + 41 * i, 214, 38) for i, t in enumerate(['THIRD', 'TIME', '(Clergy):'])]
+        lyrics = [_word('Some', 158, 214), _word('words', 180, 214)]
+        words = [count] + heading + lyrics
+        first, last = expression.vector(words, [staff])
+        self.assertEqual([first['text'], last['text']], ['(TWICE)', 'THIRD TIME (Clergy):'])
+        self.assertEqual((last['mark'], last['staff'], last['target_x']), ('repeat', 0, 500))
+        self.assertEqual(expression.without_markings(words, [first, last]), lyrics)
+        self.assertEqual(expression.normalize(last['text'], direction=True), 'repeat')
+        self.assertFalse(expression.vector(heading + lyrics, _STAVES))
+        self.assertIsNone(expression.normalize('THIRD TIME (Title):', direction=True))
+
     def test_repeat_then_continue_after_the_previous_staff(self):
         staves = [_STAVES[0], dict(_STAVES[0], lines=[320, 330, 340, 350, 360])]
         for text in ('Repeat the first Idiomelon on page 6, then continue with the following.',

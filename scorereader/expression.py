@@ -40,6 +40,7 @@ _ENDING_STARTS = {
     'third', 'typical',
 }
 _COUNT_WORDS = {'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'}
+_PASS_SINGER = re.compile(r'third time \((?:clergy|choir|people|cantor)\):', re.I)
 _PASS_CONDITION = re.compile(
     r'(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times \((?:within|during) [\w .,-]+\)'
     r'|\*(?: )?repeat (?:v\.|verse) [1-9]\d{0,2} while [\w .’,-]+'
@@ -277,8 +278,9 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
-                      or _PASS_CONDITION.fullmatch(text) or _NAMED_SECTION.fullmatch(text)
-                      or _SUNG_SEQUENCE.fullmatch(text) or _REPEAT_AND_CONTINUE.fullmatch(text)
+                      or _PASS_CONDITION.fullmatch(text) or _PASS_SINGER.fullmatch(text)
+                      or _NAMED_SECTION.fullmatch(text) or _SUNG_SEQUENCE.fullmatch(text)
+                      or _REPEAT_AND_CONTINUE.fullmatch(text)
                       or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
@@ -1090,6 +1092,24 @@ def _pass_condition(row: list[dict], staves: list[dict]) -> dict | None:
             and row[1]['x0'] - row[0]['x1'] > 2 * (row[0]['bottom'] - row[0]['top'])):
         row = row[1:]
     first = row[0]
+    if _key(first['text']) == 'third' and len(row) >= 3:
+        # The singer label ends at the colon. Keep the following words in the lyrics.
+        text = ' '.join(w['text'] for w in row[:3])
+        if _PASS_SINGER.fullmatch(text):
+            for i in reversed(range(len(staves))):
+                staff = staves[i]
+                if 'lines' not in staff:
+                    continue
+                lines = staff['lines']
+                space = (lines[4] - lines[0]) / 4
+                y = (first['top'] + first['bottom']) / 2
+                if (3 * space < y - lines[4] < 12 * space and abs(first['x0'] - staff['x0']) < 3 * space
+                        and any(kind == 'repeat_backward' and abs(staff['x1'] - x) < 3 * space
+                                for x, kind in staff.get('repeat_edges', ()))):
+                    box = [first['x0'], first['top'], row[2]['x1'], row[2]['bottom']]
+                    return dict(mark='repeat', text=text, x=(box[0] + box[2]) / 2, y=y,
+                                box=box, staff=i, target_x=staff['x1'], after_note=True)
+            return None
     if _key(first['text']) not in _COUNT_WORDS | {'last', 'final'} and not first['text'].startswith('*'):
         return None
     words = [first]
