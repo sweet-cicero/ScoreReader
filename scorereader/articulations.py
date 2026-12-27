@@ -1091,6 +1091,12 @@ def _staccato_shape(sw: float, sh: float, count: int, fill: float) -> bool:
             and count >= 6 and 0.58 <= fill <= 0.94)
 
 
+def _tall_dot(sw: float, sh: float, count: int, fill: float) -> bool:
+    """Check the oval at the tip of a false center stem."""
+    return (0.36 <= sw <= 0.55 and 0.54 <= sh <= 0.7 and 0.65 <= sw / sh <= 0.88
+            and count >= 30 and 0.58 <= fill <= 0.88)
+
+
 def _detached_dot(bare: np.ndarray, head: dict, space: float) -> bool:
     """Check for a separate dot at the tip of a short stroke over the center of a note."""
     tip = next(s for s in head['stems'] if s['direction'] == 'up').get('end')
@@ -1102,7 +1108,8 @@ def _detached_dot(bare: np.ndarray, head: dict, space: float) -> bool:
         return False
     for x, y, w, h, area in cv2.connectedComponentsWithStats(crop)[2][1:].tolist():
         if (abs(left + x + w / 2 - head['cx']) < 0.24 * space and abs(top + y - tip) < 0.15 * space
-                and y + h < len(crop) and _staccato_shape(w / space, h / space, area, area / (w * h))):
+                and y + h < len(crop) and (_staccato_shape(w / space, h / space, area, area / (w * h))
+                                          or _tall_dot(w / space, h / space, area, area / (w * h)))):
             return True
     return False
 
@@ -1117,13 +1124,13 @@ def without_dot_stems(heads: list[dict], staves: list[dict], width: int, bare: n
             continue
         space = staff['space']
         row = sorted((h for h in heads if h['staff'] == index), key=lambda h: h['cx'])
-        if len(row) < 4 or any(h.get('hollow') or h.get('dot') or any(h['tails'].values()) for h in row):
+        if len(row) < 3 or any(h.get('hollow') or h.get('dot') or any(h['tails'].values()) for h in row):
             continue
         dots = [h for h in row if _center_stem(h, space)]
         if not dots or len(dots) != sum(len(h['stems']) == 2 for h in row):
             continue
         # A single dot needs a visible gap above the head and a consistent row of downward stems.
-        if width < 4 or len(dots) == 1:
+        if width < 4 or len(row) == 3 or len(dots) == 1:
             if (bare is None or any(not any(s['direction'] == 'down' for s in h['stems']) for h in row)
                     or not all(_detached_dot(bare, h, space) for h in dots)):
                 continue
@@ -1459,7 +1466,10 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     if sh > 0.2 or sw > 1.25 or (labels[y:y + h, x:x + w] == k).mean(axis=1).max() < 0.95:
                         continue
                 mark = 'tenuto'
-            elif _staccato_shape(sw, sh, count, fill):
+            elif (_staccato_shape(sw, sh, count, fill)
+                  or (_tall_dot(sw, sh, count, fill) and any(
+                      h.get('staccato_stem') and abs(h['cx'] - cx) < 0.24 * sp and 0 < h['cy'] - cy < 2 * sp
+                      for h in own))):
                 mark = 'staccato'
             else:
                 continue

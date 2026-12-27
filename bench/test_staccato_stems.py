@@ -42,6 +42,23 @@ class StaccatoStemTest(unittest.TestCase):
         self.row[2]['stems'][0]['direction'] = 'up'
         self.assertEqual(count(ink), 2)
 
+    def test_tall_staccato_dot_on_a_three_note_melody(self):
+        ink = np.zeros((240, 380), np.uint8)
+        row = self.row[:3]
+        for note in row:
+            cv2.ellipse(ink, (note['cx'], 140), (13, 10), -20, 0, 360, 1, -1)
+        cv2.ellipse(ink, (140, 120), (4, 6), 0, 0, 360, 1, -1)
+        row[1]['stems'][1]['end'] = 114
+        connected = ink.copy()
+        cv2.line(connected, (140, 120), (140, 140), 1, 2)
+        for bare in (None, connected, np.zeros_like(ink)):
+            kept = without_dot_stems(copy.deepcopy(row), [self.staff], 4, bare)
+            self.assertEqual(len(kept[1]['stems']), 2)
+        notes = without_dot_stems(row, [self.staff], 1, ink)
+        self.assertEqual([len(note['stems']) for note in notes], [1, 1, 1])
+        marks = detect(dict(bare=ink), [dict(self.staff, x0=5, x1=370)], notes)
+        self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 140)])
+
     def test_keep_one_voice(self):
         fragment = dict(staff=0, cx=49, cy=172, from_handdet=True, local_ink_w=0.25, tails={'down': 0},
                         stems=[dict(direction='down', x=48, end=204, handdet_stem=True)])
