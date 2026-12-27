@@ -238,7 +238,51 @@ def _sideways_photo(grey: np.ndarray) -> tuple[np.ndarray, list[dict]]:
     return grey, []
 
 
-def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] | None = None) -> dict | None:
+def _map_pdf_instructions(page, ready: dict) -> None:
+    """Move a printed instruction with its system when the reader levels the staff."""
+    from .expression import printed_instructions, vector
+
+    words = printed_instructions(page)
+    if not words or page.width <= 0 or page.height <= 0:
+        return
+    height, width = ready['grey'].shape
+    sx, sy = width / float(page.width), height / float(page.height)
+    for word in words:
+        left, right = word['x0'] * sx, word['x1'] * sx
+        top, bottom = word['top'] * sy, word['bottom'] * sy
+        x = (left + right) / 2
+        for place in ready['places']:
+            staff = ready['staves'][place['staves'][0]]
+            if not staff['left'] <= x <= staff['right']:
+                continue
+            # The heading lies above the top line. Its vertical shift equals that of the line at x.
+            dx = place['x'][0][0] - staff['left']
+            dy = place['lines'][0][0] - line_y(staff['lines'][0], x)
+            box = dict(word, x0=left + dx, x1=right + dx, top=top + dy, bottom=bottom + dy)
+            start, end = place['x'][0]
+            system = dict(lines=place['lines'][0], x0=start, x1=end)
+            if marks := vector([box], [system]):
+                place.setdefault('system_directions', []).extend(marks)
+                break
+
+
+def _pdf_instructions(source: Path, page: int, ready: dict) -> None:
+    """Read printed text annotations that remain above a scanned score."""
+    import logging
+    import pdfplumber
+
+    logging.getLogger('pdfminer').setLevel(logging.ERROR)
+    try:
+        with pdfplumber.open(str(source), pages=[page]) as pdf:
+            if pdf.pages:
+                _map_pdf_instructions(pdf.pages[0], ready)
+    except Exception:
+        # A PDF can render as an image even if the annotation reader cannot open it.
+        logging.getLogger(__name__).debug('Cannot read PDF instructions on page %s.', page, exc_info=True)
+
+
+def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] | None = None,
+            *, drawing: str = 'auto') -> dict | None:
     """The first steps on the image of a page: {'grey', 'stem' (a name for its files), 'staves', 'systems', 'clean',
     'places'}; None when the file cannot be opened. A page with no staff has no 'clean'."""
     original, stem = load(source, page, page_sizes=page_sizes)
@@ -255,6 +299,8 @@ def prepare(source: Path, page: int, page_sizes: dict[int, tuple[float, float]] 
         systems = find_systems(grey, staves)
         ready['staves'], ready['systems'] = lost_staves(grey, staves, systems)
         ready['clean'], ready['places'] = clean_page(grey, ready['staves'], ready['systems'])
+        if drawing == 'auto' and source.suffix.lower() == '.pdf' and source.is_file():
+            _pdf_instructions(source, page, ready)
     if not ready['staves']:
         # The Byzantine reader flattens the paper for its own staff check.
         # A second pass can turn a decorative border into a false staff.
@@ -1252,7 +1298,7 @@ def read_one(command: str, source: Path, page: int, out: Path, name: str | None 
                           result.get('parts') or [], result.get('names'), write_abc=write_abc,
                           split_voices=split_voices, byzantine=bool(result.get('byzantine')))
         return 0, summary, result
-    ready = ready or prepare(source, page)
+    ready = ready or prepare(source, page, drawing=drawing)
     if ready is None:
         print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
         return 2, {}, None
@@ -1474,7 +1520,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
 
     def _prepare_scanned_page(item: tuple[int, Path, int]) -> tuple[int, dict | None, list[dict] | None]:
         idx_p, src_p, pno_p = item
-        rdy = prepare(src_p, pno_p, page_sizes=pdf_sizes_by_src.get(src_p))
+        rdy = prepare(src_p, pno_p, page_sizes=pdf_sizes_by_src.get(src_p), drawing=drawing)
         st_shown = None
         if rdy is not None and rdy['staves']:
             lay = read_layers(rdy['clean'], rdy['places'])

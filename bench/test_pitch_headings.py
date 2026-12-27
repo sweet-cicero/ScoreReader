@@ -63,3 +63,39 @@ def test_quote_remark_precedes_all_labels_in_the_same_measure():
     for replacement in ('quotes@1', 'quotes@3'):
         with pytest.raises(AssertionError, match='quote'):
             parse_abc(abc.replace('quotes@2', replacement))
+
+
+def test_scanned_pitch_instruction_follows_the_staff():
+    from scorereader import cli
+
+    # The second staff moves up and to the right when the reader removes the page margins.
+    staff = dict(left=90, right=900, lines=[[(0, y), (1000, y + 10)] for y in (400, 410, 420, 430, 440)])
+    place = dict(staves=[1], lines=[[200, 210, 220, 230, 240]], x=[[150, 960]])
+    ready = dict(grey=SimpleNamespace(shape=(1200, 1000)), staves=[{}, staff], places=[place])
+    cue = _annotation('(Sung with A-flat)')
+    cue.update(top=160, bottom=170)
+    page = SimpleNamespace(width=500, height=600, annots=[cue])
+    cli._map_pdf_instructions(page, ready)
+    item, = place['system_directions']
+    assert item['text'] == cue['contents'] and item['target_x'] == 150
+    assert item['x'] == 460 and item['y'] == 126
+    assert item['box'] == [260, 116, 660, 136]
+
+
+def test_image_only_mode_ignores_pdf_annotations(tmp_path, monkeypatch):
+    from scorereader import cli
+
+    source = tmp_path / 'image.pdf'
+    source.touch()
+    monkeypatch.setattr(cli, 'load', lambda *a, **kw: ('image', 'name'))
+    monkeypatch.setattr(cli, 'flat_paper', lambda image: image)
+    monkeypatch.setattr(cli, 'find_staves', lambda image: [{}] * 3)
+    monkeypatch.setattr(cli, 'find_systems', lambda *a: [[0, 1, 2]])
+    monkeypatch.setattr(cli, 'lost_staves', lambda grey, staves, systems: (staves, systems))
+    monkeypatch.setattr(cli, 'clean_page', lambda *a: ('clean', [{}]))
+    calls = []
+    monkeypatch.setattr(cli, '_pdf_instructions', lambda *a: calls.append(a[1]))
+    cli.prepare(source, 1, drawing='off')
+    assert not calls
+    cli.prepare(source, 1)
+    assert calls == [1]
