@@ -479,6 +479,26 @@ def _paired_quarters(bar: list[dict]) -> None:
         upper['voice'] = 1
 
 
+def centered_entry(bars: list[list[dict]], rests: list[dict], index: int, space: float) -> None:
+    """Use the first voice for a single entry after a centered rest on a divided staff."""
+    own = [r for r in rests if r['staff'] == index and r.get('middle') is not None]
+    # Check that the engraving separates rests vertically when both voices are present.
+    if not any(a['middle'] < -1 and b['middle'] > 1 and abs(a['x'] - b['x']) < 0.25 * space
+               for a in own for b in own):
+        return
+    for bar in bars:
+        if len(bar) != 2:
+            continue
+        rest, note = bar
+        if (not rest.get('rest') or note.get('rest') or rest['voice'] != 2 or note['voice'] != 2
+                or rest['onset'] != 0 or note['onset'] != rest['length']
+                or any(note.get(k) for k in ('tie_start', 'tie_stop', 'slur_start', 'slur_stop'))):
+            continue
+        near = [r for r in own if abs(r['x'] - rest['x']) <= 0.15 * space]
+        if len(near) == 1 and abs(near[0]['middle']) <= 0.45:
+            rest['voice'] = note['voice'] = 1
+
+
 def normalize_choral_voice(bars: list[list[dict]], slot: int, width: int) -> None:
     """Keep paired voices and single melodies consistent on choral staves."""
     if width == 2 and slot == 0:

@@ -260,3 +260,24 @@ class HeldUnisonTest(unittest.TestCase):
         self.notes[1]['place'] = -4
         self.notes.pop(2)
         self.assertEqual(self.first(), [1])
+
+
+def test_centered_rest_before_a_single_bass_entry():
+    from scorereader.music import centered_entry
+
+    for case in ('one melody', 'two voices', 'lower rest', 'tie', 'slur', 'no rest pair', 'other staff'):
+        rest = dict(x=90, voice=2, onset=0, length=1, rest=True)
+        note = dict(x=170, voice=2, onset=1, length=2, place=-2)
+        events = [rest, note]
+        if case == 'tie':
+            note['tie_start'] = True
+        if case == 'slur':
+            note['slur_stop'] = True
+        if case == 'two voices':
+            events.append(dict(voice=1, onset=1, length=2, place=1))
+        rests = [dict(staff=1, x=90, middle=1.55 if case == 'lower rest' else 0.1)]
+        if case != 'no rest pair':
+            rests.extend([dict(staff=1, x=230, middle=-1.5),
+                          dict(staff=0 if case == 'other staff' else 1, x=231, middle=1.6)])
+        centered_entry([events], rests, 1, 20)
+        assert [rest['voice'], note['voice']] == ([1, 1] if case == 'one melody' else [2, 2])

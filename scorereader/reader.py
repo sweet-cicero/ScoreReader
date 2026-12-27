@@ -10587,6 +10587,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                             places.get(staff['number']), layers.get('repaired_stripes')) if REST_VOICE else {}
         if not leftover_rests and not quiet:
             _music.normalize_choral_voice(built, staff['number'], width)
+            if width == 2 and staff['number'] == 1:
+                _music.centered_entry(built, all_rests, index, staff['space'])
             if index in piano_upper:
                 piano.normalize_chord_voice(built)
             from . import choir_voices
