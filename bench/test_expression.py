@@ -796,6 +796,30 @@ class ExpressionTest(unittest.TestCase):
             low = [dict(w, top=156, bottom=170) for w in words]
             self.assertEqual(expression.vector(low, [staff]), [])
 
+    def test_repeat_a_named_section_before_the_following_system(self):
+        staves = [_STAVES[0], dict(_STAVES[0], lines=[232, 242, 252, 262, 272])]
+        for text in ['Repeat Prosomion 2: "Title..."', '(Repeat Sticheron Three: "Title . . . ")']:
+            row = [_word(t, 118 + 30 * j, 186) for j, t in enumerate(text.split())]
+            cue, = expression.vector(row, staves)
+            self.assertEqual((cue['staff'], cue['target_x'], cue['text']), (0, 500, text))
+            self.assertTrue(cue['after_note'])
+            self.assertEqual(expression.normalize(text, direction=True), 'repeat')
+            self.assertEqual(expression.without_markings(row, [cue]), [])
+            self.assertFalse(expression.vector(row, staves[1:]))
+
+    def test_closing_title_and_two_line_instruction(self):
+        title = [_word('Repeat', 32, 236), _word('"Title..."', 59, 236)]
+        first = '(Repeat the hymn after chanting each of the following verses,'
+        last = 'and conclude with the response below.)'
+        rows = [_word(t, x + i * 23, y) for line, x, y in [(first, 63, 210), (last, 91, 226)]
+                for i, t in enumerate(line.split())]
+        for words, text in [(title, 'Repeat "Title..."'), (rows, first + ' ' + last)]:
+            cue, = expression.vector(words, _STAVES)
+            self.assertEqual((cue['staff'], cue['target_x'], cue['text']), (0, 500, text))
+            self.assertTrue(cue['after_note'])
+            self.assertEqual(expression.normalize(text, direction=True), 'repeat')
+            self.assertEqual(expression.without_markings(words, [cue]), [])
+
     def test_written_repeat_count_at_a_margin_or_repeat_bar(self):
         for text, x, target in [('*Three times', -15, 20), ('(three times)', 510, 500),
                                 ('Three times', 202, 195), ('Three times', 390, 500)]:

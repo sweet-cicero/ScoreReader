@@ -44,6 +44,13 @@ _PASS_CONDITION = re.compile(
     r'(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times \((?:within|during) [\w .,-]+\)'
     r'|\*(?: )?repeat (?:v\.|verse) [1-9]\d{0,2} while [\w .’,-]+'
     r'|\((?:last|final) time, for (?:“[^”]+”|"[^"]+"), if [\w -]+ (?:is|are) sung\)', re.I)
+_NAMED_SECTION = re.compile(
+    r'(\()?repeat (?:sticheron|prosomion|idiomelon|hymn|verse|refrain) '
+    r'(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]\d?): (?:"[^"]+"|“[^”]+”)(?(1)\))', re.I)
+_RETURN_TITLE = re.compile(r'repeat (?:"[^"]+(?:\.\.\.|…)"|“[^”]+(?:\.\.\.|…)”)', re.I)
+_VERSE_RETURN = re.compile(
+    r'\(repeat the [\w -]+ after (?:chanting|singing) each of the following verses, '
+    r'and conclude with [\w -]+ below\.\)', re.I)
 _MARGIN_PASSES = re.compile(r'first (?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times|final time', re.I)
 _WRITTEN_COUNT = re.compile(r'[*]?(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times', re.I)
 _REPEAT_STARTS = {*_COUNT_WORDS, 'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
@@ -189,7 +196,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
-                      or _PASS_CONDITION.fullmatch(text)):
+                      or _PASS_CONDITION.fullmatch(text) or _NAMED_SECTION.fullmatch(text)
+                      or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
         return 'no-breath'
@@ -874,6 +882,40 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> dict | None:
+    """Place a return instruction under the preceding system. Preserve the printed quotation marks."""
+    row = rows[index]
+    if not row or _key(row[0]['text']) != 'repeat':
+        return None
+    line = ' '.join(w['text'] for w in row)
+    text = line
+    first = row[0]
+    bottom = first['bottom']
+    box = [first['x0'], first['top'], row[-1]['x1'], bottom]
+    bare = _RETURN_TITLE.fullmatch(line)
+    if not bare and not _NAMED_SECTION.fullmatch(line):
+        if index + 1 == len(rows) or not rows[index + 1]:
+            return None
+        tail = sorted(rows[index + 1], key=lambda w: w['x0'])
+        text += ' ' + ' '.join(w['text'] for w in tail)
+        if not _VERSE_RETURN.fullmatch(text) or tail[0]['bottom'] - bottom > 1.8 * (bottom - first['top']):
+            return None
+        box = [min(box[0], tail[0]['x0']), box[1], max(box[2], tail[-1]['x1']), tail[0]['bottom']]
+    x, y = (first['x0'] + row[-1]['x1']) / 2, (first['top'] + bottom) / 2
+    for i in reversed(range(len(staves))):
+        staff = staves[i]
+        if 'lines' not in staff:
+            continue
+        lines = staff['lines']
+        gap = (lines[4] - lines[0]) / 4
+        if not (3 * gap < y - lines[4] <= 12 * gap and staff['x0'] <= x <= staff['x1']):
+            continue
+        if bare and (i != len(staves) - 1 or first['x0'] > staff['x0'] + 5 * gap or y - lines[4] < 8 * gap):
+            return None
+        return dict(mark='repeat', text=text, x=x, y=y, box=box, staff=i, target_x=staff['x1'], after_note=True)
+    return None
+
+
 def _pass_condition(row: list[dict], staves: list[dict]) -> dict | None:
     """Keep a condition with the count. A last pass starts after the closing repeat."""
     # A boxed measure number can share this baseline.
@@ -1142,6 +1184,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
+        if section := _section_return(rows, row_num, staves):
+            marks.append(section)
+            continue
         if row and (condition := _pass_condition(row, staves)):
             marks.append(condition)
             continue
