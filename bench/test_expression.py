@@ -800,6 +800,18 @@ class ExpressionTest(unittest.TestCase):
             low = [dict(w, top=156, bottom=170) for w in words]
             self.assertEqual(expression.vector(low, [staff]), [])
 
+    def test_pass_number_after_the_ending_title(self):
+        for number in ['first', 'second', 'third']:
+            words = [_word(t, 134 + 33 * i, width=30) for i, t in
+                     enumerate(['(For', 'the', 'ending-' + number, 'time)'])]
+            unison = _word('Un.', 105)
+            mark, = expression.vector([unison] + words, _STAVES)
+            self.assertEqual((mark['mark'], mark['text']), ('repeat', f'(For the ending-{number} time)'))
+            self.assertEqual((mark['staff'], mark['target_x']), (0, 20))
+            self.assertTrue(expression.ending_label(mark['text']))
+            self.assertEqual(expression.without_markings([unison] + words, [mark]), [unison])
+        self.assertIsNone(expression.normalize('(For the ending-another time)'))
+
     def test_count_after_a_heading_or_loose_parenthesis(self):
         staff = dict(_STAVES[0], repeat_edges=[(64, 'repeat_forward'), (243, 'repeat_forward')])
         song = [_word('Sing', 139), _word('twice', 163)]

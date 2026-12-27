@@ -624,7 +624,8 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
                 return
         yield dict(_entry('repeat', (x0 + x1) / 2, y - .33 * size, size), text=instruction)
         return
-    if _SINGING.fullmatch(cue.strip('()').rstrip('.')):
+    if (_SINGING.fullmatch(cue.strip('()').rstrip('.'))
+            or re.fullmatch(r'\(for the ending[-–](?:first|second|third) time\)', cue)):
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]
         yield dict(_entry('repeat', (x0 + x1) / 2, y - .33 * size, size), text=text.strip())

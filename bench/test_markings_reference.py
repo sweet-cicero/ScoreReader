@@ -229,6 +229,12 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page([first, dict(last, font='Small')])['marks'], [])
         self.assertEqual(_page([first])['marks'], [])
 
+    def test_ending_with_a_pass_number(self):
+        label = '(For the ending-third time)'
+        cue, = _page([_run('Times-Italic', label, x=50, y=80, size=10)])['marks']
+        self.assertEqual((cue['mark'], cue['text']), ('repeat', label))
+        self.assertEqual(_page([_run('Times', 'For the ending-third time in a row')])['marks'], [])
+
     def test_spaced_parenthesis_and_liturgical_headings(self):
         texts = ['( Sing twice)', 'Prokeimenon, Sing twice', 'Refrain:  Sing Twice',
                  'After the prokeimenon, sing twice', 'Sing twice as fast']

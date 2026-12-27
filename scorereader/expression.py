@@ -103,6 +103,7 @@ _TEMPOS = _ITALIAN_TEMPOS.union(ENGLISH_DIRECTIONS)
 
 _ASSIGNMENT = re.compile(r'\[once by the [a-z]+, and twice by the [a-z]+\]', re.I)
 _SHORT_COUNT = re.compile(r'\((?:two|three|four|five) times\)|\[(?:twice|thrice)\]', re.I)
+_PASS_ENDING = re.compile(r'for the ending[-–](?:first|second|third) time', re.I)
 _ENDING_LABEL = re.compile(
     r'(?:(?:intermediate|final|original|alternate|alternative|typical|optional|o?ikos|for the|prior to final|'
     r'optional third|final refrain|alternate first|third|final & third|for the final|1st|2nd|3rd) ending|'
@@ -122,7 +123,8 @@ def ending_label(text: str) -> bool:
         text = text[1:].removeprefix(')').strip()
         if text.startswith('(') and text.endswith(')'):
             text = text[1:-1].strip()
-    return text in ('Final', 'Final:', 'FINAL:') or bool(_ENDING_LABEL.fullmatch(text))
+    return text in ('Final', 'Final:', 'FINAL:') or bool(
+        _ENDING_LABEL.fullmatch(text) or _PASS_ENDING.fullmatch(text))
 
 
 _QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
@@ -742,7 +744,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     count = written or _COUNT.fullmatch(text) or _TIMES.fullmatch(inner)
     sung = count and inner.lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
-    pass_heading = _LATER_PASS.fullmatch(text) or _FIRST_PASSES.fullmatch(text)
+    pass_heading = _LATER_PASS.fullmatch(text) or _FIRST_PASSES.fullmatch(text) or _PASS_ENDING.fullmatch(inner)
     ending = ending_label(text)
     center = (x0 + x1) / 2
     # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
