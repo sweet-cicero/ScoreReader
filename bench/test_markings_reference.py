@@ -73,6 +73,12 @@ class ReferenceTest(unittest.TestCase):
             item, = _page([word, staff])['marks']
             self.assertEqual(item['mark'], name)
 
+    def test_italian_modifier_next_to_a_dynamic_letter(self):
+        word = _run('Times-BoldItalic', 'più', x=30, size=12)
+        level = _run('Petrucci', 'f', x=word['chars'][-1][3][2], size=22)
+        self.assertEqual([m['mark'] for m in _page([word, level])['marks']], ['piu'])
+        self.assertEqual(_page([word])['marks'], [])
+
     def test_tempo_and_expression_phrases(self):
         staff = _run('Maestro', '%', y=110)
         for text, mark in [('Alla Marcia', 'alla-marcia'), ('Andant', 'andante'),

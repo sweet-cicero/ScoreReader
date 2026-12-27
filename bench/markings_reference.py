@@ -589,6 +589,19 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         yield _entry('tempo' if cue == 'tempo' else 'ad-lib', (chars[start][2][0] + chars[-1][3][2]) / 2,
                      chars[start][2][1] - size * 0.33, size)
         return
+    if cue in ('più', 'piu'):
+        x0, y = chars[0][2]
+        x1 = chars[-1][3][2]
+        for s in spans:
+            if not s['chars'] or s.get('type') == 3 or s.get('opacity') == 0:
+                continue
+            code, _, (x, baseline), _ = s['chars'][0]
+            level = ((s['font'] in _LEGACY_FONTS and chr(code) in 'fpFP')
+                     or (s['font'] in _SMUFL_FONTS and 0xE520 <= code <= 0xE539))
+            if level and abs(x - x1) < 0.5 * size and abs(baseline - y) < 0.5 * size:
+                yield _entry('piu', (x0 + x1) / 2, y - size * 0.33, size)
+                break
+        return
     if cue in ('ten.', 'tenuto', 'no breath', 'strongly', 'cascading'):
         name = 'tenuto-text' if cue.startswith('ten') else cue.replace(' ', '-')
         if cue == 'ten.' and not (re.search('italic|oblique', font, re.I) or font.startswith('CIDFont+')):

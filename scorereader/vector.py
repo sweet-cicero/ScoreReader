@@ -4002,6 +4002,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
 
         hairpin_words(words, wedges, staves)
     text_dynamics, words = vector_dynamics.text_marks(words)
+    dynamic_marks = vector_dynamics.glyphs(signs) + text_dynamics + (wedges or [])
+    words = vector_dynamics.level_words(words, dynamic_marks)
     for staff in staves:
         if repeats[staff['index']]:
             staff['repeat_edges'] = sorted(repeats[staff['index']])
@@ -4485,7 +4487,6 @@ def _read(staves, signs, level, upright, shapes, words, title,
         lyric_cols = sum(1 for col in cols_s if any(h.get('lyrics_all') or h.get('lyric') for h in col))
         if lyric_cols < 0.35 * len(cols_s):
             ocr_target_staves.append(s_idx)
-    dynamic_marks = vector_dynamics.glyphs(signs) + text_dynamics + (wedges or [])
     for staff in staves:
         staff['barlines'] = bars[staff['index']]
         staff['rest_x'] = rests.get(staff['index'], ())
@@ -4494,6 +4495,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     markings.align_headings(staves, staff_bars, directions, heading_words)
     printed_marks = markings.attach(staves, staff_bars, directions + (other_marks or []))
+    printed_marks.extend(vector_dynamics.level_directions(timed_marks))
     # The scan reader already attached these marks to the notes and bars.
     for staff in staves:
         if scan := staff.get('scan'):

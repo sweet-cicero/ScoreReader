@@ -1036,8 +1036,8 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             end, mark, text = phrase
             if mark in ENSEMBLE_CUES:
                 continue
-            if mark == 'poco':
-                # This modifier needs a hairpin or a complete change instruction.
+            if mark in ('poco', 'piu'):
+                # These words need a dynamic or a complete instruction.
                 continue
             # A separate PDF glyph can supply the final period of a tempo.
             if (mark in _TEMPOS and end < len(row) and row[end]['text'] == '.' and not text.endswith('.')

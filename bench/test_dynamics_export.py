@@ -327,6 +327,30 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual(len(root.findall('.//direction')), 4)
         self.assertEqual(first['dynamics'][0]['voice'], 2)
 
+    def test_level_modifier_uses_the_same_note_as_the_dynamic(self):
+        from scorereader import dynamics, vector_dynamics
+
+        staff = dict(lines=[100, 110, 120, 130, 140], x0=0, x1=300)
+        word = dict(text='più', x0=76, x1=94, top=158, bottom=170)
+        for x, y in [(150, 165), (100, 80), (80, 165)]:
+            other = dict(mark='f', x=x, y=y)
+            self.assertEqual(vector_dynamics.level_words([word], [other]), [word])
+            self.assertNotIn('prefix', other)
+        level = dict(mark='f', x=100, y=165)
+        self.assertEqual(vector_dynamics.level_words([word], [level]), [])
+        notes = [_note(0, 4, 1, 'G', 4, x=50)]
+        notes.extend(_note(j, 1, 2, 'C', 4, x=50 + 50 * j) for j in range(4))
+        bar = dict(key=0, clef='G', notes=notes)
+        levels = dynamics.attach([staff], {0: [bar]}, [level])
+        prefix, = vector_dynamics.level_directions(levels)
+        self.assertEqual((prefix['x'], prefix['y'], prefix['text']), (85, 164, 'più'))
+        self.assertEqual((prefix['voice'], prefix['onset'], prefix['placement']), (2, 1, 'below'))
+        for parts in ([[bar]], explode_voices([[bar]], {})[0]):
+            abc, root = self.check_score(parts)
+            self.assertEqual(abc.count('"_più"'), 1)
+            self.assertEqual(root.findtext('.//words'), 'più')
+            self.assertEqual(len(root.findall('.//dynamics/f')), 1)
+
     def test_hairpin_modifier_follows_the_correct_voice(self):
         from scorereader.dynamics import attach
 

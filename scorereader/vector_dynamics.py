@@ -127,6 +127,30 @@ def text_marks(words: list[dict]) -> tuple[list[dict], list[dict]]:
     return marks, [w for w in other if id(w) not in modifiers]
 
 
+def level_words(words: list[dict], marks: list[dict]) -> list[dict]:
+    """Keep più with the dynamic level immediately after it. Return the other words."""
+    remaining = []
+    for word in words:
+        if word['text'].lower() in ('più', 'piu'):
+            x0, top, x1, bottom = (word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+            h = bottom - top
+            candidates = [m for m in marks if m['mark'] in LEVELS and 'prefix' not in m
+                          and 0 <= m['x'] - x1 <= 1.25 * h and top <= m['y'] <= bottom]
+            if candidates:
+                level = min(candidates, key=lambda m: m['x'])
+                level['prefix'] = dict(mark='piu', text=word['text'], x=(x0 + x1) / 2,
+                                       y=(top + bottom) / 2, box=[x0, top, x1, bottom])
+                continue
+        remaining.append(word)
+    return remaining
+
+
+def level_directions(levels: list[dict]) -> list[dict]:
+    """Report the word at its printed location and at the time of its dynamic."""
+    return [dict(m['prefix'], staff=m['staff'], bar=m['bar'], voice=m['voice'],
+                 onset=m['onset'], placement=m['placement']) for m in levels if 'prefix' in m]
+
+
 def hairpins(page) -> list[dict]:
     """Find pairs of opposite slopes with one closed end and one open end."""
     arms = []

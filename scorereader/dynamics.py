@@ -3362,6 +3362,10 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], marks: list[di
                                                   aligned=abs(symbol['x'] - first.x) <= 0.5 * space)
         record.update(bar=first.bar, onset=float(first.onset), voice=first.voice)
         direction = dict(mark=mark, placement=side, voice=first.voice, onset=first.onset)
+        if mark in LEVELS and 'prefix' in symbol:
+            prefix = record['prefix'] = symbol['prefix']
+            bars[first.bar].setdefault('markings', []).append(
+                dict(mark=prefix['mark'], text=prefix['text'], onset=first.onset, voice=first.voice, placement=side))
         if mark in LEVELS and symbol.get('parentheses'):
             direction['parentheses'] = record['parentheses'] = True
         if 'pass_number' in symbol:
