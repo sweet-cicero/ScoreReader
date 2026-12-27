@@ -79,6 +79,14 @@ def _signatures(signs, clefs, heads, skipped: Counter, lines=()) -> list[dict]:
             skipped['after_start'] += len(row) - len(start)
         if not start:
             continue
+        distinct = []
+        for sign in start:
+            if any(s[0] == sign[0] and s[4] == sign[4] and abs(s[1] - sign[1]) < 0.01 * height
+                   and abs(s[2] - sign[2]) < 0.01 * height for s in distinct):
+                skipped['overprint'] += 1
+            else:
+                distinct.append(sign)
+        start = distinct
         kind = start[0][0]
         single_arrow = kind in _ARROWS and len(start) == 1
         if (kind not in _ORDER and not single_arrow) or any(s[0] != kind or s[4] is None for s in start):

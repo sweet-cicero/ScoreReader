@@ -14,7 +14,8 @@ python -m bench.audit_markings out/pitch/keys.jsonl --key-reference out/pitch/ke
 ```
 
 The reference keeps the coordinates and pitch order of each complete group.
-It reports skipped signs separately.
+It counts a sign once if the PDF prints it twice at the same position.
+It reports the second print and other skipped signs separately.
 These include changes inside a staff and signs without a clear pitch.
 The absence of a label gives no information about the key.
 

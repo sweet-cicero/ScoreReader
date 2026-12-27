@@ -79,3 +79,14 @@ def test_use_the_staff_height_for_a_clef_on_the_bottom_line():
     assert len(labels) == 1
     assert labels[0]['center'] == 110
     assert labels[0]['height'] == 20
+
+
+def test_one_key_can_have_two_prints_of_the_same_sign():
+    counts = Counter()
+    row = [_sign('sharp', 33, 'F'), _sign('sharp', 38, 'C', y=107.5), _sign('sharp', 38.01, 'C', y=107.5)]
+    label, = _signatures(row, [(20, 115, 20, 'G4', 'Maestro')], [], counts)
+    assert label['fifths'] == 2
+    assert len(label['signs']) == 2
+    assert counts == {'overprint': 1}
+    row[-1] = _sign('sharp', 39, 'C', y=107.5)
+    assert not _read(row)
