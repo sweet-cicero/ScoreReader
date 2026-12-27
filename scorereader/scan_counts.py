@@ -36,6 +36,33 @@ def ledger_note(mark: dict, staves: list[dict], ink) -> bool:
                for _, _, w, h, area in parts)
 
 
+def restore_cue_comma(ink, words: list[dict], staff: dict) -> None:
+    """Look for a comma outside the last quoted word before a page turn."""
+    rows = staff['rows']
+    space = (rows[-1] - rows[0]) / 4
+    for word in words:
+        if word['text'].lower() != 'continue' or word['top'] < rows[-1] + 2 * space:
+            continue
+        middle = (word['top'] + word['bottom']) / 2
+        cue = max((w for w in words if w['x1'] <= word['x0'] and w['top'] < middle < w['bottom']),
+                  key=lambda w: w['x1'], default=None)
+        if not cue or not cue['text'].endswith(('"', '”')):
+            continue
+        # OCR can read the two straight quotes on one word in different ways.
+        if cue['text'].startswith('“') and cue['text'].endswith('"'):
+            cue['text'] = '"' + cue['text'][1:]
+        top = round(cue['top'])
+        height = round(cue['bottom']) - top
+        gap = ink[max(0, top):top + round(1.3 * height), round(cue['x1']):round(word['x0'])]
+        if not gap.size or gap.shape[1] > 2.5 * height:
+            continue
+        parts = cv2.connectedComponentsWithStats(gap)[2][1:].tolist()
+        if any(0 < x < 0.8 * height and 0.58 * height <= y < 0.95 * height
+               and 0.1 * height <= w <= 0.35 * height and 1.2 * w <= h <= 0.55 * height
+               and y + h > height and area >= 0.4 * w * h for x, y, w, h, area in parts):
+            cue['text'] += ','
+
+
 def restore_response_period(ink, words: list[dict], staff: dict) -> None:
     """Check for a period beside a descender before a spoken repeat count."""
     rows = staff['rows']

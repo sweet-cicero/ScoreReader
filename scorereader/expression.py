@@ -187,6 +187,7 @@ _PAGE_TURN = re.compile(
     r'|\(continue with the (?:prokeimenon|kathisma|refrain|chorus) on the next page\.?\)'
     r'|(?P<section>\(continue with the following (?:stichoi \(verses\)|verses) and '
     r'(?:troparia|katavasiae) of the (?:[\w&-]+ ){1,12}(?:odes?|canon)\.?\))'
+    rf'|after (?:singing|chanting) {_QUOTED_CUE},? continue (?:to|on) (?:the )?next page\.?'
     r'|proceed to one of the (?:two|three) refrains on the (?:following|next) page\.?'
     r'|continue on to either page [1-9]\d* \(long version\) or page [1-9]\d* \(short version\)\.?', re.I)
 _REFRAIN_INSTRUCTION = re.compile(
@@ -978,8 +979,13 @@ def _page_turn(rows, index, staves):
     if not row:
         return None
     start = row[0]['text'].lower().lstrip('(').partition(' ')[0]
-    if start not in ('continue', 'then'):
+    if start not in ('continue', 'then', 'after'):
         return None
+    # Descenders can put the words of a scanned instruction in two overlapping rows.
+    if start == 'after' and index + 1 < len(rows) and rows[index + 1]:
+        top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
+        if max(w['top'] for w in rows[index + 1]) < (top + bottom) / 2:
+            row = sorted(row + rows[index + 1], key=lambda w: w['x0'])
     staff = staves[-1]
     lines = staff.get('lines') or staff['rows']
     space = (lines[4] - lines[0]) / 4
@@ -2657,6 +2663,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     _read_stacked(ink, stacked, words)
     scan_tempo.restore_words(ink, words)
     scan_counts.restore_response_period(ink, words, staves[-1])
+    scan_counts.restore_cue_comma(ink, words, staves[-1])
     for instruction, movement, number in zip(words, words[1:], words[2:]):
         if _key(instruction['text']) == 'attacca' and _key(movement['text']) in ('movement', 'mvt'):
             _movement_number(ink, number)

@@ -17,6 +17,47 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+
+    def test_page_turn_after_a_sung_cue(self):
+        from scorereader.music import direction_text
+
+        for text in ('After singing "Refrain", continue to next page',
+                     'After chanting “The last verse” continue on the next page.'):
+            words = [_word(t, 40 + 34 * i, y=190) for i, t in enumerate(text.split())]
+            cue, = expression.vector(words, _STAVES)
+            self.assertEqual((cue['mark'], direction_text(cue), cue['target_x']), ('proceed', text, 500))
+            self.assertTrue(cue['page_turn'])
+            self.assertEqual(expression.vector([_word(text, 50, 72)], _STAVES), [])
+        for bad in ('After singing, continue to next page', 'After singing "Refrain", continue to sing.',
+                    'After singing "Refrain, continue on the next page.', 'After the meeting, continue to next page'):
+            self.assertIsNone(expression.normalize(bad, direction=True))
+
+    def test_comma_between_the_cue_and_the_destination(self):
+        from scorereader.scan_counts import restore_cue_comma
+
+        staff = dict(x0=10, x1=500, rows=[30, 40, 50, 60, 70])
+        for kind in ('comma', 'dot', 'no ink', 'dash', 'unquoted'):
+            with self.subTest(kind=kind):
+                ink = np.zeros((160, 520), np.uint8)
+                text = 'After singing “Response" continue to next page'
+                words = [_word(t, 34 + 48 * i, 128) for i, t in enumerate(text.split())]
+                if kind == 'unquoted':
+                    words[2]['text'] = 'Response'
+                if kind in ('comma', 'unquoted'):
+                    ink[131:135, 154:157] = 1
+                    ink[135:137, 153:155] = 1
+                if kind == 'dot':
+                    ink[132:135, 155:158] = 1
+                if kind == 'dash':
+                    ink[127:129, 154:164] = 1
+                restore_cue_comma(ink, words, staff)
+                self.assertEqual(words[2]['text'].endswith(','), kind == 'comma')
+                if kind == 'comma':
+                    for index in (1, -1):
+                        words[index]['bottom'] += 7
+                    cue, = expression.vector(words, [staff])
+                    self.assertEqual(cue['text'], 'After singing "Response", continue to next page')
+                    self.assertEqual(cue['box'], [34, 121, 342, 142])
     def test_printed_tempos_and_expressions(self):
         for text, mark in [('Alla Marcia', 'alla-marcia'), ('Andant', 'andante'),
                            ('gentle, then build', 'gentle-then-build'), ('sustained', 'sustained'),
