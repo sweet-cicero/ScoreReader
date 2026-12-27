@@ -99,3 +99,26 @@ def test_image_only_mode_ignores_pdf_annotations(tmp_path, monkeypatch):
     assert not calls
     cli.prepare(source, 1)
     assert calls == [1]
+
+
+def test_repeat_on_a_separate_line_after_a_verse():
+    text = 'And Repeat:  "Refrain..."'
+    annotation = _annotation('Verse 1.\r' + text)
+    annotation.update(top=160, bottom=182)
+    words = expression.printed_instructions(SimpleNamespace(annots=[annotation]))
+    item, = expression.vector(words, _STAVES)
+    assert (item['text'], item['target_x'], item['staff']) == (text, 500, 0)
+    assert item['box'] == [100, 171, 300, 182]
+    assert expression.vector([_word(text, y=10)], _STAVES) == []
+    assert not expression.printed_instructions(SimpleNamespace(annots=[dict(annotation, contents='And Repeat:')]))
+
+
+def test_ode_entry_after_the_title():
+    for label in ('[Sung after the 3rd Ode]', 'Sung after the Third Ode'):
+        words = [_word(w, 100 + 21 * i, 65) for i, w in enumerate(label.split())]
+        if label.startswith('['):
+            words.insert(0, _word('8', 76, 65))
+        item, = expression.vector(words, _STAVES)
+        assert (item['mark'], item['staff'], item['target_x']) == ('proceed', 0, 45)
+        assert direction_text(item) == label
+        assert expression.vector(words[:-1], _STAVES) == []

@@ -150,25 +150,33 @@ def text_annotations(page) -> list[dict]:
         text = item.get('contents')
         if not isinstance(text, str) or not text.strip():
             continue
-        # A verse and a repeat can share a FreeText annotation. Empty lines affect the printed position.
-        lines = text.splitlines()
-        height = (item['bottom'] - item['top']) / len(lines)
-        for i, line in enumerate(lines):
-            single = command = _annotation_text(line)
-            if i + 1 < len(lines) and command:
-                joined = _annotation_text(line.strip() + ' ' + lines[i + 1].strip())
-                if expression.normalize(joined) == 'repeat':
-                    command = joined
-            if expression.normalize(command) == 'repeat':
-                top = item['top'] + i * height
-                # A trailing space extends the annotation by about one quarter of the line height.
-                spaces = len(line) - len(line.rstrip(' '))
-                right = item['x1'] - spaces * height / 4
-                if len(lines) > 1 and command == single:
-                    right = _line_right(item, line) or right
-                if right <= item['x0']:
-                    right = item['x1']
-                words.append(dict(text=command, x0=item['x0'], x1=right, top=top, bottom=top + height))
+        words.extend(annotation_lines(item))
+    return words
+
+
+def annotation_lines(item) -> list[dict]:
+    """Keep the printed lines of a repeat separate from the verse text."""
+    words = []
+    text = item['contents']
+    # A verse and a repeat can share a FreeText annotation. Empty lines affect the printed position.
+    lines = text.splitlines()
+    height = (item['bottom'] - item['top']) / len(lines)
+    for i, line in enumerate(lines):
+        single = command = _annotation_text(line)
+        if i + 1 < len(lines) and command:
+            joined = _annotation_text(line.strip() + ' ' + lines[i + 1].strip())
+            if expression.normalize(joined) == 'repeat':
+                command = joined
+        if expression.normalize(command) == 'repeat':
+            top = item['top'] + i * height
+            # A trailing space extends the annotation by about one quarter of the line height.
+            spaces = len(line) - len(line.rstrip(' '))
+            right = item['x1'] - spaces * height / 4
+            if len(lines) > 1 and command == single:
+                right = _line_right(item, line) or right
+            if right <= item['x0']:
+                right = item['x1']
+            words.append(dict(text=command, x0=item['x0'], x1=right, top=top, bottom=top + height))
     return words
 
 

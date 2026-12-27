@@ -173,6 +173,8 @@ _REFRAIN_INSTRUCTION = re.compile(
     r'|s[ui]ng (?:after each (?:psalm )?verse|before and after the (?:gospel reading|reading of the gospel))'
     r'|repeat as (?:needed|necessary) alternating with (?:the )?verses(?: below)?'
     r'|repeat (?:\d+|two|three|four|five|six|seven|eight|nine|ten) times for a total of (?:\d+|[a-z]+)', re.I)
+_ODE_ENTRY = re.compile(
+    r'(\[)?sung after the (?:1st|2nd|3rd|[4-9]th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth) ode(?(1)\])', re.I)
 _VERSE_END = re.compile(r'End here after [Vv]erse [1-9][0-9]?\.?')
 
 
@@ -206,13 +208,17 @@ def printed_instructions(page) -> list[dict]:
                 or not isinstance(flags, int) or not flags & 4 or flags & (1 | 2 | 32)
                 or data.get('CA') == 0 or not isinstance(text, str) or len(text) > 256):
             continue
-        text = ' '.join(text.split())
-        if not _pitch_instruction(text):
-            continue
         left, top, right, bottom = (item.get(k) for k in ('x0', 'top', 'x1', 'bottom'))
-        if (all(isinstance(v, (int, float)) for v in (left, top, right, bottom))
+        if not (all(isinstance(v, (int, float)) for v in (left, top, right, bottom))
                 and left < right and top < bottom):
-            words.append(dict(text=text, x0=left, x1=right, top=top, bottom=bottom))
+            continue
+        phrase = ' '.join(text.split())
+        if _pitch_instruction(phrase):
+            words.append(dict(text=phrase, x0=left, x1=right, top=top, bottom=bottom))
+        elif 'and repeat:' in text.lower():
+            from .byz_repeats import annotation_lines
+
+            words.extend(w for w in annotation_lines(item) if w['text'].lower().startswith('and repeat:'))
     return words
 
 
@@ -247,7 +253,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if text.count('"') == 2 and 'repeat' in text.lower():
         # Keep the source title and spacing for export. Use standard quotation marks only for the lookup.
         text = _quotes(re.sub(' +', ' ', text))
-    if _CONTINUE.fullmatch(text):
+    if _CONTINUE.fullmatch(text) or _ODE_ENTRY.fullmatch(text):
         return 'proceed'
     if _VERSE_END.fullmatch(text):
         return 'fine'
@@ -671,7 +677,8 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
-    if _SECTION_REPEAT.fullmatch(text):
+    closing = text.lower().startswith('and repeat:')
+    if closing or _SECTION_REPEAT.fullmatch(text):
         for i in reversed(range(len(staves))):
             staff = staves[i]
             lines = staff.get('lines', staff.get('rows'))
@@ -680,7 +687,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
                 continue
             if lines[4] < y <= lines[4] + 15 * space:
                 return dict(target_x=staff['x1'], staff=i, section_repeat=True)
-            if not i and text.lower() != '(and repeat)' and lines[0] - 14 * space <= y < lines[0]:
+            if not i and not closing and text.lower() != '(and repeat)' and lines[0] - 14 * space <= y < lines[0]:
                 return dict(target_x=staff['x0'], staff=i, section_repeat=True)
         return None
     if _NEXT_ENDING.fullmatch(text):
@@ -1149,31 +1156,37 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
             mark.update(staff=index - 1, target_x=x)
 
 
-def _pitch_heading(row, i, staves):
-    """Apply a printed pitch instruction to the opening of the next staff."""
+def _performance_heading(row, i, staves):
+    """Attach an entry instruction above the staff or a return below it."""
     first = row[i]
-    if not re.match(r'\(?(?:soft|sung|tone|typically|may)\b', first['text'], re.I):
+    if not re.match(r'[(\[]?(?:soft|sung|tone|typically|may|and repeat:)', first['text'], re.I):
         return None
     height = first['bottom'] - first['top']
-    if i and first['x0'] - row[i - 1]['x1'] <= height:
+    if i and not first['text'].startswith('[') and first['x0'] - row[i - 1]['x1'] <= height:
         return None
     end = i + 1
     while end < len(row) and row[end]['x0'] - row[end - 1]['x1'] <= height:
         end += 1
     group = row[i:end]
     text = ' '.join(w['text'] for w in group)
-    if not _pitch_instruction(text):
+    closing = text.lower().startswith('and repeat:') and normalize(text) == 'repeat'
+    if not closing and not _pitch_instruction(text) and not _ODE_ENTRY.fullmatch(text):
         return None
     left, right = first['x0'], group[-1]['x1']
     top, bottom = min(w['top'] for w in group), max(w['bottom'] for w in group)
     x, y = (left + right) / 2, (top + bottom) / 2
+    box = [left, top, right, bottom]
+    if closing:
+        if target := _repeat_target(staves, text, box):
+            return end, dict(mark='repeat', text=text, x=x, y=y, box=box, **target)
+        return None
     for index, staff in enumerate(staves):
         lines = staff.get('lines') or staff['rows']
         space = (lines[4] - lines[0]) / 4
         if (staff['x0'] <= x <= staff['x1'] and 0.5 * space < height < 4 * space
                 and 0.5 * space < lines[0] - y < 16 * space):
-            return end, dict(mark='pitch-cue', text=text, x=x, y=y, staff=index, target_x=staff['x0'],
-                             box=[left, top, right, bottom])
+            return end, dict(mark=normalize(text, direction=True), text=text, x=x, y=y, staff=index,
+                             target_x=staff['x0'], box=box)
     return None
 
 
@@ -1274,7 +1287,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         for i, word in enumerate(row):
             if i < end:
                 continue
-            if heading := _pitch_heading(row, i, staves) or _ensemble_heading(row, i, staves):
+            if heading := _performance_heading(row, i, staves) or _ensemble_heading(row, i, staves):
                 end, cue = heading
                 marks.append(cue)
                 continue
