@@ -627,6 +627,48 @@ def before_accidentals(layers, staff, index, row, rests):
             rests.append(dict(rest, staff=index))
 
 
+def stacked_quarters(layers: dict, rests: list[dict], heads: list[dict]) -> list[dict]:
+    """Find a matching quarter rest below the upper voice in the same column."""
+    bare = layers.get('bare')
+    if bare is None:
+        return []
+    found = []
+    for rest in rests:
+        middle = rest.get('middle', 0)
+        if rest.get('kind') != 'quarter' or rest.get('length') != 1 or not -2.5 <= middle <= -1.2:
+            continue
+        if rest.get('neural') and rest.get('prob', 0) < 0.98:
+            continue
+        index = rest['staff']
+        staff = layers['staves'][index]
+        space = staff['space']
+        x = round(rest['x'])
+        if any(h['staff'] == index and abs(h['cx'] - x) <= 0.65 * space for h in heads):
+            continue
+        if any(r is not rest and r['staff'] == index and abs(r['x'] - x) <= 0.65 * space for r in rests):
+            continue
+        y = round(staff['rows'][2] + space * middle)
+        h, w = round(1.4 * space), round(0.65 * space)
+        margin = round(0.2 * space)
+        low, high = round(2.75 * space), round(4.3 * space)
+        if not (0 <= y - h and y + high + h <= bare.shape[0] and w + margin <= x <= bare.shape[1] - w - margin):
+            continue
+        upper = bare[y - h:y + h, x - w:x + w]
+        # A blank template can give a perfect match. Check the ink on both sides of the rest.
+        if min(np.count_nonzero(upper[:, :w]), np.count_nonzero(upper[:, w:])) < 0.08 * space ** 2:
+            continue
+        below = bare[y + low - h:y + high + h, x - w - margin:x + w + margin]
+        matches = cv2.matchTemplate(below, upper, cv2.TM_CCOEFF_NORMED)
+        _, quality, _, (col, row) = cv2.minMaxLoc(matches)
+        if quality < 0.85:
+            continue
+        dx, dy = col - margin, low + row
+        found.append(dict(staff=index, x=rest['x'] + dx, x0=rest['x0'] + dx, x1=rest['x1'] + dx,
+                          top=rest['top'] + dy, bottom=rest['bottom'] + dy, middle=middle + dy / space,
+                          kind='quarter', length=Fraction(1)))
+    return found
+
+
 def quarter_rests(layers: dict, ends: list[float], weights: dict | None = None) -> list[dict]:
     """The printed quarter rests of a page: [{'staff', 'x', 'x0', 'x1', 'top', 'bottom', 'middle', 'kind', 'length'}],
     where 'middle' is how many staff spaces the rest's middle lies under the middle line of its staff.

@@ -3,6 +3,7 @@
 from fractions import Fraction
 import unittest
 
+import cv2
 import numpy as np
 
 from scorereader import layers, reader, rests
@@ -12,6 +13,34 @@ class FadedRestTests(unittest.TestCase):
     def setUp(self):
         self.ink = np.zeros((220, 1100), dtype=np.uint8)
         self.rows = [60, 80, 100, 120, 140]
+
+    def test_second_quarter_rest_in_the_same_column(self):
+        for case in ('pair', 'alone', 'already present', 'a note', 'shifted', 'different', 'blank', 'weak'):
+            with self.subTest(case=case):
+                image = self.ink.copy()
+                shape = np.int32([[94, 32], [105, 47], [94, 65], [104, 74], [95, 74], [99, 87]])
+                cv2.polylines(image, [shape], False, 1, 4)
+                if case == 'different':
+                    image[106:152, 98:102] = 1
+                elif case != 'alone':
+                    cv2.polylines(image, [shape + [14 if case == 'shifted' else 0, 70]], False, 1, 4)
+                mark = dict(staff=0, x=100, x0=90, x1=110, top=30, bottom=89, kind='quarter',
+                            length=Fraction(1), middle=-2.0, neural=True, prob=0.997)
+                if case == 'weak':
+                    mark['prob'] = 0.85
+                if case == 'blank':
+                    image.fill(0)
+                row = [mark]
+                if case == 'already present':
+                    row.append(dict(mark, top=100, bottom=159, middle=1.5))
+                page = dict(staves=[dict(rows=self.rows, space=20)], bare=image)
+                heads = [dict(staff=0, cx=100, cy=130)] if case == 'a note' else []
+                found = rests.stacked_quarters(page, row, heads)
+                if case == 'pair':
+                    self.assertEqual(len(found), 1)
+                    self.assertEqual(found[0]['middle'], 1.5)
+                else:
+                    self.assertFalse(found)
 
     def test_silent_pickup_on_two_lower_staves(self):
         edges = {0: [200, 480], 1: [202, 480], 2: [203, 477]}

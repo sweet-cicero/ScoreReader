@@ -9297,6 +9297,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if not is_dup:
                 dedup_rests.append(r_cand)
         all_rests = dedup_rests
+    all_rests.extend(_rests_mod.stacked_quarters(layers, all_rests, heads))
     # Trim margin artifacts strictly past a system's closing barline when >= 2 staves end together near x1
     # with zero following stemmed notes (e.g. cropped photocopy right-margin hyphens/ledger stubs).
     _by_sys_end: dict[int, list[int]] = {}
