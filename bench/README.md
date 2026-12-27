@@ -63,6 +63,10 @@ For a hairpin or Fine on a barline, abcjs gives the time but omits the side.
 The test reads the placement instruction in that measure and checks the side separately.
 Other import errors still fail the test. A successful second reading does not establish that Verovio displays the marks.
 
+In a text annotation, the ABC exporter uses a small comma (U+FE50).
+This keeps music21 from reading the annotation as a chord symbol.
+The round-trip test restores U+002C in directions. The exporter keeps pitch commas and lyric punctuation unchanged.
+
 ## Score markings
 
 Run the tests from the repository root. The first command uses generated images and needs no private scores.

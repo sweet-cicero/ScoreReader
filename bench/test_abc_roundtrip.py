@@ -692,8 +692,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if not annotation:
                             raise AssertionError(f'Invalid annotation in {b_content!r}.')
                         annotations.append((pos, annotation[2], 'above' if annotation[1] == '^' else 'below'))
-                        # Restore the canonical semicolon in directions without changing accented syllables.
-                        text = annotation[2].replace('\u037e', ';')
+                        # Restore punctuation only in the text of a direction.
+                        text = annotation[2].replace('\u037e', ';').replace('\ufe50', ',')
                         if len(annotations) in indexed_quotes:
                             assert not quote_positions, f'Duplicate quote remark in {b_content!r}.'
                             quote_positions = indexed_quotes.pop(len(annotations))

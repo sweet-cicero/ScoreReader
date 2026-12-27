@@ -468,6 +468,8 @@ def _marking_abc(item: dict) -> str:
     side = '_' if item.get('placement') == 'below' else '^'
     if re.search(r'[\\|%\r\n]', text):
         text = DIRECTIONS[mark]
+    # music21 reads a comma as a chord separator. Use the small comma only in text.
+    text = text.replace(',', '\ufe50')
     # abcjs splits annotations at every ASCII semicolon. U+037E has the same Unicode canonical form.
     text = text.replace(';', '\u037e')
     if '"' in text:
