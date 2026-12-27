@@ -117,6 +117,10 @@ def ending_label(text: str) -> bool:
 _SECTION_REPEAT = re.compile(
     r'(?:clergy|choir|cantor|people): repeat no\. [1-9]\d?'
     r'|\(repeat “[^”]+” on (?:the )?previous page\)|\(and repeat\)', re.I)
+_CLOSING_REPEAT = re.compile(
+    r'\(repeat the (?:previous|preceding) (?:hymn|verse|refrain|sticheron|idiomelon)\)'
+    r'|\(repeat the same (?:hymn|verse|refrain|sticheron|idiomelon), ?(?:"[^"]+"|“[^”]+”)\)?'
+    r'|\((?:twice|thrice), without a verse in between\.?\)|sing (?:twice|thrice)', re.I)
 _MARGIN_REPEAT = re.compile(
     r'repeat, except last time move on|repeat twice, then the third time with the 3rd ending:', re.I)
 _NEXT_ENDING = re.compile(r'[*]?alternat(?:e|ive) ending (?:on )?next page', re.I)
@@ -180,7 +184,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if direction and text.lower() == 'keep going':
         return 'proceed'
     if direction and (text.lower() == 'repeat here' or _WRITTEN_COUNT.fullmatch(text)
-                      or _MARGIN_PASSES.fullmatch(text)):
+                      or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
         return 'no-breath'
@@ -869,7 +873,8 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
     """Check up to three lines of instructions beside a short staff."""
     opening = word['text'].lower()
     passes = opening in ('first', 'final')
-    if not passes and opening not in ('alternate', 'alternative', 'repeat', 'repeat,'):
+    closing = opening in ('(repeat', '(twice,', '(thrice,', 'sing')
+    if not passes and not closing and opening not in ('alternate', 'alternative', 'repeat', 'repeat,'):
         return None
     left, top = word['x0'], word['top']
     height = word['bottom'] - top
@@ -880,13 +885,13 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
         space = (lines[4] - lines[0]) / 4
         if not (lines[0] - 3 * space <= top <= lines[4] + 6 * space):
             continue
-        repeat = opening.startswith('repeat')
+        repeat = closing or opening.startswith('repeat')
         if repeat:
             if not staff['x1'] - 6 * space <= left <= staff['x1'] + 6 * space:
                 continue
         elif not 0 < staff['x0'] - word['x1'] <= 8 * space:
             continue
-        if passes and not lines[0] - space <= top <= lines[4]:
+        if (passes or closing) and not lines[0] - space <= top <= lines[4]:
             continue
         right = staff['x0'] if passes else left + 12 * height
         block = []
@@ -909,6 +914,9 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
             if passes:
                 if not _MARGIN_PASSES.fullmatch(text):
                     continue
+            elif closing:
+                if not _CLOSING_REPEAT.fullmatch(text):
+                    continue
             elif not (_MARGIN_REPEAT.fullmatch(text) if repeat else ending_label(text)):
                 continue
             x0, x1 = min(w['x0'] for w in block), max(w['x1'] for w in block)
@@ -918,7 +926,8 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
             x = (left + first_line[-1]['x1']) / 2 if repeat else (x0 + x1) / 2
             y = (top + (word['bottom'] if repeat else baseline)) / 2
             return dict(mark='repeat', text=text, x=x, y=y, staff=i,
-                        target_x=staff['x1'] if repeat else staff['x0'], box=[x0, top, x1, baseline])
+                        target_x=staff['x1'] if repeat else staff['x0'], box=[x0, top, x1, baseline],
+                        **({'after_note': True} if closing else {}))
     return None
 
 

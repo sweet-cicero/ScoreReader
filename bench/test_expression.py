@@ -752,6 +752,19 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(expression.vector([_word('final', 125, 256), _word('time', 150, 256)], staves), [])
         self.assertEqual(expression.vector(final + [_word('only', 72, 256)], staves), [])
 
+    def test_two_line_counts_beside_a_final_bar(self):
+        for lines in [('(Repeat the', 'previous hymn)'), ('(Twice, without a', 'verse in between.)'),
+                      ('Sing', 'twice'), ('(Repeat the same', 'idiomelon,"Title.")')]:
+            words = [_word(token, 510 + index * 24, 112 + row * 16)
+                     for row, line in enumerate(lines) for index, token in enumerate(line.split())]
+            count, = expression.vector(words, _STAVES)
+            self.assertEqual((count['text'], count['staff'], count['target_x']), (' '.join(lines), 0, 500))
+            self.assertTrue(count['after_note'])
+            self.assertEqual(expression.normalize(count['text'], direction=True), 'repeat')
+            self.assertEqual(expression.without_markings(words, [count]), [])
+            inside = [dict(w, x0=w['x0'] - 250, x1=w['x1'] - 250) for w in words]
+            self.assertEqual(expression.vector(inside, _STAVES), [])
+
     def test_written_repeat_count_at_a_margin_or_repeat_bar(self):
         for text, x, target in [('*Three times', -15, 20), ('(three times)', 510, 500),
                                 ('Three times', 202, 195), ('Three times', 390, 500)]:
