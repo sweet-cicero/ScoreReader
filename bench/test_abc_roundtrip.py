@@ -517,6 +517,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 pending_fermata = False
                 pending_graces: list[dict] = []
                 arrows = Counter()
+                cancellations = []
                 parentheses = set()
                 upbows = set()
                 enclosed_breaths = set()
@@ -672,7 +673,11 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         arrow = re.fullmatch(r'(\()?([A-G])(♭↑|♯↓)(-?\d+)(?(1)\))', text)
                         signature = re.fullmatch(r'Key ([A-G])(♭↑|♯↓)', text)
                         sign = re.fullmatch(r'(?:([A-G])(-?\d+) )?(\()?([♭♯♮])(?(3)\))', text)
-                        if signature and annotation[1] == '^':
+                        natural = re.fullmatch(r'Key ([A-G])([0-9])♮', text)
+                        if natural and annotation[1] == '^':
+                            assert pos == 0
+                            cancellations.append((natural[1], int(natural[2])))
+                        elif signature and annotation[1] == '^':
                             assert pos == 0 and signature[1] not in key_arrows
                             key_arrows[signature[1]] = 'flat-up' if signature[2] == '♭↑' else 'sharp-down'
                         elif arrow and annotation[1] == '^':
@@ -1069,6 +1074,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 line_pitched_events.append(pitched_evs)
                 bars_out.append({
                     'key': cur_key, 'clef': cur_clef, 'time': cur_time, 'key_accidentals': dict(key_arrows),
+                    **({'key_cancel': cancellations} if cancellations else {}),
                     'duration': pos, 'events': events, 'pitched_events': pitched_evs, 'dynamics': dynamics,
                     'markings': markings, 'annotations': annotations, 'tempos': tempos,
                     'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd, **ending,
@@ -1199,6 +1205,7 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
     from scorereader.markings import DIRECTIONS
 
     assert parsed['key_accidentals'] == bar.get('key_accidentals', {}), f'{label} key accidentals changed.'
+    assert parsed.get('key_cancel', []) == bar.get('key_cancel', []), f'{label} key cancellation changed.'
     expected_marks = sorted(
         (_frac(d['onset']), d['mark'], d.get('placement', 'below'),
          d.get('text', d['mark']), bool(d.get('parentheses')), d.get('number', 1))
@@ -1387,6 +1394,8 @@ def _xml_marks(bar: dict) -> Counter:
         marks[('ending', 'start', str(bar['ending_start']))] += 1
     if bar.get('ending_stop'):
         marks[('ending', 'stop', str(bar.get('ending_num') or bar.get('ending_start') or '1'))] += 1
+    for rank, point in enumerate(bar.get('key_cancel', ())):
+        marks[('key_cancel', rank, *point)] += 1
     for step, mark in bar.get('key_accidentals', {}).items():
         marks[('key', step, mark, bar['key'])] += 1
     for field in ('markings', 'dynamics'):
@@ -2008,6 +2017,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
         key_arrows = {}
         bars_out: list[dict] = []
         for m_el in p_el.findall('measure'):
+            cancellations = []
             bar_time = None
             rep_fwd = False
             rep_bwd = False
@@ -2027,6 +2037,14 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                     div_txt = el.findtext('divisions')
                     if div_txt:
                         divisions = max(1, int(round(float(div_txt))))
+                    cancel = el.findtext('key/cancel')
+                    if cancel is not None:
+                        old = int(cancel)
+                        order = 'FCGDAEB' if old > 0 else 'BEADGCF'
+                        for mark in el.findall('key/key-octave[@cancel="yes"]'):
+                            rank = int(mark.get('number'))
+                            assert 1 <= rank <= abs(old) <= 7
+                            cancellations.append((order[rank - 1], int(mark.text)))
                     fifths_txt = el.findtext('key/fifths')
                     if fifths_txt is not None:
                         cur_key = int(fifths_txt)
@@ -2255,6 +2273,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                 grace['after'] = True
                 graces.append(grace)
             b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key, **endings}
+            if cancellations:
+                b_dict['key_cancel'] = cancellations
             if key_arrows:
                 b_dict['key_accidentals'] = dict(key_arrows)
             if markings:

@@ -2455,7 +2455,28 @@ def key_signs(bar: dict) -> dict[str, str]:
     return signs
 
 
+def cancelled_key(bar: dict) -> tuple[int, int]:
+    """Return the old fifths and the index of the first printed natural in that key."""
+    naturals = bar['key_cancel']
+    letters = ''.join(step for step, _ in naturals)
+    if not letters or any(len(step) != 1 or not 0 <= octave <= 9 for step, octave in naturals):
+        raise ValueError('Invalid pitch in a key cancellation.')
+    for sign, order in ((1, 'FCGDAEB'), (-1, 'BEADGCF')):
+        if order.startswith(letters):
+            return sign * len(letters), 1
+        # A shorter key can keep the first signs and cancel only the rest.
+        offset = sign * bar['key']
+        if offset > 0 and order[offset:].startswith(letters):
+            return sign * (offset + len(letters)), offset + 1
+    raise ValueError(f'Invalid order of naturals in a key cancellation: {letters!r}.')
+
+
 def _key_xml(bar: dict) -> str:
+    if bar.get('key_cancel'):
+        old, first = cancelled_key(bar)
+        octaves = ''.join(f'<key-octave number="{i}" cancel="yes">{octave}</key-octave>'
+                          for i, (_, octave) in enumerate(bar['key_cancel'], first))
+        return f'<key><cancel>{old}</cancel><fifths>{bar["key"]}</fifths>{octaves}</key>'
     if not bar.get('key_accidentals'):
         return f'<key><fifths>{bar["key"]}</fifths></key>'
     signs = ''.join(f'<key-step>{step}</key-step><key-alter>{ACCIDENTAL_ALTERS[sign]}</key-alter>'
@@ -2725,7 +2746,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
             out.append(f'<measure number="{index + 1}">')
             bar_time = bar.get('time')
             state = (bar['clef'], bar['key'], bar_time, bar.get('key_accidentals'))
-            if state != shown:
+            if state != shown or bar.get('key_cancel'):
                 if bar['clef'] == 'F':
                     sign, line = 'F', 4
                 elif bar['clef'] == 'C':
@@ -3454,6 +3475,8 @@ def _split_staff_bars(
                 new_bar['system'] = src_bar['system']
             if src_bar.get('bar_style') and not rep_info.get('repeat_backward'):
                 new_bar['bar_style'] = src_bar['bar_style']
+            if src_bar.get('key_cancel'):
+                new_bar['key_cancel'] = list(src_bar['key_cancel'])
             if src_bar.get('key_accidentals'):
                 new_bar['key_accidentals'] = dict(src_bar['key_accidentals'])
             if 'page' in src_bar:

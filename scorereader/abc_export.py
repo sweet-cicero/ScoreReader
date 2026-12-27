@@ -12,7 +12,7 @@ from fractions import Fraction
 
 from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
 from .markings import ACCIDENTAL_ALTERS, DIRECTIONS
-from .music import STEPS, direction_text, key_alters, key_signs
+from .music import STEPS, cancelled_key, direction_text, key_alters, key_signs
 
 KEY_NAMES: dict[int, str] = {
     -7: 'Cb', -6: 'Gb', -5: 'Db', -4: 'Ab', -3: 'Eb', -2: 'Bb', -1: 'F',
@@ -677,6 +677,10 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         labels = ''.join(f'"^Key {step}{_ARROW_SIGNS[sign]}"' for step, sign in key_signs(bar).items()
                          if sign in _ARROW_SIGNS)
         directions[Fraction(0)] = labels
+    if bar.get('key_cancel'):
+        cancelled_key(bar)
+        labels = ''.join(f'"^Key {step}{octave}♮"' for step, octave in bar['key_cancel'])
+        directions[Fraction(0)] = labels + directions.get(Fraction(0), '')
     # Keep each numbered instruction beside its level when all passes start on the same note.
     items = [(item, render) for group, render in (('markings', _marking_abc), ('dynamics', _dynamic_abc))
              for item in bar.get(group, ())]
