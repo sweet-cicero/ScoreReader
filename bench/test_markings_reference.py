@@ -217,6 +217,18 @@ class ReferenceTest(unittest.TestCase):
         letters[2]['opacity'] = 0
         self.assertEqual(_page([staff, *letters])['marks'], [])
 
+    def test_quoted_order_of_multiple_passes(self):
+        initial = _run('Times', 'Sing twice, then “One” and repeat again; then “Two”', x=20, size=10)
+        first = _run('Times-Italic', 'Sing twice, then "A", and sing a third time; then "B",', x=70, y=200, size=10)
+        last = _run('Times-Italic', 'and continue with "Last section"', x=85, y=212, size=10)
+        labels = _page([initial, first, last])['marks']
+        self.assertEqual([(m['mark'], m['text']) for m in labels], [
+            ('repeat', 'Sing twice, then “One” and repeat again; then “Two”'),
+            ('repeat', 'Sing twice, then "A", and sing a third time; then "B", and continue with "Last section"')])
+        self.assertEqual(_page([first, dict(last, type=3)])['marks'], [])
+        self.assertEqual(_page([first, dict(last, font='Small')])['marks'], [])
+        self.assertEqual(_page([first])['marks'], [])
+
     def test_sung_count_in_words(self):
         row = _page([_run('Times', 'Troparion - Tone 4: Sing three times'),
                      _run('Times', 'SING TWO TIMES (Quickly)', y=160),

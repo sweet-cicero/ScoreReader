@@ -603,6 +603,27 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         yield _entry('tempo' if cue == 'tempo' else 'ad-lib', (chars[start][2][0] + chars[-1][3][2]) / 2,
                      chars[start][2][1] - size * 0.33, size)
         return
+    if re.fullmatch(r'sing twice, then ["“][^"”]+["”],? and (?:sing a third time|repeat again); '
+                    r'then ["“][^"”]+["”],?', cue):
+        x0, y = chars[len(text) - len(text.lstrip())][2]
+        x1 = chars[len(text.rstrip()) - 1][3][2]
+        instruction = text.strip()
+        if instruction.endswith(','):
+            # A trailing comma requires a destination on the next baseline in the same typeface.
+            rows = (run for span in spans if span['font'] == font and span.get('type') != 3
+                    and span.get('opacity') != 0 for run in _text_rows(span))
+            for run in rows:
+                x, baseline = run[0][2]
+                if abs(x - x0) > 2 * size or not .7 * size <= baseline - y <= 1.6 * size:
+                    continue
+                tail = ''.join(chr(c[0]) for c in run).strip()
+                if re.fullmatch(r'and continue with ["“][^"”]+["”]', tail, re.I):
+                    instruction += ' ' + tail
+                    break
+            else:
+                return
+        yield dict(_entry('repeat', (x0 + x1) / 2, y - .33 * size, size), text=instruction)
+        return
     if _SINGING.fullmatch(cue.strip('()').rstrip('.')):
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]

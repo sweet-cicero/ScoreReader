@@ -125,6 +125,10 @@ def ending_label(text: str) -> bool:
     return text in ('Final', 'Final:', 'FINAL:') or bool(_ENDING_LABEL.fullmatch(text))
 
 
+_QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
+_SUNG_SEQUENCE = re.compile(
+    rf'sing twice, then {_QUOTED_CUE},? and (?:repeat again|sing a third time); then {_QUOTED_CUE}'
+    rf'(?:, and continue with {_QUOTED_CUE})?', re.I)
 _SECTION_REPEAT = re.compile(
     r'(?:clergy|choir|cantor|people): repeat no\. [1-9]\d?'
     r'|\[repeat [\w ]+(?:…|\.{3})\]'
@@ -267,7 +271,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
-                      or _PASS_CONDITION.fullmatch(text) or _NAMED_SECTION.fullmatch(text)
+                      or _PASS_CONDITION.fullmatch(text) or _NAMED_SECTION.fullmatch(text) or _SUNG_SEQUENCE.fullmatch(text)
                       or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
@@ -990,6 +994,49 @@ def _page_turn(rows, index, staves):
                 staff=len(staves) - 1, target_x=staff['x1'])
 
 
+def _sung_sequence(rows, index, staves):
+    """Keep a count and its quoted instructions together at the repeat sign."""
+    row = rows[index]
+    if not row or row[0]['text'].lower() != 'sing':
+        return None
+    first = row[0]
+    height = first['bottom'] - first['top']
+    # A separate credit can share the first baseline.
+    for j in range(1, len(row)):
+        if row[j]['x0'] - row[j - 1]['x1'] > 2 * height:
+            row = row[:j]
+            break
+    text = ' '.join(w['text'] for w in row)
+    last = row[-1]
+    box = [first['x0'], first['top'], last['x1'], first['bottom']]
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    if text.endswith(',') and index + 1 < len(rows) and rows[index + 1]:
+        tail = sorted(rows[index + 1], key=lambda w: w['x0'])
+        if (not 0 < tail[0]['bottom'] - box[3] < 1.8 * height
+                or tail[-1]['x1'] < box[0] or tail[0]['x0'] > box[2]):
+            return None
+        text += ' ' + ' '.join(w['text'] for w in tail)
+        box = [min(box[0], tail[0]['x0']), box[1], max(box[2], tail[-1]['x1']), tail[0]['bottom']]
+        index += 1
+    if not _SUNG_SEQUENCE.fullmatch(text):
+        return None
+    for i, staff in enumerate(staves):
+        if 'lines' not in staff or not staff['x0'] <= x <= staff['x1']:
+            continue
+        lines = staff['lines']
+        space = (lines[4] - lines[0]) / 4
+        for edge, kind in staff.get('repeat_edges', ()):
+            if kind == 'repeat_forward' and 0 < lines[0] - y < 8 * space and abs(edge - first['x0']) < 4 * space:
+                target = dict(target_x=edge, before_note=True)
+            elif (kind == 'repeat_backward' and 3 * space < y - lines[4] <= 12 * space
+                  and abs(staff['x1'] - edge) < 3 * space):
+                target = dict(target_x=staff['x1'], after_note=True)
+            else:
+                continue
+            return dict(mark='repeat', text=text, x=x, y=y, box=box, staff=i, **target), index
+    return None
+
+
 def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> dict | None:
     """Place a return instruction under the preceding system. Preserve the printed quotation marks."""
     row = rows[index]
@@ -1337,8 +1384,15 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
     marks = []
     endings = {w['text'] for w in words if w['text'] in ('Twice', 'Third', 'time')
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
+    skip_row = -1
     for row_num, row in enumerate(rows):
+        if row_num == skip_row:
+            continue
         row.sort(key=lambda w: w['x0'])
+        if sequence := _sung_sequence(rows, row_num, staves):
+            cue, skip_row = sequence
+            marks.append(cue)
+            continue
         if section := _page_turn(rows, row_num, staves) or _section_return(rows, row_num, staves):
             marks.append(section)
             continue

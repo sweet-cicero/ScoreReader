@@ -800,6 +800,33 @@ class ExpressionTest(unittest.TestCase):
             low = [dict(w, top=156, bottom=170) for w in words]
             self.assertEqual(expression.vector(low, [staff]), [])
 
+    def test_sing_twice_then_repeat_after_a_quoted_title(self):
+        staff = dict(_STAVES[0], repeat_edges=[(60, 'repeat_forward'), (497, 'repeat_backward')])
+        heading = 'Sing twice, then "First" and repeat again; then "Second"'
+        words = [_word(w, 65 + i * 23) for i, w in enumerate(heading.split())]
+        credit = _word('Traditional', 448)
+        cue, = expression.vector(words + [credit], [staff])
+        self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('repeat', heading, 60))
+        self.assertEqual(expression.without_markings(words + [credit], [cue]), [credit])
+        self.assertEqual(expression.normalize(heading, direction=True), 'repeat')
+        self.assertFalse(expression.vector(words, _STAVES))
+        self.assertFalse(expression.vector(words[:-1], [staff]))
+
+    def test_sung_sequence_ends_at_the_repeat_before_the_next_staff(self):
+        staves = [dict(_STAVES[0], repeat_edges=[(497, 'repeat_backward')]),
+                  dict(_STAVES[0], lines=[250, 260, 270, 280, 290])]
+        first = 'Sing twice, then “First”, and sing a third time; then “Second”,'
+        tail = 'and continue with “Next title ...”'
+        words = [_word(w, 80 + i * 24, y) for line, y in [(first, 192), (tail, 208)]
+                 for i, w in enumerate(line.split())]
+        cue, = expression.vector(words, staves)
+        self.assertEqual((cue['mark'], cue['text']), ('repeat', first + ' ' + tail))
+        self.assertEqual((cue['staff'], cue['target_x']), (0, 500))
+        self.assertEqual(expression.normalize(cue['text'], direction=True), 'repeat')
+        self.assertEqual(expression.without_markings(words, [cue]), [])
+        self.assertFalse(expression.vector(words[:len(first.split())], staves))
+        self.assertIsNone(expression.normalize(first + ' and continue with', direction=True))
+
     def test_repeat_a_named_section_before_the_following_system(self):
         staves = [_STAVES[0], dict(_STAVES[0], lines=[232, 242, 252, 262, 272])]
         for text in ['Repeat Prosomion 2: "Title..."', '(Repeat Sticheron Three: "Title . . . ")']:
