@@ -938,6 +938,21 @@ class ExpressionTest(unittest.TestCase):
             mark, = expression.vector(words, _STAVES)
             self.assertEqual(mark['text'], 'Repeat “O Lord...”')
 
+    def test_continue_to_a_named_hymn(self):
+        text = 'Continue to "Next hymn ..."'
+        words = [_word(t, 370 + i * 25) for i, t in enumerate(text.split())]
+        cue, = expression.vector(words, _STAVES)
+        self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
+        self.assertIsNone(expression.normalize('Continue to sing the hymn.'))
+
+    def test_final_refrain_begins_at_the_sung_passage(self):
+        text = 'Sing Alleluia only at very end.'
+        words = [_word(t, 40 + i * 25) for i, t in enumerate(text.split())]
+        cue, = expression.vector(words, _STAVES)
+        self.assertEqual((cue['mark'], cue['text'], cue['staff']), ('repeat', text, 0))
+        self.assertLess(cue['target_x'], 65)
+        self.assertIsNone(expression.normalize('Sing Alleluia'))
+
     def test_repeat_title_with_separate_ellipsis(self):
         for prefix, title, expected in [
             ('After singing Verse 6,', '"Come let us ..."', '“Come let us...”'),

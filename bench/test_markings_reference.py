@@ -79,6 +79,13 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in _page([word, level])['marks']], ['piu'])
         self.assertEqual(_page([word])['marks'], [])
 
+    def test_final_refrain_and_next_hymn(self):
+        for text, mark in [('Sing Alleluia only at very end.', 'repeat'),
+                           ('Continue to "Next hymn ..."', 'proceed')]:
+            with self.subTest(text=text):
+                cue, = _page([_run('Times-Italic', text, x=40, size=12)])['marks']
+                self.assertEqual((cue['mark'], cue['text']), (mark, text))
+
     def test_tempo_and_expression_phrases(self):
         staff = _run('Maestro', '%', y=110)
         for text, mark in [('Alla Marcia', 'alla-marcia'), ('Andant', 'andante'),

@@ -41,7 +41,7 @@ _ENDING_STARTS = {
 }
 _REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | _ENDING_STARTS | set(SINGER_CUES) | {
-    'unis', 'div',
+    'unis', 'div', 'continue',
     'ten', 'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
 }
 _MULTIPLIER = r'(?:[1-9][0-9]? ?[xX×]|[xX×] ?[1-9][0-9]?)'
@@ -146,6 +146,8 @@ _RUBRIC = re.compile(
 )
 
 
+_CONTINUE = re.compile(r'continue to (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)[.]?', re.I)
+_FINAL_CHORUS = re.compile(r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end[.]?', re.I)
 _VERSE_END = re.compile(r'End here after [Vv]erse [1-9][0-9]?\.?')
 
 
@@ -177,6 +179,10 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if text.count('"') == 2 and 'repeat' in text.lower():
         # Keep the source title and spacing for export. Use standard quotation marks only for the lookup.
         text = _quotes(re.sub(' +', ' ', text))
+    if _CONTINUE.fullmatch(text):
+        return 'proceed'
+    if _FINAL_CHORUS.fullmatch(text):
+        return 'repeat'
     if _VERSE_END.fullmatch(text):
         return 'fine'
     if repeat_rubric(text):
@@ -312,7 +318,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     key = _key(first['text']).split(' ')[0]
     repeat = (key in _REPEAT_STARTS or key in _ENDING_STARTS or key in ('sing', 'sung')
               or _numeric_start(first['text'], row, start))
-    limit = 20 if repeat or key in ('sung', 'optional') else 6
+    limit = 20 if repeat or key in ('continue', 'sung', 'optional') else 6
     for j in range(start, min(start + limit, len(row))):
         word = row[j]
         # A printer can leave a wider gap before the beat unit.
@@ -336,6 +342,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,)').isdigit())
+                           and not (key == 'continue' and _TITLE_END.fullmatch(token))
                            and not (repeat and token == '×')
                            and not (words[-1].lower().rstrip('.') in ('mvt', 'movement') and token.isdigit())
                            and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
@@ -1213,6 +1220,10 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                 # A long phrase starts at the affected note. Navigation commands end at the jump.
                 jump = mark.startswith(('da-capo', 'dal-segno')) or mark in ('fine', 'to-coda')
                 target = max(x, x1 - space) if jump else min(x, x0 + space)
+                if mark == 'proceed' and _CONTINUE.fullmatch(text):
+                    # A named destination at the end of the system follows the final release.
+                    edge = staves[index]['x1']
+                    target = edge if x1 >= edge - 4 * space else x1
                 box = [x0, top, x1, bottom]
                 # A breathing instruction starts over the first note of a slur.
                 if mark == 'no-breath':

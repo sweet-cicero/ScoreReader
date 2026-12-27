@@ -589,6 +589,14 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         yield _entry('tempo' if cue == 'tempo' else 'ad-lib', (chars[start][2][0] + chars[-1][3][2]) / 2,
                      chars[start][2][1] - size * 0.33, size)
         return
+    if (re.fullmatch(r'continue to ["“][^"”]+["”]\.?', cue)
+            or re.fullmatch(r'sing (?:the )?(?:alleluia|chorus|refrain) only at (?:the )?(?:very )?end\.?', cue)):
+        start, end = len(text) - len(text.lstrip()), len(text.rstrip())
+        x0, y = chars[start][2]
+        x1 = chars[end - 1][3][2]
+        name = 'proceed' if cue.startswith('continue') else 'repeat'
+        yield dict(_entry(name, (x0 + x1) / 2, y - .33 * size, size), text=text.strip())
+        return
     if cue in ('più', 'piu'):
         x0, y = chars[0][2]
         x1 = chars[-1][3][2]
