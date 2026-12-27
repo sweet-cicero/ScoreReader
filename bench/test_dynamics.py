@@ -398,6 +398,26 @@ class DynamicsTest(unittest.TestCase):
         level, rise = attach(self.staves, {0: bars}, marks)
         self.assertEqual((level['onset'], rise['onset'], rise['end_bar'], rise['end_onset']), (4, 4, 1, 6))
 
+    def test_wide_level_under_two_notes(self):
+        staff = dict(x0=10, x1=400, rows=[100, 110, 120, 130, 140], system=0)
+        notes = [dict(x=x, onset=t, voice=1, length=1) for t, x in enumerate((80, 100, 120))]
+
+        def check(center, width, expected, *, rest=False):
+            bar = dict(notes=[dict(notes[0], rest=rest), *notes[1:]])
+            level = dict(x=center, y=165, mark='sfz')
+            if width:
+                level['level_box'] = (center - width / 2, 152, center + width / 2, 178)
+            result, = attach([staff], {0: [bar]}, [level])
+            self.assertEqual((result['onset'], bar['dynamics'][0]['onset']), (expected, expected))
+
+        check(93, 38, 0)
+        check(93, 38, 1, rest=True)
+        check(93, 16, 1)
+        check(93, None, 1)
+        check(100, 50, 1)
+        check(113, 38, 1)
+        check(120, 38, 2)
+
     def test_level_midway_between_repeated_notes(self):
         staves = [dict(x0=10, x1=400, rows=[100 + 120 * i + 10 * j for j in range(5)], system=0, number=i)
                   for i in range(4)]

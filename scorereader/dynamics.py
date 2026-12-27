@@ -607,6 +607,17 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
                     break
     first = min(points, key=lambda p: (abs(p.x - x), p.voice, p.time))
 
+    if 'rows' in staff and 'level_box' in symbol and not first.rest and first.onset > 0:
+        # The first letter of a wide level can align with one note while the last letter extends past the next note.
+        left, _, right, _ = symbol['level_box']
+        if x + 0.25 * space <= first.x <= right:
+            for lead in points:
+                if (lead.bar == first.bar and not lead.rest and lead.voice == first.voice
+                        and lead.onset + lead.length == first.onset and left <= lead.x <= left + space
+                        and lead.x < x):
+                    first = lead
+                    break
+
     if 'rows' in staff and symbol['mark'] in WORDS and 'box' in symbol:
         # A complete word can start over a note and extend over the next beat.
         left, _, right, _ = symbol['box']

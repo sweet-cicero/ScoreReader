@@ -9,11 +9,13 @@ import io
 import unittest
 from xml.etree import ElementTree
 
+import numpy as np
+
 from bench import drawn_check
 from bench.audit_markings import page_marks
 from bench.check_accidental_exports import _abc_signs, _xml_signs
 from bench.test_abc_roundtrip import (
-    assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc,
+    assert_abc_markings, assert_marking_roundtrip, assert_roundtrip, musicxml_to_parts, parse_abc,
 )
 from scorereader.abc_export import to_abc
 
@@ -68,6 +70,32 @@ def _score(group: str, marks: dict[int, str]) -> str:
             f'</attributes>{"".join(notes)}</measure></part></score-partwise>')
 
 
+def _response(beats, level, onset):
+    """Write a short exercise with the same rhythm on two staves."""
+    score = ElementTree.fromstring(_score('levels', {onset: level}))
+    score.find('part-list/score-part/part-name').text = ''
+    parts = score.find('part-list')
+    parts.insert(0, ElementTree.fromstring(
+        '<part-group type="start" number="1"><group-symbol>bracket</group-symbol>'
+        '<group-barline>yes</group-barline></part-group>'))
+    parts.append(ElementTree.fromstring('<score-part id="P2"><part-name/></score-part>'))
+    parts.append(ElementTree.fromstring('<part-group type="stop" number="1"/>'))
+    upper = score.find('part/measure')
+    upper.find('attributes/time/beats').text = str(beats)
+    for note in upper.findall('note')[beats:]:
+        upper.remove(note)
+    upper.append(ElementTree.fromstring('<barline location="right"><bar-style>light-heavy</bar-style></barline>'))
+    lower = ElementTree.fromstring(ElementTree.tostring(upper))
+    lower.remove(lower.find('direction'))
+    lower.find('attributes/clef/sign').text = 'F'
+    lower.find('attributes/clef/line').text = '4'
+    for note in lower.findall('note'):
+        note.find('pitch/octave').text = '3'
+        note.find('stem').text = 'up'
+    ElementTree.SubElement(score, 'part', id='P2').append(lower)
+    return ElementTree.tostring(score, encoding='unicode')
+
+
 class EngravedMarkingsTest(unittest.TestCase):
     def check(self, font, group, marks):
         import verovio
@@ -105,6 +133,41 @@ class EngravedMarkingsTest(unittest.TestCase):
         signs = _xml_signs(score)
         self.assertEqual(_xml_signs(xml), signs)
         self.assertEqual(_abc_signs(parsed), {(p, b, None, t): v for (p, b, _, t), v in signs.items()})
+
+    def test_short_responses(self):
+        import verovio
+        from tools.verovio_synth import SMUFL_FONTS, _render_svg_to_grey
+
+        for font in SMUFL_FONTS:
+            for beats, level, onset in ((2, 'mf', 0), (3, 'sfz', 0), (4, 'sfz', 1)):
+                with self.subTest(font=font, beats=beats, level=level, onset=onset):
+                    score = _response(beats, level, onset)
+                    source = musicxml_to_parts(io.StringIO(score))[0]
+                    toolkit = verovio.toolkit()
+                    toolkit.setOptions(dict(font=font, adjustPageHeight=True, adjustPageWidth=True, breaks='none',
+                                            header='none', footer='none', spacingLinear=0.25, spacingNonLinear=0.5,
+                                            pageMarginTop=150, svgViewBox=True))
+                    self.assertTrue(toolkit.loadData(score))
+                    svg = toolkit.renderToSVG(1)
+                    # Render at 20 pixels per staff space. Keep the margins of a full page.
+                    width = float(ElementTree.fromstring(svg).get('viewBox').split()[2])
+                    image = _render_svg_to_grey(svg, round(width * 20 / 18))
+                    grey = np.pad(image, ((100, 150), (80, 2550 - 80 - image.shape[1])), constant_values=255)
+                    staves = drawn_check.find_staves(grey)
+                    self.assertEqual(len(staves), 2)
+                    systems = drawn_check.find_systems(grey, staves)
+                    self.assertEqual(systems, [[0, 1]])
+                    page = drawn_check.read_page(*drawn_check.clean_page(grey, staves, systems))
+                    self.assertEqual(len(page['notes']), 2 * beats)
+                    self.assertEqual(len(page_marks(page)), 1)
+                    self.assertEqual(page['opening_meter'], (beats, 4, None))
+                    assert_marking_roundtrip(source, page['parts'])
+                    xml = musicxml_to_parts(io.StringIO(page['musicxml']))[0]
+                    assert_marking_roundtrip(source, xml)
+                    abc = to_abc(page['parts'], names=page['names'])
+                    parsed = parse_abc(abc, strict_meter=True, strict_note_durs=True)
+                    assert_roundtrip(source, parsed)
+                    assert_abc_markings(source, parsed)
 
     def test_symbols(self):
         from tools.verovio_synth import SMUFL_FONTS
