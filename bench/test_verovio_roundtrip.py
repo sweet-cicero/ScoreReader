@@ -26,6 +26,7 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -1071,7 +1072,8 @@ def degrade_mild_scan(grey: np.ndarray, seed: int) -> np.ndarray:
     return np.clip(out, 0.0, 255.0).astype(np.uint8)
 
 
-def run_scorereader_on_png(png_path: Path, title: str = 'roundtrip') -> tuple[str | None, float]:
+def run_scorereader_on_png(png_path: Path, title: str = 'roundtrip', *,
+                           abc_path: Path | None = None) -> tuple[str | None, float]:
     """Runs ScoreReader end-to-end on one PNG image and returns (musicxml_text, elapsed_sec)."""
     t0 = time.time()
     grey = cv2.imread(str(png_path), cv2.IMREAD_GRAYSCALE)
@@ -1085,7 +1087,11 @@ def run_scorereader_on_png(png_path: Path, title: str = 'roundtrip') -> tuple[st
     staves, systems = lost_staves(grey, staves, systems)
     clean, places = clean_page(grey, staves, systems)
     res = read_page(clean, places, title=title)
-    return res['musicxml'], time.time() - t0
+    elapsed = time.time() - t0
+    if abc_path is not None:
+        from scorereader.abc_export import to_abc
+        abc_path.write_text(to_abc(res['parts'], title=title, names=res['names']), encoding='utf-8')
+    return res['musicxml'], elapsed
 
 
 def _read_repeats_and_slurs_xml(path: Path) -> tuple[set[tuple[int, str]], list[list[tuple[Fraction, int, Fraction, int]]]]:
@@ -1311,7 +1317,7 @@ def score_musicxml_pair(gt_xml_path: Path, pred_xml_path: Path, voices_per_staff
     }
 
 
-def _eval_one_job(task: tuple[dict[str, Any], str, str, str, int]) -> dict[str, Any]:
+def _eval_one_job(task: tuple[dict[str, Any], str, str, str, int], *, check_exports: bool = False) -> dict[str, Any]:
     """Worker: renders one (case, font, condition), runs ScoreReader, and returns scored metrics."""
     case, font_name, condition, work_dir_s, seed = task
     work_dir = Path(work_dir_s)
@@ -1335,11 +1341,19 @@ def _eval_one_job(task: tuple[dict[str, Any], str, str, str, int]) -> dict[str, 
         png_path = clean_png
 
     pred_xml_path = work_dir / f'{tag}.pred.musicxml'
-    xml_text, sec = run_scorereader_on_png(png_path, title=tag)
+    abc_path = work_dir / f'{tag}.pred.abc' if check_exports else None
+    xml_text, sec = run_scorereader_on_png(png_path, title=tag, abc_path=abc_path)
+    if check_exports and not xml_text:
+        raise ValueError(f'ScoreReader found no staff in {png_path}.')
     if xml_text:
         pred_xml_path.write_text(xml_text, encoding='utf-8')
 
     scored = score_musicxml_pair(gt_path, pred_xml_path, case['voices_per_staff'])
+    if abc_path is not None:
+        from bench.printed_events import compare_exports
+        from bench.test_abc_roundtrip import parse_abc
+        parsed = parse_abc(abc_path.read_text(encoding='utf-8'))
+        scored['exports'] = compare_exports(case['musicxml'], xml_text, parsed)
     scored.update({
         'id': cid,
         'font': font_name,
@@ -1397,6 +1411,8 @@ def main() -> int:
     parser.add_argument('--out-dir', default=str(TMP_OUT), help='Temporary directory for PNGs and XMLs')
     parser.add_argument('--json-out', default=str(TMP_OUT / 'roundtrip_summary.json'), help='JSON summary output path')
     parser.add_argument('--workers', type=int, default=8, help='Parallel worker processes')
+    parser.add_argument('--check-exports', action='store_true',
+                        help='Check each written note in MusicXML and ABC against the input. Fail on any difference.')
     args = parser.parse_args()
 
     os.environ.setdefault('OMP_NUM_THREADS', '1')
@@ -1409,6 +1425,8 @@ def main() -> int:
         keep = {c.strip() for c in args.cases.split(',') if c.strip()}
         suite = [c for c in suite if c['id'] in keep]
 
+    if not suite or not fonts or not conditions:
+        parser.error('Select at least one score, font, and condition.')
     work_dir = Path(args.out_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1428,12 +1446,13 @@ def main() -> int:
                 tasks.append((case, font, cond, str(work_dir), 7000 + idx * 31))
                 idx += 1
 
+    evaluate = partial(_eval_one_job, check_exports=args.check_exports)
     rows: list[dict[str, Any]] = []
     if args.workers > 1:
         with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            rows = list(pool.map(_eval_one_job, tasks))
+            rows = list(pool.map(evaluate, tasks))
     else:
-        rows = [_eval_one_job(t) for t in tasks]
+        rows = [evaluate(t) for t in tasks]
 
     elapsed = time.time() - t0
     overall = _aggregate(rows)
@@ -1489,6 +1508,17 @@ def main() -> int:
     print(f"\nTop length confusions: {overall['len_conf']}")
     print(f"Pitch error breakdown: {overall['pitch_err']}")
 
+    differences = []
+    if args.check_exports:
+        for name in ('xml', 'abc'):
+            expected = sum(row['exports']['expected'] for row in rows)
+            matched = sum(row['exports'][name] for row in rows)
+            extras = sum(row['exports']['extra_' + name] for row in rows)
+            print(f'{name.upper()} matched {matched}/{expected} written notes with {extras} extra.')
+        differences = [row for row in rows if any(row['exports'].get(name + '_differences') for name in ('xml', 'abc'))]
+        for row in differences:
+            print(f"Check {row['id']} in {row['font']} ({row['condition']}).")
+
     if args.json_out:
         out_p = Path(args.json_out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -1501,7 +1531,7 @@ def main() -> int:
             'runs': rows,
         }, indent=2) + '\n', encoding='utf-8')
         print(f'Wrote JSON summary -> {out_p}')
-    return 0
+    return int(bool(differences))
 
 
 if __name__ == '__main__':

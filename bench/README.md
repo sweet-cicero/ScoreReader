@@ -196,6 +196,18 @@ The test renders MusicXML with known markings, reads the images, and checks both
 It includes scores without markings to check for extra symbols.
 Report these results separately from the hymn results.
 
+To check every written note in the five-font benchmark, run the following command.
+
+```sh
+python -m bench.test_verovio_roundtrip --check-exports
+```
+
+The check compares each MusicXML and ABC note with the source MusicXML before it joins tied notes.
+It checks the staff, voice, measure, onset, duration, pitch, key, tie endpoints, and printed accidental.
+It counts each chord tone and grace note separately.
+A difference in either format causes a nonzero exit status.
+The JSON report lists missing and extra notes for each image.
+
 ### Byzantine tempo signs
 
 Use PyMuPDF to check six EZ Special I signs and eight inline Neanes signs.
