@@ -597,6 +597,14 @@ class ArticulationTest(unittest.TestCase):
             cv2.line(self.bare, (x, 119), (x + 19, 79), 1, 2)
         self.assertEqual(self.read(), [(580, 'caesura')])
 
+    def test_wide_caesura_at_the_last_barline(self):
+        cv2.line(self.bare, (804, 93), (834, 54), 1, 4)
+        self.assertEqual(self.read(), [])
+        cv2.line(self.bare, (819, 93), (849, 54), 1, 4)
+        self.assertEqual(self.read(), [(700, 'caesura')])
+        self.bare = self.bare[:, :850]
+        self.assertEqual(self.read(), [(700, 'caesura')])
+
     def test_sloped_natural_is_not_a_caesura(self):
         cv2.line(self.bare, (625, 107), (638, 79), 1, 2)
         cv2.line(self.bare, (631, 119), (645, 91), 1, 2)

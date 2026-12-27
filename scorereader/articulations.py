@@ -801,7 +801,11 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
                       ('breath-mark', cv2.resize(comma, (10, 15)), 0.77, 0, 0)])
     for mark, template, threshold, run, gap in templates:
         cutoff = 0.72 if mark == 'breath-mark' else threshold
-        scores = cv2.matchTemplate(band, template, cv2.TM_CCOEFF_NORMED)
+        # A wide caesura at the last barline can fill the one-space margin.
+        # Pad the template search without reading marks from the next staff.
+        margin = max(0, (template.shape[1] + 1) // 2 - 12)
+        source = cv2.copyMakeBorder(band, 0, 0, 0, margin, cv2.BORDER_CONSTANT) if margin else band
+        scores = cv2.matchTemplate(source, template, cv2.TM_CCOEFF_NORMED)
         for row, col in zip(*np.where((scores >= cutoff) & (scores == cv2.dilate(scores, np.ones((7, 7), np.uint8))))):
             x = x0 + (int(col) + template.shape[1] / 2) / scale
             y = y0 + (int(row) + template.shape[0] / 2) / scale
@@ -810,7 +814,7 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
                 ys = np.arange(4, 26)
                 xs = np.rint(3 + (26 - ys) * run / 23).astype(int)
                 # A sloped natural has two parallel strokes. Only one reaches each end.
-                strokes = [band[row + ys, col + xs + shift] > 70 for shift in (0, gap)]
+                strokes = [source[row + ys, col + xs + shift] > 70 for shift in (0, gap)]
                 if any(s.mean() < 0.61 or s[:6].sum() < 3 or s[-6:].sum() < 3 for s in strokes):
                     continue
             if mark == 'breath-mark':
