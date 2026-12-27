@@ -30,6 +30,46 @@ class Word(NamedTuple):
         return self.y + self.h / 2
 
 
+def margin_cue(grey, staff):
+    """Read an isolated singer instruction to the left of the first staff in a system."""
+    import cv2
+    import numpy as np
+    from . import ocr
+
+    left, space = int(staff['left']), staff['space']
+    if space < 8 or left < 4 * space or left > grey.shape[1]:
+        return None
+    y = staff['lines'][0][0][1]
+    top = max(0, round(y - 2 * space))
+    start = max(0, round(left - 16 * space))
+    margin = grey[top:round(y + 6 * space), start:left]
+    if not margin.size:
+        return None
+    stats = cv2.connectedComponentsWithStats((margin < 185).astype(np.uint8))[2][1:]
+    # Ignore the bracket and the dot above the i.
+    letters = [(x, t, w, h) for x, t, w, h, area in stats.tolist()
+               if .55 * space < h < 2.4 * space and .1 * space < w < 2.9 * space
+               and area > .07 * space ** 2 and x + w < margin.shape[1] - .9 * space]
+    if len(letters) != 6:
+        return None
+    x0, x1 = min(x for x, _, _, _ in letters), max(x + w for x, _, w, _ in letters)
+    y0, y1 = min(t for _, t, _, _ in letters), max(t + h for _, t, _, h in letters)
+    if not (3.5 * space < x1 - x0 < 9 * space and space < y1 - y0 < 2.4 * space
+            and y <= top + (y0 + y1) / 2 <= y + 4 * space
+            and min(t + h for _, t, _, h in letters) >= y1 - .4 * space and ocr.available()):
+        return None
+    pad = round(.45 * space)
+    crop = margin[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
+    try:
+        words = ocr._line(cv2.resize(crop, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC), lang='eng')
+    except OSError:
+        return None
+    if len(words) != 1 or words[0][0].lower() != 'unison' or words[0][3] < 70:
+        return None
+    return dict(mark='unison', text=words[0][0], x=start + (x0 + x1) / 2,
+                y=top + (y0 + y1) / 2, target_x=left, before_staff=True)
+
+
 def pitch_cues(grey, staff):
     """Find paired pencil cues for the deacon and the pitch of the next entry."""
     import cv2

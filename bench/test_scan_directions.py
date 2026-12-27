@@ -26,6 +26,33 @@ class ScanDirectionsTest(unittest.TestCase):
     def read(self, page, clear=(), existing=None):
         return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
 
+    @patch('scorereader.ocr.available', return_value=True)
+    def test_unison_before_an_indented_staff(self, _):
+        from bench.audit_markings import check_exports, check_split
+        from scorereader import markings
+
+        raw = dict(left=208, space=14, lines=[[(208, y)] for y in range(100, 157, 14)])
+        for i, x in enumerate(range(70, 148, 13)):
+            self.grey[110 if i == 0 else 115:130, x:x + 10] = 0
+        with patch('scorereader.ocr._line', return_value=[('Unison', 5, 102, 94)]):
+            cue = scan_directions.margin_cue(self.grey, raw)
+        self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('unison', 'Unison', 208))
+        self.assertLess(cue['x'], 148)
+        staff = dict(x0=208, x1=560, rows=list(range(100, 157, 14)))
+        note = dict(step='C', octave=4, midi=60, alter=0, onset=0, length=2, voice=1, x=292)
+        bars = [dict(notes=[note], key=0, clef='G')]
+        mark, = markings.attach([staff], {0: bars}, [dict(cue, staff=0)])
+        self.assertEqual((mark['onset'], mark['placement'], mark['x']), (0, 'above', cue['x']))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+        with patch('scorereader.ocr._line', return_value=[('Tenor', 5, 102, 95)]):
+            self.assertIsNone(scan_directions.margin_cue(self.grey, raw))
+        with patch('scorereader.ocr._line', return_value=[('Unison', 5, 102, 20)]):
+            self.assertIsNone(scan_directions.margin_cue(self.grey, raw))
+        self.grey[139:156, 70:79] = 0
+        with patch('scorereader.ocr._line', return_value=[('Unison', 5, 102, 94)]):
+            self.assertIsNone(scan_directions.margin_cue(self.grey, raw))
+
     def test_paired_pitch_cues_need_the_slash_and_pitch_letter(self):
         image = np.full((250, 620), 255, np.uint8)
         staff = dict(left=10, right=609, space=25, lines=[[(10, 200), (609, 200)]])

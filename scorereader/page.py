@@ -615,6 +615,8 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
         staff = staves[system[0]]
         directions = _no_breaths(grey, staff)
         directions.extend(scan_directions.pitch_cues(grey, staff))
+        if cue := scan_directions.margin_cue(grey, staff):
+            directions.append(cue)
         if len(places) < len(strips) and (arrow := scan_navigation.continue_arrow(grey, staff)):
             directions.append(arrow)
         if repeat := scan_navigation.margin_repeat(grey, staff):
