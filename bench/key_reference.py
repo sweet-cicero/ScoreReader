@@ -37,10 +37,15 @@ def _arrow_pitch(glyph, clefs, staves):
     return choices.pop() if len(choices) == 1 else None
 
 
-def _signatures(signs, clefs, heads, skipped: Counter) -> list[dict]:
+def _signatures(signs, clefs, heads, skipped: Counter, lines=()) -> list[dict]:
     staves = []
     for x, y, size, pitch, font in sorted(clefs):
         if font in _BOTTOM_LINE_CLEFS:
+            # The font can be taller than the staff. Find the bottom line at the clef.
+            bands = [rows for left, right, rows in lines if left <= x <= right and abs(y - rows[4]) < 0.06 * size]
+            if len(bands) == 1:
+                size = bands[0][4] - bands[0][0]
+                y = bands[0][4]
             y -= size * (0.75 if pitch == 'F3' else 0.25)
         center = y + (0.25 if pitch == 'F3' else -0.25) * size
         # A PDF can print one clef per voice. Only the first clef starts the staff.
@@ -113,7 +118,7 @@ def key_labels(signs, page) -> tuple[list, Counter]:
             note = _arrow_pitch(glyph, clefs, staves)
         printed.append((*key, sign['size'], note))
     skipped = Counter()
-    return _signatures(printed, clefs, heads, skipped), skipped
+    return _signatures(printed, clefs, heads, skipped, staves), skipped
 
 
 def main() -> int:

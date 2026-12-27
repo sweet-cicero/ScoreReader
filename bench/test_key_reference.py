@@ -69,3 +69,13 @@ def test_use_the_printed_lines_for_a_sign_in_a_different_font():
     clefs.append((20, 215, 20, 'G4', 'Petrucci'))
     staff.append((13, 400, [200, 205, 210, 215, 220]))
     assert _arrow_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('A', 4)
+
+
+def test_use_the_staff_height_for_a_clef_on_the_bottom_line():
+    marks = [_sign('flat', 36, 'B', y=115, anchor=105, clef='F3')]
+    clefs = [(20, 120, 25, 'F3', 'NWC2STDA')]
+    lines = [(12, 400, [100, 105, 110, 115, 120])]
+    labels = _signatures(marks, clefs, [], Counter(), lines)
+    assert len(labels) == 1
+    assert labels[0]['center'] == 110
+    assert labels[0]['height'] == 20
