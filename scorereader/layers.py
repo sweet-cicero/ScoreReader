@@ -614,6 +614,21 @@ def _whole_inside(ink: np.ndarray, part: np.ndarray, x: int, y: int, space: floa
     return True
 
 
+def _between_filled_heads(ink: np.ndarray, part: np.ndarray, x: int, y: int, space: float) -> bool:
+    """Check for a wide gap with solid ink on both sides between two staff lines."""
+    height, width = part.shape
+    if height < 0.8 * space or width < space or min(part[0].sum(), part[-1].sum()) < space:
+        return False
+    # Two slanted heads can leave long edges at the staff lines. A barline beside a clef is much thinner.
+    middle = height // 2
+    columns = np.flatnonzero(part[middle])
+    left, right = x + columns[0], x + columns[-1] + 1
+    row = ink[y + middle]
+    reach = max(1, round(0.75 * space))
+    return (left >= reach and right + reach <= len(row)
+            and row[left - reach:left].all() and row[right:right + reach].all())
+
+
 def head_holes(ink: np.ndarray, space: float, line: float = 0.0, rows: list[float] | None = None,
                clefs: list[tuple[float, float, float, float]] | None = None, least: float | None = None,
                ledgers: list[float] | None = None, lean: list | None = None,
@@ -657,7 +672,7 @@ def head_holes(ink: np.ndarray, space: float, line: float = 0.0, rows: list[floa
     for index in cand_indices:
         x, y, width, height, area = stats[index]
         part = (labels[y:y + height, x:x + width] == index).astype(np.uint8)
-        if height >= 0.6 * space and area >= 0.7 * width * height:
+        if height >= 0.6 * space and (area >= 0.7 * width * height or _between_filled_heads(ink, part, x, y, space)):
             # A cell between two staff lines and two upright strokes: it is as high as the gap between the lines in
             # most of its columns. The inside of a head is round, so few of its columns have the full height.
             if (part.sum(axis=0) >= 0.9 * height).mean() >= 0.5 and not _whole_inside(ink, part, x, y, space):

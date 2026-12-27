@@ -1,10 +1,43 @@
-"""Check large open noteheads at the end of a paired system."""
+"""Check large open noteheads and gaps between filled heads."""
 import unittest
 
 import cv2
 import numpy as np
 
+from scorereader.layers import head_holes
 from scorereader.symbols import wide_whole_chords
+
+
+class FilledHeadTest(unittest.TestCase):
+    def test_a_thin_barline_is_not_a_filled_notehead(self):
+        from scorereader.layers import _between_filled_heads
+
+        ink = np.zeros((70, 110), np.uint8)
+        ink[20:41, 20:40] = 1
+        ink[20:41, 68:71] = 1
+        part = np.ones((19, 28), np.uint8)
+        self.assertFalse(_between_filled_heads(ink, part, 40, 21, 20))
+        ink[20:41, 68:88] = 1
+        self.assertTrue(_between_filled_heads(ink, part, 40, 21, 20))
+        ink[30, 27:35] = 0
+        self.assertFalse(_between_filled_heads(ink, part, 40, 21, 20))
+
+    def test_staff_lines_close_the_gap_between_two_quarter_notes(self):
+        ink = np.zeros((140, 220), np.uint8)
+        rows = [20, 40, 60, 80, 100]
+        ink[rows] = 1
+        for x in (70, 115):
+            cv2.ellipse(ink, (x, 50), (16, 10), -45, 0, 360, 1, -1)
+        # Keep the hole of a whole note on the same staff.
+        cv2.ellipse(ink, (170, 50), (19, 10), 0, 0, 360, 1, -1)
+        cv2.ellipse(ink, (170, 50), (11, 7), 15, 0, 360, 0, -1)
+        for page in (ink, np.fliplr(ink).copy()):
+            with self.subTest(reflected=page is not ink):
+                holes = head_holes(page, 20, 1, rows)
+                if page is not ink:
+                    holes = np.fliplr(holes)
+                self.assertEqual(holes[50, 170], 1)
+                self.assertEqual(holes[50, 92], 0)
 
 
 class WideWholeChordTest(unittest.TestCase):
