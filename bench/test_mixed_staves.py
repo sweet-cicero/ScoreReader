@@ -33,6 +33,16 @@ def _response(curved=False):
 
 
 class MixedStaffTest(unittest.TestCase):
+    def test_encore_staff_above_an_inserted_scan(self):
+        box = dict(x0=40, x1=574, top=379, bottom=451)
+        glyph = dict(x0=48, x1=72, top=368, bottom=392, y0=400, fontname='ABC+Anastasia',
+                     matrix=(24, 0, 0, 24, 48, 434))
+        self.assertFalse(mixed_staves._contains(box, glyph))
+        self.assertTrue(mixed_staves._contains(box, dict(glyph, fontname='Times')))
+        covered = dict(glyph, top=438, bottom=462, y0=330, matrix=(24, 0, 0, 24, 48, 364))
+        self.assertTrue(mixed_staves._contains(box, covered))
+
+
     def test_scan_beside_vector_system(self):
         signs = []
         level = []

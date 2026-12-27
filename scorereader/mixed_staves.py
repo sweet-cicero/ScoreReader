@@ -6,6 +6,9 @@ from pathlib import Path
 def _contains(box, obj):
     x = (obj['x0'] + obj['x1']) / 2
     y = (obj['top'] + obj['bottom']) / 2
+    # Encore places the visible staff above the font box. Use the origin of the printed glyph.
+    if obj.get('fontname', '').split('+')[-1] == 'Anastasia' and obj.get('matrix') and 'y0' in obj:
+        y = obj['bottom'] - (obj['matrix'][5] - obj['y0'])
     return box['x0'] <= x <= box['x1'] and box['top'] <= y <= box['bottom']
 
 
@@ -27,8 +30,10 @@ def _foreground(page, box):
         if isinstance(item, LTImage) and item.stream is box['stream']:
             front = True
         elif front and isinstance(item, LTChar):
-            if (box['x0'] <= (item.x0 + item.x1) / 2 <= box['x1']
-                    and box['top'] <= page.height - (item.y0 + item.y1) / 2 <= box['bottom']):
+            y = (item.y0 + item.y1) / 2
+            if getattr(item, 'fontname', '').split('+')[-1] == 'Anastasia' and getattr(item, 'matrix', None):
+                y = item.matrix[5]
+            if box['x0'] <= (item.x0 + item.x1) / 2 <= box['x1'] and box['top'] <= page.height - y <= box['bottom']:
                 return False
     return front
 
