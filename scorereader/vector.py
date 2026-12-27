@@ -1347,6 +1347,15 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
         nt = normalize_lyric(w.get('text', ''), fn)
         if not nt.strip():
             continue
+        # An italic instruction can touch a measure number on a different baseline.
+        if (nt[-1].isdigit() and re.search('italic|oblique', fn, re.I)
+                and (pair := re.fullmatch(r'([a-zA-Z]{3,}\.?)([1-9]\d*)', nt)) and expression.normalize(pair[1])):
+            chars = [c for c in deduped_chars if c['fontname'] == fn and c['size'] == w['size']
+                     and w['x0'] <= c['x0'] and c['x1'] <= w['x1'] and w['top'] <= c['top'] and c['bottom'] <= w['bottom']]
+            pieces = _extract_words(chars, x_tolerance=1.5, y_tolerance=0.3, extra_attrs=['fontname', 'size'])
+            if tuple(piece['text'] for piece in pieces) == pair.groups():
+                norm_words.extend(pieces)
+                continue
         word = dict(w, text=nt)
         descent = descents.get((fn, w['size']))
         if descent is not None and 0.3 * w['size'] < descent < 0.5 * w['size']:

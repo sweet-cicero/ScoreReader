@@ -73,7 +73,7 @@ _TERMS = {
     'allarg': 'allargando', 'allargando': 'allargando', 'conmotto': 'con-moto',
     'intempo': 'in-tempo', 'tempoio': 'tempo-primo',
     'dolce': 'dolce', 'espressivo': 'espressivo', 'espress': 'espressivo', 'espr': 'espressivo',
-    'cantabile': 'cantabile', 'segno': 'segno', 'coda': 'coda', 'tocoda': 'to-coda',
+    'agitato': 'agitato', 'cantabile': 'cantabile', 'segno': 'segno', 'coda': 'coda', 'tocoda': 'to-coda',
     'legato': 'legato', 'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto',
     'dc': 'da-capo', 'ds': 'dal-segno', 'dacapo': 'da-capo', 'dalsegno': 'dal-segno',
     'fine': 'fine', 'dcalfine': 'da-capo-al-fine', 'dsalfine': 'dal-segno-al-fine',
@@ -85,7 +85,7 @@ _PHRASE = re.compile(
     r'rall(?:entando)?|(?:pi[uù]|meno)\s+mosso)\b\.?|'
     r'(?:allegro|andante|moderato|rit(?:ard(?:ando)?)?|accel(?:erando)?|a\s+tempo|'
     r'in\s+tempo|tempo\s+io|allarg(?:ando)?|con\s+motto|'
-    r'dolce|espr(?:ess(?:ivo)?)?|cantabile|legato|tranquillo|sostenuto|'
+    r'agitato|dolce|espr(?:ess(?:ivo)?)?|cantabile|legato|tranquillo|sostenuto|'
     r'segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
     re.I,
 )

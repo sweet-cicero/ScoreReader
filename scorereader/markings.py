@@ -101,7 +101,7 @@ DIRECTIONS = {
     'ritenuto': 'ritenuto', 'tempo-primo': 'Tempo primo', 'piu-mosso': 'più mosso',
     'meno-mosso': 'meno mosso', 'dolce': 'dolce', 'espressivo': 'espressivo',
     'tenuto-text': 'tenuto', 'no-breath': 'no breath', 'strongly': 'strongly', 'cascading': 'cascading',
-    'poco': 'poco', 'cantabile': 'cantabile', 'marcato': 'marcato', 'legato': 'legato',
+    'agitato': 'agitato', 'poco': 'poco', 'cantabile': 'cantabile', 'marcato': 'marcato', 'legato': 'legato',
     'leggiera-con-moto': 'leggiera con moto', 'leggiero-con-moto': 'leggiero con moto',
     'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto', 'attacca': 'attacca',
     'segno': 'Segno', 'coda': 'Coda', 'fine': 'Fine', 'da-capo': 'D.C.', 'dal-segno': 'D.S.', 'repeat': 'Repeat',

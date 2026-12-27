@@ -75,7 +75,7 @@ class ReferenceTest(unittest.TestCase):
 
     def test_printed_tenuto_and_expressions(self):
         for text, name in [('ten.', 'tenuto-text'), ('no breath', 'no-breath'),
-                           ('strongly', 'strongly'), ('cascading', 'cascading')]:
+                           ('strongly', 'strongly'), ('cascading', 'cascading'), ('agitato', 'agitato')]:
             word = _run('Times-Italic', text, x=90, size=10)
             item, = _page([word])['marks']
             self.assertEqual(item['mark'], name)

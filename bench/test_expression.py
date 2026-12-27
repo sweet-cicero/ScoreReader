@@ -17,6 +17,33 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_agitato_before_a_measure_number(self):
+        words = [_word('agitato', 211, width=42), _word('15', 254, width=12)]
+        item, = expression.vector(words, _STAVES)
+        self.assertEqual((item['mark'], item['text'], item['staff']), ('agitato', 'agitato', 0))
+        self.assertEqual(expression.normalize('Agitato'), 'agitato')
+        self.assertIsNone(expression.normalize('The term agitato means agitated.'))
+
+    def test_expression_touches_a_measure_number_on_another_baseline(self):
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        def read(text, drop):
+            chars = []
+            for i, c in enumerate(text):
+                y = 76 + (drop if c.isdigit() else 0)
+                chars.append(dict(text=c, x0=62 + i * 5, x1=67 + i * 5, top=y, bottom=y + 10, doctop=y,
+                                  fontname='Times-Italic', size=10, upright=True))
+            words, _ = vector.extract_decoded_pdf_words(SimpleNamespace(chars=chars))
+            return expression.vector(words, _STAVES)
+
+        for word in ('agitato', 'dolce'):
+            item, = read(word + '17', 1)
+            self.assertEqual((item['mark'], item['text']), (word, word))
+            self.assertEqual(item['box'][2], 62 + 5 * len(word))
+        self.assertEqual(read('dolce17', 0), [])
+        self.assertEqual(read('verses17', 1), [])
+
     def test_abbreviated_change_to_a_slower_tempo(self):
         words = [_word('Sl.', 30), _word('Slower', 54, width=46)]
         mark, = expression.vector(words, _STAVES)
