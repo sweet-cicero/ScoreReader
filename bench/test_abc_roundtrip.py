@@ -661,6 +661,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             cur_time = _parse_meter(field[2:])
                         elif field.startswith('Q:"'):
                             assert field.endswith('"'), f'Invalid tempo field {field!r}.'
+                            # Keep the whole field for the importer, including both limits of a range.
+                            tempos.append((pos, None, field[3:-1]))
                             for label in _tempo_labels(field[3:-1]):
                                 markings.append(dict(mark='metronome', onset=pos, text=label))
                         elif field.startswith('Q:'):
@@ -1840,6 +1842,10 @@ def check_unsupported_marks(voice: dict, messages: list[str], result: dict) -> N
         for onset, beat, speed in bar['tempos']:
             warnings['[Warning] ABC import: Tempo definitions are not fully supported yet'] += 1
             tempos[j, round(float(onset), 6), beat, speed] += 1
+        for mark in bar.get('markings', ()):
+            if mark['mark'] == 'fine' and 'text' not in mark:
+                warnings['[Warning] ABC import: Decoration fine not supported'] += 1
+                expected[j, round(float(mark['onset']), 6), 'fine', mark['placement']] += 1
         for onset, text, side in bar['annotations']:
             warnings['[Warning] ABC import: Annotations are not fully support yet'] += 1
             expected[j, round(float(onset), 6), text, side] += 1

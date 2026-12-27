@@ -39,6 +39,34 @@ class ImportTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 abc.check_unsupported_marks(self.voice, self.warnings, self.result)
 
+    def test_tempo_range_keeps_the_printed_limits_and_position(self):
+        text = '♩ = 72–80'
+        self.voice['bars'][0]['tempos'].append((2, None, text))
+        self.warnings.append('[Warning] ABC import: Tempo definitions are not fully supported yet')
+        self.result['tempos'] = [[0, 2, None, text]]
+        abc.check_unsupported_marks(self.voice, self.warnings, self.result)
+        for bad in ([0, 1, None, text], [0, 2, None, '♩ = 72'], [0, 2, 0.25, 72]):
+            self.result['tempos'] = [bad]
+            with self.assertRaises(AssertionError):
+                abc.check_unsupported_marks(self.voice, self.warnings, self.result)
+
+    def test_fine_at_the_end_of_the_measure(self):
+        self.voice['bars'][0]['markings'] = [dict(mark='fine', onset=4, placement='below')]
+        self.warnings.append('[Warning] ABC import: Decoration fine not supported')
+        self.result['marks'].append([0, 4, 'fine', 'below'])
+        abc.check_unsupported_marks(self.voice, self.warnings, self.result)
+        for bad in ([0, 3, 'fine', 'below'], [0, 4, 'fine', 'above'], [1, 0, 'fine', 'below']):
+            self.result['marks'][-1] = bad
+            with self.assertRaises(AssertionError):
+                abc.check_unsupported_marks(self.voice, self.warnings, self.result)
+
+    def test_quoted_tempo_and_fine_have_separate_fields(self):
+        score = 'X:1\nT:Test\nM:4/4\nL:1/4\nV:P1 clef=treble\nK:C\n[V:P1]\n'
+        score += '[Q:"♩ = 72-80"]C4 [I:ornament below]!fine!|]\n'
+        bar, = abc.parse_abc(score)['voices']['P1']['bars']
+        self.assertEqual(bar['tempos'], [(0, None, '♩ = 72-80')])
+        self.assertIn(dict(mark='fine', onset=4, placement='below'), bar['markings'])
+
     def test_breath_mark_requires_the_correct_time_and_side(self):
         self.voice['bars'][0]['events'].append(dict(
             onset=2, articulations=['breath-mark'], mark_placement={'breath-mark': 'above'}))
