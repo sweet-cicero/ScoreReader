@@ -953,6 +953,8 @@ def read_layers(grey: np.ndarray, places: list[dict], no_holes: np.ndarray | Non
             staves.append({'rows': [float(row) for row in rows], 'x0': int(x0), 'x1': int(x1),
                            'space': (rows[4] - rows[0]) / 4, 'thick': line_thickness(ink, rows, x0, x1),
                            'system': system, 'number': number, 'top': place['top'], 'bottom': place['bottom']})
+            if number == 0 and 'system_directions' in place:
+                staves[-1]['system_directions'] = place['system_directions']
     if not staves:
         raise ValueError('a page without staves has no layers')
     if 'tempo_heading' in places[0]:

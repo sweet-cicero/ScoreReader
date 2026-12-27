@@ -18,6 +18,33 @@ class ScanMarkingsTest(unittest.TestCase):
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
         return page_marks(result)
 
+    def test_no_breath_letters_need_an_arc(self):
+        from scorereader.expression import normalize
+        from scorereader.page import _no_breaths
+
+        grey = np.full((240, 560), 255, np.uint8)
+        staff = dict(left=20, right=530, space=24, lines=[[(20, 175), (530, 175)]])
+        cv2.polylines(grey, [np.int32([(221, 111), (221, 82), (242, 109), (242, 82)])], False, 150, 3)
+        cv2.line(grey, (251, 81), (251, 114), 160, 3)
+        for y in (89, 106):
+            cv2.ellipse(grey, (251, y), (22, 9), 0, -90, 90, 155, 3)
+        self.assertEqual(_no_breaths(grey, staff), [])
+        cv2.ellipse(grey, (245, 151), (47, 23), 0, 184, 354, 117, 3)
+        mark, = _no_breaths(grey, staff)
+        self.assertEqual((mark['mark'], mark['text']), ('no-breath', 'NB'))
+        self.assertLess(mark['target_x'], mark['x'])
+        self.assertEqual(normalize('NB', direction=True), 'no-breath')
+        self.assertIsNone(normalize('NB'))
+        word = grey.copy()
+        cv2.line(word, (286, 84), (286, 113), 160, 4)
+        self.assertEqual(_no_breaths(word, staff), [])
+        joined = grey.copy()
+        cv2.line(joined, (270, 89), (288, 89), 160, 4)
+        cv2.line(joined, (288, 89), (288, 112), 160, 4)
+        self.assertEqual(_no_breaths(joined, staff), [])
+        grey[:120, 216:246] = 255
+        self.assertEqual(_no_breaths(grey, staff), [])
+
     def test_stroke_left_of_sharp(self):
         from scorereader.symbols import _glued_whole
 

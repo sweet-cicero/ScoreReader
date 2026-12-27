@@ -165,6 +165,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     # A speed in beats per minute can omit the beat symbol.
     if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
         return 'tempo'
+    if direction and text == 'NB':
+        return 'no-breath'
     # A number in parentheses needs a confirmed direction. The lyrics can contain verse numbers.
     if direction and re.fullmatch(r'\([2-9]\)', text):
         return 'repeat'
@@ -2228,6 +2230,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     _cue_words(ink, phrases)
     directions = [m for m in vector(phrases, staves, dynamic_marks or ())
                   if not scan_counts.ledger_note(m, staves, layers['ink'])]
+    for i, staff in enumerate(staves):
+        directions.extend(dict(d, staff=i) for d in staff.get('system_directions', ()))
     for heading in (staves[0].get('tempo_heading'), *staves[0].get('tempo_headings', ())):
         if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']
                                and abs(m['y'] - heading['y']) < layers['space'] for m in directions):

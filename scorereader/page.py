@@ -90,6 +90,71 @@ def _right_edge(grey: np.ndarray, staves: list[dict], space: float, over: float,
     return min(grey.shape[1], right)
 
 
+def _no_breaths(grey, staff):
+    """Find an NB instruction above a pencil arc before cutting adjacent systems apart."""
+    line, sp = staff['lines'][0], staff['space']
+    if sp < 10:
+        return []
+    left = max(0, int(staff['left']))
+    top = max(0, round(min(y for _, y in line) - 6.5 * sp))
+    strip = grey[top:round(max(y for _, y in line)), left:int(staff['right'])]
+    if strip.size == 0:
+        return []
+    close = np.ones((3, 3), np.uint8)
+    ink = cv2.morphologyEx((strip < 246).astype(np.uint8), cv2.MORPH_CLOSE, close)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    components = list(enumerate(stats[1:].tolist(), 1))
+    letters = [(x, y, w, h, k) for k, (x, y, w, h, area) in components
+               if .84 * sp < h < 2 * sp and .43 * h < w < 1.5 * h and .16 * w * h < area < .7 * w * h]
+    out = []
+    for x, y, w, h, k in letters:
+        # A capital B has a long left stroke and at least one closed loop.
+        if w > 1.25 * h:
+            continue
+        rhs = (labels[y:y+h, x:x+w] == k).astype(np.uint8)
+        if rhs[:, :w // 3 + 1].sum(axis=0).max() < .68 * h:
+            continue
+        contours = cv2.findContours(rhs, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]
+        if not any(cv2.contourArea(edge, oriented=True) > .025 * w * h for edge in contours):
+            continue
+        for a, b, u, v, j in letters:
+            if not (0 <= x - a - u < .55 * sp and .66 * h < v < 1.2 * h and abs(b - y) < .4 * h):
+                continue
+            # Reject joined letters in lyrics such as "and" above a printed slur.
+            if not .65 * u < w < 1.55 * u:
+                continue
+            if any(abs(oy + oh / 2 - y - h / 2) < .48 * h and oh > .45 * h
+                   and a - 1.2 * sp < ox + ow and ox < x + w + 1.2 * sp
+                   for n, (ox, oy, ow, oh, _) in components if n not in (j, k)):
+                continue
+            # The diagonal of N descends between two tall strokes.
+            lhs = labels[b:b+v, a:a+u] == j
+            if min(lhs[:, :u // 3 + 1].sum(axis=0).max(), lhs[:, -u // 3:].sum(axis=0).max()) < .62 * v:
+                continue
+            r, c = np.nonzero(lhs)
+            if np.median(r[(c > .55 * u) & (c < .8 * u)]) <= np.median(r[(c > .2 * u) & (c < .45 * u)]):
+                continue
+            cx = (a + x + w) / 2
+            start = max(y + h, b + v)
+            end = round(line_y(line, left + cx) - top - .3 * sp)
+            if not .85 * sp < end - start < 4 * sp:
+                continue
+            # At a system break, only one half of the arc can be visible.
+            edge = max(0, round(cx - 5 * sp))
+            band = ink[start:end, edge:round(cx + 5 * sp)]
+            if not band.size:
+                continue
+            arcs = [(p + edge, q) for p, q, width, height, area in
+                    cv2.connectedComponentsWithStats(band)[2][1:].tolist()
+                    if 2 * sp < width < 6.5 * sp and .42 * sp < height < 2.6 * sp
+                    and width > 1.25 * height and area < .37 * width * height and q < .6 * sp
+                    and p + edge - .4 * sp < cx < p + edge + width + .4 * sp]
+            if len(arcs) == 1:
+                out.append(dict(mark='no-breath', text='NB', x=left + cx, y=top + y + h / 2,
+                                target_x=left + arcs[0][0], placement='above'))
+    return out
+
+
 def _keep_breath(grey: np.ndarray, staff: dict, page: np.ndarray, place: dict, edge: int) -> None:
     """Keep a curved breath mark beyond the barline without copying other marks in the margin."""
     space = staff['space']
@@ -547,6 +612,11 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
             place['tempo_headings'] = [
                 dict(mark, x=mark['x'] + x - left, y=y + rows[0] - line_y(line, mark['x']) + mark['y'],
                      opening=True, staff=0, target_x=place['x'][0][0]) for mark in headings]
+        staff = staves[system[0]]
+        for cue in _no_breaths(grey, staff):
+            height = line_y(staff['lines'][0], cue['x']) - cue['y']
+            place.setdefault('system_directions', []).append(
+                dict(cue, x=cue['x'] + x - left, y=y + rows[0] - height, target_x=cue['target_x'] + x - left))
         _keep_breath(grey, staves[system[0]], page, place, x + strip.shape[1])
         keep_margin(grey, staves[system[0]], page, place['x'][0][0], round(place['lines'][0][0]),
                     places[-2]['bottom'] if len(places) > 1 else 0)
