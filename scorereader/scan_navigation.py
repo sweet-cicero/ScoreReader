@@ -593,11 +593,59 @@ def replaces_prefix(full: dict, part: dict, space: float) -> bool:
     return abs(x - left) < space and end < right and min(base, bottom) > max(y, top)
 
 
+def _pass_box(grey, staff):
+    """Separate a heading from the clef and the stems on the top line."""
+    space, line = staff['space'], staff['rows'][0]
+    top = max(0, round(line - 2.5 * space))
+    left = max(0, round(staff['x0'] + 4.5 * space))
+    patch = grey[top:round(line - .28 * space), left:round(staff['x0'] + 17 * space)]
+    if not patch.size:
+        return None
+    stats = cv2.connectedComponentsWithStats((patch < 160).astype(np.uint8))[2]
+    boxes = sorted((x, y, w, h) for x, y, w, h, area in stats[1:].tolist()
+                   if h >= .8 * space and w >= .25 * space and area >= .1 * space ** 2)
+    if not boxes or not 5 <= len(boxes) <= 10:
+        return None
+    if (max(boxes[0][2], boxes[-1][2]) > .8 * space
+            or min(boxes[0][3], boxes[-1][3]) < 1.2 * space):
+        return None
+    return (left + boxes[0][0], top + min(y for _, y, _, _ in boxes),
+            left + max(x + w for x, _, w, _ in boxes), top + max(y + h for _, y, _, h in boxes))
+
+
+def pass_headings(grey, staves, words):
+    """Confirm the first two pass numbers against a third-pass heading on the next system."""
+    from .scan_endings import _text
+
+    numbered = [w for w in words if w['text'] == '(2)']
+    if not numbered:
+        return
+    upper = [i for i, s in enumerate(staves) if not s.get('number', 0)]
+    for i, j in zip(upper, upper[1:]):
+        staff = staves[i]
+        space = staff['space']
+        if not any(0 < staff['rows'][0] - w['top'] < 3 * space
+                   and staff['x0'] < w['x0'] < staff['x0'] + 17 * space for w in numbered):
+            continue
+        a, b = _pass_box(grey, staff), _pass_box(grey, staves[j])
+        if not a or not b:
+            continue
+        text = _text(grey[a[1]:a[3], a[0]:a[2]], 1.5)
+        if not re.fullmatch(r'\(?1\)?&\(2\)', text):
+            continue
+        if _text(grey[b[1]:b[3], b[0]:b[2]], 1.5) != '(3rdtime)':
+            continue
+        first = '(1) & (2)' if '1)' in text else '(1 & (2)'
+        yield _direction(first, 'repeat', a, i, staff['x0'])
+        yield _direction('(3rd Time)', 'repeat', b, j, staves[j]['x0'])
+
+
 def read(grey, staves, space, words, captions=None):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize
 
     yield from endings(grey, staves) if captions is None else captions
+    yield from pass_headings(grey, staves, words)
     for i in range(len(staves) - 1):
         if fine := _fine_after_bar(grey, staves, space, i):
             yield fine

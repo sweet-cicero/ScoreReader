@@ -70,7 +70,7 @@ _TIMES = re.compile(
     r'(?:(?:sing|sung)(?: first part)? (?:two|three|four|five|six|seven|eight|nine|ten|[1-9][0-9]?)'
     r'|[1-9][0-9]?) times(?: on the feast)?|(?:sing|sung) (?:twice|thrice)', re.I)
 _CLOSING_COUNT = re.compile(r'\([1-9][0-9]? times\)\.?', re.I)
-_FIRST_PASSES = re.compile(r'(?:first and second|1st and 2nd) times', re.I)
+_FIRST_PASSES = re.compile(r'(?:first and second|1st and 2nd) times|\(1\)? & \(2\)', re.I)
 _REFRAIN_COUNT = re.compile(r'Alleluia [1-9][0-9]?[xX]')
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
 _TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)

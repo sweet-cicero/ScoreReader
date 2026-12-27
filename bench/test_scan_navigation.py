@@ -252,6 +252,24 @@ class MarginalNavigationTest(unittest.TestCase):
         self.assertEqual(check_exports([bars], {}), {})
         self.assertEqual(check_split([bars], {}), {})
 
+    def test_first_two_passes_and_a_separate_third_pass(self):
+        upper = dict(self.staff, number=0)
+        lower = dict(self.staff, rows=[250, 260, 270, 280, 290], number=0)
+        for left, width in ((82, 6), (90, 9), (112, 11), (137, 6), (145, 10), (157, 5)):
+            self.grey[59:75, left:left + width] = 0
+        for left, width in ((76, 6), (84, 9), (95, 10), (106, 10), (126, 44), (174, 6)):
+            self.grey[229:246, left:left + width] = 0
+        words = [dict(text='(2)', x0=137, top=59)]
+        for second, count in (('(3rdtime)', 2), ('(4thtime)', 0)):
+            with patch('scorereader.scan_endings._text', side_effect=['1&(2)', second]):
+                marks = list(scan_navigation.pass_headings(self.grey, [upper, lower], words))
+            self.assertEqual(len(marks), count)
+            if count:
+                self.assertEqual([(m['text'], m['staff']) for m in marks], [('(1 & (2)', 0), ('(3rd Time)', 1)])
+                self.assertTrue(all(expression.normalize(m['text']) == 'repeat' for m in marks))
+                self.assertTrue(all(m['target_x'] == upper['x0'] for m in marks))
+        self.assertEqual(list(scan_navigation.pass_headings(self.grey, [upper], words)), [])
+
     def test_ending_bracket_starts_before_the_caption(self):
         self.staff['repeat_edges'] = [(402, 'repeat_backward')]
         box = [210, 40, 395, 57]
