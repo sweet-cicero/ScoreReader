@@ -9,6 +9,31 @@ from scorereader.scan_tempo import before_beat, changes, restore_words
 
 
 class TempoTest(unittest.TestCase):
+    @patch('scorereader.ocr._line')
+    def test_watch_tempo_before_the_bass_entry(self, read):
+        from scorereader.expression import normalize
+        from scorereader.scan_tempo import _watch_tempo
+
+        grey = np.full((140, 850), 255, np.uint8)
+        for x, y, w, h in ((31, 50, 32, 42), (71, 61, 19, 26), (95, 49, 16, 39),
+                           (124, 63, 19, 24), (149, 50, 24, 42), (196, 47, 42, 39),
+                           (249, 64, 35, 24), (314, 64, 23, 17), (399, 32, 17, 52),
+                           (427, 62, 19, 25), (478, 49, 19, 32), (533, 63, 19, 25),
+                           (557, 63, 18, 25), (583, 63, 20, 24), (609, 56, 21, 38)):
+            grey[y:y+h, x:x+w] = 126
+        self.assertIsNone(_watch_tempo(grey, 20, 100, 200, 1))
+        read.assert_not_called()
+        grey[56:63, 347:368] = 126
+        for text in ("Watch tempo - don't rush", 'Wat ch Yempe= dont vush', "Watch tempo - don't sing"):
+            read.return_value = [(text, 0, 600, 66)]
+            mark = _watch_tempo(grey, 20, 100, 200, 1)
+            if text.endswith('sing'):
+                self.assertIsNone(mark)
+            else:
+                self.assertEqual((mark['staff'], mark['target_x']), (1, 131))
+                self.assertEqual(mark['text'], "Watch tempo - don't rush")
+                self.assertEqual(normalize(mark['text']), 'watch-tempo')
+
     def test_navigation_period_outside_the_ocr_box(self):
         ink = np.zeros((60, 120), np.uint8)
         cv2.ellipse(ink, (54, 26), (15, 17), 0, 35, 325, 1, 4)

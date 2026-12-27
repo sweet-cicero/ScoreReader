@@ -667,6 +667,46 @@ def _fractional_tempo(grey, left, top, staff, space):
                 x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
 
 
+def _watch_tempo(grey, space, left, top, staff):
+    """Check a handwritten tempo reminder that starts at the clef."""
+    from .ocr import _line
+
+    if space < 10 or grey.shape[1] < 19 * space or len(grey) < 3 * space:
+        return None
+    strip = grey[:, :round(40 * space)]
+    shapes = cv2.connectedComponentsWithStats((strip < 224).astype(np.uint8))[2][1:].tolist()
+    for x, y, w, h, _ in shapes:
+        if not (11 * space < x < 24 * space and .7 * space < w < 1.7 * space
+                and .12 * space < h < .58 * space and w > 2.3 * h):
+            continue
+        # Check the tall W and final h on opposite sides of the dash.
+        letters = sorted((a, b, u, v) for a, b, u, v, _ in shapes if .72 * space < v < 2.8 * space
+                         and .4 * space < u < 2.7 * space and abs(b + .5 * v - y) < 1.16 * space)
+        if not 12 <= len(letters) <= 23:
+            continue
+        start, first, width, height = letters[0]
+        end, last, tail, depth = letters[-1]
+        if (start > 4 * space or width < space or min(height, depth) < 1.5 * space
+                or not 11 * space < end - x < 17 * space
+                or not all(.6 * space < q < 1.55 * space for _, _, _, q in letters[-4:-1])):
+            continue
+        y0 = max(0, first - round(.75 * space))
+        y1 = min(len(strip), max(first + height, last + depth) - round(.18 * space))
+        tile = np.where(strip[y0:y1, start:end + tail] < 236, 0, 255).astype(np.uint8)
+        try:
+            words = _line(np.pad(tile, 12, constant_values=255), lang='eng', psm='7')
+        except OSError:
+            return None
+        # Cursive t and r can look like y and v. Require the complete instruction.
+        text = ''.join(c for word in words for c in word[0].lower() if c.isalpha())
+        if (len(text) == 18 and text.startswith('watch') and text[5] in 'ty' and text[6:9] == 'emp'
+                and text[9] in 'oae'
+                and text[10:14] == 'dont' and text[14:] in ('rush', 'vush')):
+            return dict(mark='watch-tempo', text="Watch tempo - don't rush", staff=staff, target_x=start + left,
+                        x=left + (start + end + tail) / 2, y=top + (y0 + y1) / 2, placement='above')
+    return None
+
+
 def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None, source_ink=None):
     """Check the period and the crossed t before testing the first two letters."""
     for i, staff in enumerate(staves):
@@ -700,6 +740,9 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None
         if grey is not None:
             high = max(0, round(edge - 7 * space))
             band = grey[high:edge, left:round(staff['x1'])]
+            if read_words and staff.get('system', 0) == 0:
+                if reminder := _watch_tempo(band, space, left, high, i):
+                    yield reminder
             yield from _pencil_rit(band, space, left, high, i)
             yield from _small_cap_rit(band, space, left, high, i)
         # The last part can repeat the tempo below its staff.

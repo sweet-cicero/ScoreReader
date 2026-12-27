@@ -8,6 +8,7 @@ from .dynamics import _end, _staff
 ENGLISH_DIRECTIONS = {
     'broaden': 'Broaden', 'steady-march-like-tempo': 'Steady, march-like tempo',
     'at-the-tempo-of-speech': 'ATTOS',
+    'watch-tempo': "Watch tempo - don't rush",
     'dynamic': 'Dynamic', 'dynamic-crisp': 'Dynamic & crisp', 'dynamic-joyful': 'Dynamic & joyful',
     'dynamic-with-life': 'Dynamic, with life', 'dynamic-with-much-life': 'Dynamic, with much life',
     'with-life': 'With life', 'crisp-with-life': 'Crisp, with life', 'crisp': 'Crisp',
