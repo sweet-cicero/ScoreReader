@@ -203,6 +203,33 @@ class ArticulationTest(unittest.TestCase):
         self.assertEqual([(m['target_x'], m['mark'], m.get('shape')) for m in marks],
                          [(100, 'breath-mark', 'upbow'), (220, 'breath-mark', 'upbow')])
 
+    def test_small_v_in_parentheses_after_a_note(self):
+        left = [(485, 54), (478, 60), (475, 70), (481, 82)]
+        right = [(524, 54), (530, 62), (531, 72), (524, 82)]
+        vee = [(487, 65), (496, 78), (519, 57)]
+        for case in ('left only', 'right only', 'straight lines', 'one arm', 'dash', 'both'):
+            with self.subTest(case=case):
+                self.bare[:100] = 0
+                if case == 'straight lines':
+                    for x in (476, 530):
+                        cv2.line(self.bare, (x, 54), (x, 82), 1, 3)
+                else:
+                    if case != 'right only':
+                        cv2.polylines(self.bare, [np.int32(left)], False, 1, 2)
+                    if case != 'left only':
+                        cv2.polylines(self.bare, [np.int32(right)], False, 1, 2)
+                path = {'one arm': vee[1:], 'dash': [(487, 70), (519, 70)]}.get(case, vee)
+                cv2.polylines(self.bare, [np.int32(path)], False, 1, 4)
+                marks = detect(dict(bare=self.bare), [self.staff], self.heads)
+                if case == 'both':
+                    mark, = marks
+                    self.assertEqual((mark['target_x'], mark['mark'], mark['shape']), (460, 'breath-mark', 'upbow'))
+                    self.assertTrue(mark['parentheses'])
+                    for scale in (0.8, 1.5):
+                        self.assertEqual(self.read(scale), [(460, 'breath-mark')])
+                else:
+                    self.assertFalse(any(m['mark'] == 'breath-mark' for m in marks))
+
     def test_breath_in_parentheses(self):
         for start in (130, -50):
             cv2.ellipse(self.bare, (505, 65), (20, 20), 0, start, start + 100, 1, 2)

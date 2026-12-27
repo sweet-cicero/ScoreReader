@@ -734,6 +734,44 @@ def _bar_breaths(bare: np.ndarray, staff: dict) -> list[tuple[float, float]]:
     return found
 
 
+def _enclosed_v(labels, stats, keep, top, sp):
+    """Find a small handwritten V between two curved parentheses above a staff."""
+    if sp < 8:
+        return
+    _, row, width, height, _ = stats.T
+    near = keep & (row + height < top) & (row > top - 3.5 * sp) & (height > .8 * sp)
+    signs = near & (width > 1.15 * sp) & (height < 1.8 * sp) & (width > 1.1 * height)
+    for k in np.flatnonzero(signs):
+        x, y, w, h, count = map(int, stats[k])
+        if not (.14 * w * h < count < .47 * w * h and w < 2.1 * h):
+            continue
+        # The left arm is short. The longer arm rises to the right.
+        yy, xx = np.nonzero(labels[y:y+h, x:x+w] == k)
+        low = np.median(xx[yy >= .77 * h]) / w
+        if not .15 < low < .53:
+            continue
+        left = np.median(yy[xx < .15 * w]) / h
+        right = np.median(yy[xx >= .82 * w]) / h
+        if not .26 < left < .67 or right > .28:
+            continue
+        cx, cy = x + w / 2, y + h / 2
+        sides = []
+        for j in np.flatnonzero(near & (width < 1.35 * sp) & (width < .9 * height)):
+            a, b, u, v, mass = map(int, stats[j])
+            dx = a + u / 2 - cx
+            if (not .88 * sp < abs(dx) < 1.85 * sp or abs(b + v / 2 - cy) > .45 * sp
+                    or not .9 * h < v < 1.8 * h or not .12 * u * v < mass < .53 * u * v):
+                continue
+            # Compare both ends with the middle of the stroke. Reject straight lines.
+            r, c = np.nonzero(labels[b:b+v, a:a+u] == j)
+            middle = np.median(c[(r >= .35 * v) & (r <= .65 * v)])
+            ends = (np.median(c[r < .2 * v]) + np.median(c[r >= .8 * v])) / 2
+            if np.sign(dx) * (middle - ends) > .11 * u:
+                sides.append(np.sign(dx))
+        if sorted(sides) == [-1, 1]:
+            yield cx, cy
+
+
 def _v_breaths(bare: np.ndarray, staff: dict) -> list[tuple[float, float]]:
     """Read a large handwritten V above the staff. The arms can have breaks near the tip."""
     top, sp = staff['rows'][0], staff['space']
@@ -1387,6 +1425,11 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 continue
             if target is not None and not in_words(cx, cy, mark):
                 out.append(dict(mark=mark, x=cx, y=cy, staff=i, target_x=float(target['cx'])))
+        for cx, cy in _enclosed_v(labels, stats, keep, top, sp):
+            target = _near_head(own, cx, cy, sp, 'breath-mark')
+            if target is not None and cx - target['cx'] < 5 * sp and not in_words(cx, cy, 'breath-mark'):
+                out.append(dict(mark='breath-mark', x=cx, y=cy, staff=i, target_x=float(target['cx']),
+                                shape='upbow', placement='above', parentheses=True))
         for cx, cy in _v_breaths(bare, staff) + _bar_breaths(bare, staff):
             target = _near_head(own, cx, cy, sp, 'breath-mark')
             if target is not None and not in_words(cx, cy, 'breath-mark'):
