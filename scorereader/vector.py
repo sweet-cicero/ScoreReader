@@ -2807,8 +2807,12 @@ def _melody_rests(notes: list[dict], edges: list[float], held_rests: dict, cente
         # A half rest can separate a shared half note from the next phrase.
         shared = unison and any(n['voice'] == 2 and not n['onset'] and n['length'] == 2 for n in notes)
         following = min((n['x'] for n in notes if n['onset'] == 2), default=first)
+        # A half note and a centered half rest can end a melody before the next hymn.
+        single_half = (len(notes) == 1 and not notes[0].get('rest') and not notes[0]['onset']
+                       and notes[0]['length'] == 2 and not notes[0].get('tie_start'))
         rests = {**rests, **{x: d for x, d in centered.items()
                             if x + space < first or (d <= 1 and x > first + space)
+                            or (single_half and d == 2 and x > first + 3 * space)
                             or (shared and d == 2 and first + 3 * space < x < following - 3 * space)}}
     else:
         # The two voices can share the opening head or sing together after a solo entry.

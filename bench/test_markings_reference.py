@@ -85,9 +85,19 @@ class ReferenceTest(unittest.TestCase):
             self.assertEqual((cue['mark'], cue['text']), ('repeat', text))
         self.assertEqual(_page([_run('Times', 'three times', x=40, size=12)])['marks'], [])
 
+    def test_continuation_title_in_italics(self):
+        first = _run('Times', 'Continue to ', x=20, size=10)
+        title = _run('Times-Italic', '"Next hymn..."', x=80, size=10)
+        item, = _page([first, title])['marks']
+        self.assertEqual((item['text'], item['x']), ('Continue to "Next hymn..."', 85))
+        title = _run('Times-Italic', '"Next hymn..."', x=80, y=100, size=10)
+        self.assertEqual(_page([first, title])['marks'], [])
+
     def test_final_refrain_and_next_hymn(self):
         for text, mark in [('Sing Alleluia only at very end.', 'repeat'),
-                           ('Continue to "Next hymn ..."', 'proceed')]:
+                           ('Continue to "Next hymn ..."', 'proceed'),
+                           ('(Continue with "Next hymn," etc.)', 'proceed'),
+                           ('Proceed immediately with Evlogitaria', 'proceed')]:
             with self.subTest(text=text):
                 cue, = _page([_run('Times-Italic', text, x=40, size=12)])['marks']
                 self.assertEqual((cue['mark'], cue['text']), (mark, text))

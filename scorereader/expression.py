@@ -148,7 +148,9 @@ _RUBRIC = re.compile(
 )
 
 
-_CONTINUE = re.compile(r'continue to (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)[.]?', re.I)
+_CONTINUE = re.compile(
+    r'(?i:(\()?continue (?:to|with) (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)(?: etc)?[.]?(?(1)\)))'
+    r'|(?i:proceed immediately (?:to|with)) [A-Z][\w-]+(?: [A-Z][\w-]+)*[.]?')
 _FINAL_CHORUS = re.compile(r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end[.]?', re.I)
 _VERSE_END = re.compile(r'End here after [Vv]erse [1-9][0-9]?\.?')
 

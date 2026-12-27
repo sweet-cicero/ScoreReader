@@ -962,6 +962,15 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
         self.assertIsNone(expression.normalize('Continue to sing the hymn.'))
 
+    def test_continue_with_a_title_or_an_immediate_entry(self):
+        for text, y in [('(Continue with "Next hymn," etc.)', 168),
+                        ('Proceed immediately with Evlogitaria', 72)]:
+            with self.subTest(text=text):
+                words = [_word(t, 500 - (len(text.split()) - i) * 24, y) for i, t in enumerate(text.split())]
+                cue, = expression.vector(words, _STAVES)
+                self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
+        self.assertIsNone(expression.normalize('Proceed immediately with the meeting'))
+
     def test_final_refrain_begins_at_the_sung_passage(self):
         text = 'Sing Alleluia only at very end.'
         words = [_word(t, 40 + i * 25) for i, t in enumerate(text.split())]

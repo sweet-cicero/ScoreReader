@@ -26,6 +26,20 @@ class VectorRestTest(unittest.TestCase):
         self.assertEqual(level['onset'], 2)
         self.assertEqual(check_exports([bars, [dict(notes=drone, key=0, clef='G')]], {1: 'Ison'}), {})
 
+    def test_final_half_rest_before_a_continuation(self):
+        from scorereader import markings
+
+        notes = [_note(0, 2, 1, 'G', 4, x=70)]
+        rests = _melody_rests(notes, [20, 230], {}, {150: 2, 285: 2}, 10)
+        self.assertEqual(rests, [dict(x=150, onset=2, length=2, voice=1)])
+        bar = dict(notes=notes, rests=rests, key=0, clef='G')
+        cue = dict(mark='proceed', staff=0, x=150, y=80, target_x=self.staves[0]['x1'],
+                   text='Proceed immediately with Evlogitaria')
+        result, = markings.attach(self.staves[:1], {0: [bar]}, [cue])
+        self.assertEqual((result['bar'], result['onset']), (0, 4))
+        self.assertEqual(check_exports([[bar]], {}), {})
+        self.assertEqual(_melody_rests(notes, [20, 230], {}, {81: 2}, 10), [])
+
     def test_shared_rest_with_two_slightly_offset_prints(self):
         notes = [_note(0, 1, voice, 'G', 4, x=95) for voice in (1, 2)]
         rests = _held_rests(notes, [], {50: 1, 51.2: 1}, 10)

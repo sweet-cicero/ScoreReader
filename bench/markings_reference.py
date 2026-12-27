@@ -590,12 +590,28 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         yield _entry('tempo' if cue == 'tempo' else 'ad-lib', (chars[start][2][0] + chars[-1][3][2]) / 2,
                      chars[start][2][1] - size * 0.33, size)
         return
-    if (re.fullmatch(r'continue to ["“][^"”]+["”]\.?', cue)
+    if cue == 'continue to' or cue == 'continue with':
+        # The title can start a new font run on the same line as the command.
+        start = len(text) - len(text.lstrip())
+        x0, y = chars[start][2]
+        for span in spans:
+            run = span['chars']
+            if (not run or span.get('type') == 3 or span.get('opacity') == 0
+                    or abs(run[0][2][1] - y) > size * .1 or abs(run[0][2][0] - chars[-1][3][2]) > size * .7):
+                continue
+            title = ''.join(chr(c[0]) for c in run).strip()
+            if re.fullmatch(r'["“][^"”]+["”]\.?', title):
+                x1 = run[-1][3][2]
+                yield dict(_entry('proceed', (x0 + x1) / 2, y - .33 * size, size), text=text.strip() + ' ' + title)
+                break
+        return
+    if (re.fullmatch(r'\(?continue (?:to|with) ["“][^"”]+["”](?: etc)?\.?\)?', cue)
+            or re.fullmatch(r'(?i:proceed immediately (?:to|with))(?: [A-Z][\w-]+)+\.?', text.strip())
             or re.fullmatch(r'sing (?:the )?(?:alleluia|chorus|refrain) only at (?:the )?(?:very )?end\.?', cue)):
         start, end = len(text) - len(text.lstrip()), len(text.rstrip())
         x0, y = chars[start][2]
         x1 = chars[end - 1][3][2]
-        name = 'proceed' if cue.startswith('continue') else 'repeat'
+        name = 'repeat' if cue.startswith('sing') else 'proceed'
         yield dict(_entry(name, (x0 + x1) / 2, y - .33 * size, size), text=text.strip())
         return
     if cue in ('più', 'piu'):
