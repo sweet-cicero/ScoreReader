@@ -18,6 +18,30 @@ class PairedBarsTest(unittest.TestCase):
         self.grey = 255 - 255 * self.ink
         self.layers = dict(space=20, staves=self.staves, ink=self.ink, grey=self.grey, lines=lines)
 
+    def test_a_blank_strip_cuts_the_barlines_on_one_staff(self):
+        from scorereader.scan_barlines import add_paired_bars
+
+        for fault in ('none', 'shift', 'stem', 'head', 'one missing', 'other gap', 'extra gap', 'short'):
+            with self.subTest(fault=fault):
+                ink = self.ink.copy()
+                for x in (155, 307, 458):
+                    ink[40:121, x - 1:x + 2] = 1
+                    if x == 307 and fault == 'one missing':
+                        continue
+                    mid = x + (14 if x == 307 and fault == 'shift' else 3)
+                    ink[240:321, mid - 1:mid + 2] = 1
+                    y = 266 if fault == 'other gap' and x == 307 else 282 + x // 100
+                    ink[y:y + 13, mid - 1:mid + 2] = 0
+                if fault == 'stem':
+                    ink[318:340, 310] = 1
+                if fault == 'head':
+                    ink[266:275, 310:325] = 1
+                if fault == 'extra gap':
+                    ink[255:265, 308:313] = 0
+                bars = {0: [155, 307] if fault == 'short' else [155, 307, 458], 1: []}
+                add_paired_bars(dict(staves=self.staves, ink=ink), bars)
+                self.assertEqual(bars[1], [158, 310, 461] if fault == 'none' else [])
+
     def test_broken_pen_strokes_follow_the_offset_between_staves(self):
         from scorereader.scan_barlines import add_paired_bars
 

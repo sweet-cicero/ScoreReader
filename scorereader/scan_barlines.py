@@ -567,6 +567,51 @@ def _broken_pairs(ink, upper, lower, top, bottom):
     return pairs
 
 
+def _strip_gaps(ink, staff, known, other):
+    """Recover barlines when a horizontal strip of lost ink crosses one staff."""
+    rows, space = staff['rows'], staff['space']
+    left, right = staff['x0'] + 6 * space, staff['x1'] - 1.5 * space
+    if len(other) < 3 or space < 10 or any(left - space < x < right + space for x in known):
+        return []
+    targets = sorted(x for x in other if left < x < right)
+    if len(targets) < 3 or any(b - a < 4 * space for a, b in pairwise(targets)):
+        return []
+    top, bottom = round(rows[0]), round(rows[-1])
+    radius = round(0.45 * space)
+    if top < radius or bottom + radius >= len(ink):
+        return []
+    bars, gaps = [], []
+    for x in targets:
+        a = round(x) - radius
+        band = ink[top:bottom + 1, a:a + 2 * radius + 1]
+        columns = np.flatnonzero(band.mean(axis=0) >= 0.73)
+        if not 0.06 * space <= len(columns) <= 0.3 * space or columns[-1] - columns[0] + 1 != len(columns):
+            return []
+        mid = a + (columns[0] + columns[-1]) / 2
+        center, half = round(mid), round(0.2 * space)
+        narrow = slice(center - half, center + half + 1)
+        if (ink[top - radius, narrow].any() or ink[bottom + radius, narrow].any()
+                or center < radius or center + radius >= ink.shape[1]):
+            return []
+        # A notehead on either side identifies a stem.
+        for y in rows[:-1]:
+            strip = ink[round(y + 0.22 * space):round(y + 0.78 * space)]
+            if (strip[:, center - radius:center - half].mean() > 0.05
+                    or strip[:, center + half + 1:center + radius + 1].mean() > 0.05):
+                return []
+        missing = ~ink[top:bottom + 1, narrow].any(axis=1)
+        edges = np.flatnonzero(np.diff(np.r_[0, missing, 0]))
+        if len(edges) != 2 or not 0.4 * space <= edges[1] - edges[0] <= space:
+            return []
+        bars.append(float(mid))
+        gaps.append(edges)
+    # All strokes must have a common break inside the staff.
+    if (min(a for a, _ in gaps) < 0.5 * space or max(b for _, b in gaps) > 3.5 * space
+            or min(b for _, b in gaps) - max(a for a, _ in gaps) < 0.3 * space):
+        return []
+    return bars
+
+
 def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
     """Check adjacent bars on a single staff or matching strokes on adjacent staves."""
     staves = layers['staves']
@@ -583,6 +628,8 @@ def add_paired_bars(layers: dict, bars: dict[int, list[float]]) -> None:
         if upper['system'] != lower['system']:
             continue
         space = (upper['space'] + lower['space']) / 2
+        for j, k in ((i, i + 1), (i + 1, i)):
+            bars[j].extend(_strip_gaps(layers['ink'], staves[j], bars[j], bars[k]))
         matches = []
         if 'grey' in layers:
             a = _light(layers['grey'], upper, True)
