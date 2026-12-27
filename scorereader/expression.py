@@ -172,6 +172,8 @@ _CONTINUE = re.compile(
 _PAGE_TURN = re.compile(
     r'(\()?continue on (?:the )?next page(?: with (?:verse [1-9]\d*|the (?:kathisma|refrain|chorus)))?\.?(?(1)\))'
     r'|\(continue with the (?:prokeimenon|kathisma|refrain|chorus) on the next page\.?\)'
+    r'|(?P<section>\(continue with the following (?:stichoi \(verses\)|verses) and '
+    r'(?:troparia|katavasiae) of the (?:[\w&-]+ ){1,12}(?:odes?|canon)\.?\))'
     r'|continue on to either page [1-9]\d* \(long version\) or page [1-9]\d* \(short version\)\.?', re.I)
 _REFRAIN_INSTRUCTION = re.compile(
     r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end'
@@ -219,7 +221,13 @@ def printed_instructions(page) -> list[dict]:
                 and left < right and top < bottom):
             continue
         phrase = ' '.join(text.split())
-        if _pitch_instruction(phrase) or _PAGE_TURN.fullmatch(phrase):
+        if _PAGE_TURN.fullmatch(phrase):
+            # Locate the first printed line. A blank line can separate the two parts of the destination.
+            lines = text.splitlines()
+            height = (bottom - top) / len(lines)
+            top += next(i for i, line in enumerate(lines) if line.strip()) * height
+            words.append(dict(text=phrase, x0=left, x1=right, top=top, bottom=top + height, page_turn=True))
+        elif _pitch_instruction(phrase):
             words.append(dict(text=phrase, x0=left, x1=right, top=top, bottom=bottom))
         elif 'and repeat:' in text.lower():
             from .byz_repeats import annotation_lines
@@ -2561,7 +2569,9 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     directions = [m for m in vector(phrases, staves, dynamic_marks or ())
                   if not scan_counts.ledger_note(m, staves, layers['ink'])]
     for i, staff in enumerate(staves):
-        directions.extend(dict(d, staff=i) for d in staff.get('system_directions', ()))
+        for direction in staff.get('system_directions', ()):
+            target = len(staves) - 1 if direction.get('page_turn') else i
+            directions.append(dict(direction, staff=target))
     for heading in (staves[0].get('tempo_heading'), *staves[0].get('tempo_headings', ())):
         if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']
                                and abs(m['y'] - heading['y']) < layers['space'] for m in directions):

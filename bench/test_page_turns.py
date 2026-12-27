@@ -74,3 +74,28 @@ def test_visible_page_turn_annotation():
     assert len(words) == 1
     cue, = expression.vector(words, _STAVES)
     assert (cue['text'], cue['target_x'], cue['staff']) == (label, 480, 1)
+
+
+@pytest.mark.parametrize('first, tail', [
+    ('(Continue with the following stichoi (verses)', 'and troparia of the First Canon of the 6th Ode)'),
+    ('(Continue with the following verses and katavasiae of the 3rd Odes', 'of the 1st & 2nd Festal Canon)'),
+])
+def test_scanned_destination_after_the_last_system(first, tail):
+    from scorereader import cli
+
+    def staff(y):
+        return dict(left=50, right=480, lines=[[(0, y + k), (500, y + k)] for k in range(0, 25, 5)])
+
+    places = [dict(staves=[0], x=[[50, 480]], lines=[list(range(100, 125, 5))]),
+              dict(staves=[1, 2], x=[[50, 480], [60, 410]],
+                   lines=[list(range(175, 200, 5)), list(range(225, 250, 5))])]
+    ready = dict(grey=SimpleNamespace(shape=(600, 500)), staves=[staff(100), staff(150), staff(200)], places=places)
+    cue = dict(contents=first + ' \r\r' + tail, x0=110, x1=390, top=245, bottom=281,
+               data=dict(Subtype=SimpleNamespace(name='FreeText'), F=4))
+    page = SimpleNamespace(width=500, height=600, annots=[cue])
+    cli._map_pdf_instructions(page, ready)
+    assert 'system_directions' not in places[0]
+    item, = places[1]['system_directions']
+    assert (item['text'], item['target_x'], item['y']) == (first + ' ' + tail, 410, 276)
+    assert expression.vector(_words([first]), _STAVES) == []
+    assert expression.vector(_words(['(Continue with the following verses of a poem)']), _STAVES) == []

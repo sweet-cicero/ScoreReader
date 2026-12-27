@@ -251,23 +251,26 @@ def _map_pdf_instructions(page, ready: dict) -> None:
         left, right = word['x0'] * sx, word['x1'] * sx
         top, bottom = word['top'] * sy, word['bottom'] * sy
         x = (left + right) / 2
-        for place in ready['places']:
-            staff = ready['staves'][place['staves'][0]]
+        # Map a destination at the bottom of the page from the last staff line.
+        footer = word.get('page_turn')
+        edge = -1 if footer else 0
+        for place in ready['places'][-1:] if footer else ready['places']:
+            staff = ready['staves'][place['staves'][edge]]
             if not staff['left'] <= x <= staff['right']:
                 continue
-            # The heading lies above the top line. Its vertical shift equals that of the line at x.
-            dx = place['x'][0][0] - staff['left']
-            dy = place['lines'][0][0] - line_y(staff['lines'][0], x)
+            start, end = place['x'][edge]
+            lines = place['lines'][edge]
+            dx = start - staff['left']
+            dy = lines[edge] - line_y(staff['lines'][edge], x)
             box = dict(word, x0=left + dx, x1=right + dx, top=top + dy, bottom=bottom + dy)
-            start, end = place['x'][0]
-            system = dict(lines=place['lines'][0], x0=start, x1=end)
+            system = dict(lines=lines, x0=start, x1=end)
             if marks := vector([box], [system]):
                 place.setdefault('system_directions', []).extend(marks)
                 break
 
 
 def _pdf_instructions(source: Path, page: int, ready: dict) -> None:
-    """Read printed text annotations that remain above a scanned score."""
+    """Read printed directions above or below a scanned score."""
     import logging
     import pdfplumber
 
