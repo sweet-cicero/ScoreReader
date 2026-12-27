@@ -275,6 +275,24 @@ class MetronomeTest(unittest.TestCase):
             ink[25:92, 70:81] = 0
             self.assertEqual(metronome.scan(dict(ink=ink, space=31), [staff]), [])
 
+    def test_long_thin_stem_on_a_quarter_note_before_the_speed(self):
+        import numpy as np
+
+        ink = np.zeros((235, 225), np.uint8)
+        ink[13:99, 54:56] = 1
+        ink[81:99, 30:56] = 1
+        ink[80:83, 65:86] = 1
+        ink[90:93, 65:86] = 1
+        for x in (101, 125):
+            ink[73:100, x:x + 21] = 1
+        staff = dict(x0=8, x1=220, rows=[141, 161, 181, 201, 221])
+        layers = dict(ink=ink, space=20)
+        with patch('scorereader.ocr._line', return_value=[('80', 12, 82, 92)]):
+            mark, = metronome.scan(layers, [staff])
+            self.assertEqual((mark['text'], mark['staff']), ('♩ = 80', 0))
+            ink[40, 46:56] = 1
+            self.assertEqual(metronome.scan(layers, [staff]), [])
+
     def test_tall_half_note_at_the_rounded_staff_height(self):
         import numpy as np
 

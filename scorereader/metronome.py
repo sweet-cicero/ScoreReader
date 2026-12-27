@@ -524,9 +524,14 @@ def _scan_beats(ink, space, rects):
                         rect = (left, btop, width, height, 0)
                         detached = True
                         break
-            if not (0.35 * space <= width <= 2 * space and 1.2 * space <= height <= round(4 * space)
+            if not (0.35 * space <= width <= 2 * space and 1.2 * space <= height <= 4.5 * space
                     and 1.1 * width <= height <= 5 * width and y < btop + height < y + 1.75 * space):
                 continue
+            if height > round(4 * space):
+                # A long stem must be thin and continuous above the head. Reject crossing strokes.
+                stem = ink[btop:btop + height - width, left:left + width]
+                if not stem.any(axis=1).all() or stem.any(axis=0).sum() > max(1, width / 8):
+                    continue
             beat = _scan_beat(ink, rect)
             # A broad oval can have a short stem. Require a hollow head or a separate stem.
             if not beat or (beat != '𝅗𝅥' and not detached and (width > 1.6 * space or height < 1.8 * width)):
