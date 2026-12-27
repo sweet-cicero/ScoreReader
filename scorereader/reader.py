@@ -9517,7 +9517,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     from . import beams as _beams_mod
     _beams_mod.restore(layers, heads, bars, all_rests, prelim_beats)
     from . import scan_signs
-    scan_signs.recover(layers, heads, bars, graces)
+    scan_signs.recover(layers, heads, bars, graces, all_rests)
     bass_changes = piano.bass_changes(layers, reduced, clefs, bars, heads)
     if diamond_cues:
         from .drone import separate_diamonds

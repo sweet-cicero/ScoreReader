@@ -1188,8 +1188,33 @@ def _signed_heads(staves, heads):
         heads[:] = [h for h in heads if id(h) not in drop]
 
 
+def _rest_naturals(bare: np.ndarray, notes: list[dict], rests: list[dict], space: float) -> None:
+    """Reject a natural on a sixteenth rest when the scan has no upright stroke."""
+    for rest in rests:
+        if (rest.get('kind') != '16th' or not rest.get('neural') or rest.get('prob', 0) < 0.98
+                or not {'x0', 'x1', 'top', 'bottom'} <= rest.keys()):
+            continue
+        for note in notes:
+            if note.get('sign') != 0 or note['staff'] != rest['staff']:
+                continue
+            scores = (note.get('notenet') or {}).get('acc')
+            if scores is None or np.argmax(scores) != 3:
+                continue
+            x, y = int(note['x0']), int(note['cy'])
+            if (not 0 <= x - rest['x1'] <= 0.65 * space
+                    or not rest['top'] <= y <= rest['bottom']):
+                continue
+            region = bare[max(0, y-round(1.5 * space)):y+round(1.5 * space), max(0, int(rest['x0'])):x]
+            upright = np.ones((round(0.9 * space), 1), np.uint8)
+            if not region.size or not region.any():
+                continue
+            strokes = cv2.morphologyEx(region, cv2.MORPH_OPEN, upright, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+            if not strokes.any():
+                note['sign'] = None
+
+
 def recover(layers: dict, heads: list[dict], bars: dict | None = None,
-            graces: list[dict] | None = None) -> None:
+            graces: list[dict] | None = None, rests: list[dict] | None = None) -> None:
     """Check the printed accidentals before pitch calculation."""
     if graces is not None:
         scan_graces.recover(layers, heads, graces)
@@ -1201,6 +1226,8 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
         if staff['space'] < 10 or not np.isfinite(staff['space']):
             continue
         own = [h for h in heads if h['staff'] == st]
+        if rests:
+            _rest_naturals(bare, own, rests, staff['space'])
         for note in own:
             if note.get('thin'):
                 _accented_sharp(bare, note, staff, own)

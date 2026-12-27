@@ -1914,3 +1914,25 @@ def test_keep_a_note_with_its_own_stem_before_a_sharp():
     assert list(_sign_fragments([part, note], 32, [])) == [part]
     part['stems'][0].update(end=90)
     assert not list(_sign_fragments([part, note], 32, []))
+
+
+def test_sixteenth_rest_before_a_note_is_not_a_natural():
+    from scorereader.scan_signs import _rest_naturals
+
+    for case in ('two bulbs', 'upright', 'gap', 'weak', 'flat', 'other staff'):
+        bare = np.zeros((180, 230), np.uint8)
+        cv2.line(bare, (101, 64), (82, 118), 1, 3)
+        for x, y in [(83, 68), (77, 88)]:
+            cv2.circle(bare, (x, y), 6, 1, -1)
+            cv2.line(bare, (x, y + 5), (x + 15, y + 2), 1, 2)
+        if case == 'upright':
+            bare[62:102, 105:108] = 1
+        rest = dict(staff=int(case == 'other staff'), x=86, x0=70, x1=102, top=62, bottom=118,
+                    neural=True, kind='16th', prob=0.65 if case == 'weak' else 0.998)
+        note = dict(staff=0, x0=130 if case == 'gap' else 110, cy=80, sign=-1 if case == 'flat' else 0,
+                    notenet=dict(acc=[0.01, 0, 0, 0.99]))
+        _rest_naturals(bare, [note], [rest], 20)
+        if case == 'two bulbs':
+            assert note.get('sign') is None
+        else:
+            assert note['sign'] == (-1 if case == 'flat' else 0)
