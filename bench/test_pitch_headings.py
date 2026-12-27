@@ -122,3 +122,16 @@ def test_ode_entry_after_the_title():
         assert (item['mark'], item['staff'], item['target_x']) == ('proceed', 0, 45)
         assert direction_text(item) == label
         assert expression.vector(words[:-1], _STAVES) == []
+
+
+def test_sung_entry_with_a_liturgical_cue():
+    label = '(Sung after Glory, now and ever)'
+    words = [_word(w, 100 + 22 * i, 75) for i, w in enumerate(label.split())]
+    words.append(_word('Chant', 425, 75))
+    item, = expression.vector(words, _STAVES)
+    assert (item['mark'], item['staff'], item['target_x']) == ('proceed', 0, 45)
+    assert direction_text(item) == label
+    assert expression.vector(words[:-2], _STAVES) == []
+    split = [dict(words[0], text='(', x1=104, top=72, bottom=86), dict(words[0], text='Sung', x0=104)]
+    assert expression.vector(split + words[1:], _STAVES) == [dict(item, box=[100, 72, 230, 86], y=79)]
+    assert expression.normalize('Sung after the concert') is None

@@ -173,8 +173,9 @@ _REFRAIN_INSTRUCTION = re.compile(
     r'|s[ui]ng (?:after each (?:psalm )?verse|before and after the (?:gospel reading|reading of the gospel))'
     r'|repeat as (?:needed|necessary) alternating with (?:the )?verses(?: below)?'
     r'|repeat (?:\d+|two|three|four|five|six|seven|eight|nine|ten) times for a total of (?:\d+|[a-z]+)', re.I)
-_ODE_ENTRY = re.compile(
-    r'(\[)?sung after the (?:1st|2nd|3rd|[4-9]th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth) ode(?(1)\])', re.I)
+_ENTRY_CUE = re.compile(
+    r'(\[)?sung after the (?:1st|2nd|3rd|[4-9]th|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth) ode(?(1)\])'
+    r'|\(sung after (?:glory(?:, (?:both )?now and ever)?|(?:both )?now and ever)\)', re.I)
 _VERSE_END = re.compile(r'End here after [Vv]erse [1-9][0-9]?\.?')
 
 
@@ -253,7 +254,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if text.count('"') == 2 and 'repeat' in text.lower():
         # Keep the source title and spacing for export. Use standard quotation marks only for the lookup.
         text = _quotes(re.sub(' +', ' ', text))
-    if _CONTINUE.fullmatch(text) or _ODE_ENTRY.fullmatch(text):
+    if _CONTINUE.fullmatch(text) or _ENTRY_CUE.fullmatch(text):
         return 'proceed'
     if _VERSE_END.fullmatch(text):
         return 'fine'
@@ -1159,7 +1160,11 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
 def _performance_heading(row, i, staves):
     """Attach an entry instruction above the staff or a return below it."""
     first = row[i]
-    if not re.match(r'[(\[]?(?:soft|sung|tone|typically|may|and repeat:)', first['text'], re.I):
+    # A change of font can separate the opening parenthesis from the instruction.
+    separate = (first['text'] == '(' and i + 1 < len(row)
+                and abs(row[i + 1]['x0'] - first['x1']) <= 0.25 * (first['bottom'] - first['top']))
+    start = row[i + 1] if separate else first
+    if not re.match(r'[(\[]?(?:soft|sung|tone|typically|may|and repeat:)', start['text'], re.I):
         return None
     height = first['bottom'] - first['top']
     if i and not first['text'].startswith('[') and first['x0'] - row[i - 1]['x1'] <= height:
@@ -1169,8 +1174,10 @@ def _performance_heading(row, i, staves):
         end += 1
     group = row[i:end]
     text = ' '.join(w['text'] for w in group)
+    if separate:
+        text = text.replace('( ', '(', 1)
     closing = text.lower().startswith('and repeat:') and normalize(text) == 'repeat'
-    if not closing and not _pitch_instruction(text) and not _ODE_ENTRY.fullmatch(text):
+    if not closing and not _pitch_instruction(text) and not _ENTRY_CUE.fullmatch(text):
         return None
     left, right = first['x0'], group[-1]['x1']
     top, bottom = min(w['top'] for w in group), max(w['bottom'] for w in group)
