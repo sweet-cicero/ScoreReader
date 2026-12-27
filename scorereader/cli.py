@@ -76,7 +76,7 @@ import numpy as np
 from . import setting
 from .page import clean_page, flat_paper
 from .staves import draw, find_staves, ink_mask, line_y
-from .systems import find_systems, joined, lost_staves
+from .systems import find_systems, is_short_response, lost_staves
 
 
 PAGE_MAX = 17.0     # inches: a longer PDF page is a picture that was kept with no size of its own
@@ -174,7 +174,6 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
     try:
         import logging
         import pdfplumber  # noqa: PLC0415
-        from .staves import has_closing_double_bar, line_y  # noqa: PLC0415
 
         logging.getLogger('pdfminer').setLevel(logging.ERROR)
         with pdfplumber.open(str(source)) as pdf:
@@ -188,16 +187,7 @@ def _is_pdf_cover_illustration_noise(source: Path, page: int, grey, staves: list
             n_strokes = len(pg.lines) + len(pg.rects) + len(pg.curves)
             if narrow_only and img_area < 0.45 * pg_area and n_strokes < 20:
                 # A short choral response can occupy one small image on a page of text.
-                if len(staves) == 1 and has_closing_double_bar(ink_mask(grey), staves[0]):
-                    return False
-                # For a pair of staves, require a common opening barline and aligned notes after the clefs.
-                if len(staves) == 2:
-                    upper, lower = staves
-                    if abs(upper['left'] - lower['left']) <= min(upper['space'], lower['space']):
-                        link = joined(ink_mask(grey), upper, lower)
-                        if link['opening'] >= 0.8 and (link['step'] or 0) >= 0.5:
-                            return False
-                return True
+                return not is_short_response(ink_mask(grey), staves, require_double=False)
             if page == 1 and len(pdf.pages) >= 4 and len(staves) == 1 and img_area < 0.40 * pg_area and len(pg.rects) >= 100:
                 sy = gh / max(1.0, float(pg.height))
                 st0 = staves[0]

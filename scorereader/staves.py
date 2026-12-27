@@ -197,12 +197,13 @@ def _extend(chain: list[tuple[float, float, float]], ink: np.ndarray, band: int,
             misses += 1
 
 
-def has_closing_double_bar(ink: np.ndarray, staff: dict) -> bool:
+def has_closing_double_bar(ink: np.ndarray, staff: dict, *, paired: bool = False) -> bool:
     """Check for two barlines at the end of a short response on a page of text."""
     space = staff['space']
     right = int(staff['right'])
     width = right - staff['left']
-    if width < 12 * space:
+    # A second staff with aligned notes and bars can confirm a response that is only one beat long.
+    if width < (10 if paired else 12) * space:
         return False
     top, bottom = (round(line_y(staff['lines'][k], right)) for k in (0, 4))
     if top < 0 or bottom >= ink.shape[0] or bottom <= top:
@@ -275,7 +276,9 @@ def find_staves(grey: np.ndarray) -> list[dict]:
                     if not any(_same_place(st, other) for other in kept):
                         kept.append(st)
     if kept and max(s['right'] - s['left'] for s in kept) < 0.20 * grey.shape[1]:
-        if len(kept) != 1 or not has_closing_double_bar(dark, kept[0]):
+        from .systems import is_short_response
+
+        if not is_short_response(dark, kept, require_double=True):
             return []
     if kept and max(s['right'] - s['left'] for s in kept) < 0.35 * grey.shape[1] \
             and float(np.median([s['space'] for s in kept])) < 14.0 * _dpi_scale(grey.shape[1]):

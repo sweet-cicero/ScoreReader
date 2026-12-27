@@ -48,19 +48,29 @@ class SystemLinkTest(unittest.TestCase):
 
 
 class ShortSystemTest(unittest.TestCase):
-    def is_noise(self, *, bar=True, shift=0, count=2, right=640, closing=0):
+    def draw_response(self, *, bar=True, shift=0, count=2, right=640, closing=0, notes=True):
         grey = np.full((900, 1600), 255, np.uint8)
-        for top in (250, 450)[:count]:
+        for i, top in enumerate((250, 450)[:count]):
             for y in range(top, top + 65, 16):
                 cv2.line(grey, (180, y), (right, y), 0, 2)
-            for x in (right, right - 8)[:closing]:
+            end = closing[i] if isinstance(closing, tuple) else closing
+            for x in (right, right - 8)[:end]:
                 cv2.line(grey, (x, top), (x, top + 64), 0, 2)
-            for x in ((380, 530) if right > 550 else (290, 400)):
-                x += shift if top == 450 else 0
+            if not notes:
+                continue
+            columns = (380, 530) if right > 550 else (290, 400)
+            if right <= 430:
+                columns = (314,)
+            for x in columns:
+                x += shift if i else 0
                 cv2.ellipse(grey, (x, top + 40), (10, 7), -20, 0, 360, 0, 3)
                 cv2.line(grey, (x + 10, top + 38), (x + 10, top - 16), 0, 2)
         if bar and count == 2:
             cv2.line(grey, (180, 250), (180, 514), 0, 2)
+        return grey
+
+    def is_noise(self, *, count=2, **kwargs):
+        grey = self.draw_response(count=count, **kwargs)
         staves = cli.find_staves(grey)
         self.assertEqual(len(staves), count)
         pg = SimpleNamespace(width=612, height=792, lines=[], rects=[], curves=[],
@@ -83,6 +93,23 @@ class ShortSystemTest(unittest.TestCase):
 
     def test_single_closing_bar(self):
         self.assertTrue(self.is_noise(count=1, closing=1))
+
+    def test_narrow_choir_response(self):
+        self.assertFalse(self.is_noise(right=460, closing=2))
+        grey = self.draw_response(right=460, closing=2)
+        self.assertEqual(cli.find_systems(grey, cli.find_staves(grey)), [[0, 1]])
+
+    def test_one_beat_response(self):
+        self.assertFalse(self.is_noise(right=355, closing=2))
+        for kwargs in (dict(count=1), dict(shift=20), dict(notes=False), dict(bar=False)):
+            with self.subTest(**kwargs):
+                self.assertEqual(cli.find_staves(self.draw_response(right=355, closing=2, **kwargs)), [])
+
+    def test_narrow_unrelated_rows(self):
+        for kwargs in (dict(closing=1), dict(closing=(2, 1)), dict(closing=2, bar=False),
+                       dict(closing=2, shift=32), dict(closing=2, notes=False)):
+            with self.subTest(**kwargs):
+                self.assertEqual(cli.find_staves(self.draw_response(right=460, **kwargs)), [])
 
     def test_short_response_with_double_bar(self):
         self.assertFalse(self.is_noise(count=1, right=460, closing=2))

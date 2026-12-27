@@ -25,7 +25,7 @@ import cv2
 import cv2
 import numpy as np
 
-from .staves import _blank, faint_lines, ink_mask, line_ink, line_y
+from .staves import _blank, faint_lines, has_closing_double_bar, ink_mask, line_ink, line_y
 
 COVER = 0.6      # a joining line covers this share of the gap between two staves (measured: 0.73 to 1.00 for one
                  # system, 0.00 to 0.42 for two systems)
@@ -128,19 +128,23 @@ def _marks(ink: np.ndarray, staff: dict, reach: float, first: int, last: int) ->
     return band.sum(axis=0).astype(np.float32)
 
 
-def in_step(ink: np.ndarray, upper: dict, lower: dict, *, align_left: bool = False) -> float | None:
+def in_step(ink: np.ndarray, upper: dict, lower: dict, *, align_left: bool = False,
+            short: bool = False) -> float | None:
     """How far the marks of two staves stand in the same columns: the correlation of their ink along the page, from
     -1 to 1, or None when they share too little of the page. The voices of one system sing together, so their notes
     stand one under the other; two systems do not line up. The clef and the key signature are left out: every staff
     has them at the same place."""
     space = (upper['space'] + lower['space']) / 2
-    first = int(max(upper['left'], lower['left']) + STEP_START * space)
+    first = int(max(upper['left'], lower['left']) + (7 if short else STEP_START) * space)
     last = int(min(upper['right'], lower['right']) - space)
-    if last - first < STEP_LEAST * space:
+    if last - first < (2 if short else STEP_LEAST) * space:
         return None
     middle = (first + last) / 2
     gap = line_y(lower['lines'][0], middle) - line_y(upper['lines'][4], middle)
     reach = max(space, min(STEP_REACH * space, gap / 2 - 0.25 * space))
+    if short:
+        # On a short response, lyrics and dynamics can cover most of the gap. Compare only the ink inside each staff.
+        reach = 0
     size = max(3, int(round(space))) | 1
     a = cv2.blur(_marks(ink, upper, reach, first, last)[None, :], (size, 1))[0]
     b = cv2.blur(_marks(ink, lower, reach, first, last)[None, :], (size, 1))[0]
@@ -202,6 +206,31 @@ def joined(ink: np.ndarray, upper: dict, lower: dict) -> dict:
     link['weight'] = weigh(link)
     link['same'] = link['weight'] > 0
     return link
+
+
+def is_short_response(ink: np.ndarray, staves: list[dict], *, require_double: bool) -> bool:
+    """Check a small image for one closed staff or two staves with a common opening and aligned notes."""
+    if len(staves) == 1:
+        return has_closing_double_bar(ink, staves[0])
+    if len(staves) != 2:
+        return False
+    upper, lower = sorted(staves, key=lambda s: line_y(s['lines'][0], s['left']))
+    space = min(upper['space'], lower['space'])
+    if abs(upper['left'] - lower['left']) > space:
+        return False
+    link = joined(ink, upper, lower)
+    if link['opening'] < 0.8:
+        return False
+    step = link['step']
+    # Require a double bar on both staves for a very narrow image or a short stretch of notes.
+    if require_double or step is None:
+        if abs(upper['right'] - lower['right']) > space:
+            return False
+        if not all(has_closing_double_bar(ink, s, paired=True) for s in staves):
+            return False
+        if step is None:
+            step = in_step(ink, upper, lower, short=True)
+    return step is not None and step >= 0.5
 
 
 def weigh(link: dict) -> int:
