@@ -29,6 +29,26 @@ class MarkingParserTest(unittest.TestCase):
         assert_marking_roundtrip(parts, restored)
         return abc, xml
 
+    def test_cli_preserves_the_last_fermata_in_both_formats(self):
+        from tempfile import TemporaryDirectory
+
+        from bench.test_abc_e2e import assert_cli_roundtrip
+
+        note = _note(0, 4, 1, 'G', 4, fermata=True)
+        parts = [[dict(notes=[note], key=0, clef='G')]]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'page.musicxml'
+            path.write_text(musicxml(parts), encoding='utf-8')
+            marked = parse_abc(to_abc(parts))
+            assert_cli_roundtrip(path, None, marked)
+            note.pop('fermata')
+            plain = parse_abc(to_abc(parts))
+            with self.assertRaises(AssertionError):
+                assert_cli_roundtrip(path, None, plain)
+            path.write_text(musicxml(parts), encoding='utf-8')
+            with self.assertRaises(AssertionError):
+                assert_cli_roundtrip(path, None, marked)
+
     def test_key_and_clef_change_between_hymns(self):
         parts = [[dict(key=1, clef='F', notes=[_note(0, 1, 1, 'D', 3)]),
                   dict(key=-2, clef='G', notes=[_note(0, 1, 1, 'G', 4)])]]

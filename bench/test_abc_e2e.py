@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
-import copy
 import json
 import os
 import re
@@ -344,33 +343,9 @@ def assert_cli_roundtrip(
     parsed_abc: dict,
     title: str = '',
 ) -> None:
-    """Compares CLI-emitted .abc against CLI-emitted .musicxml.
-
-    Note: `scorereader/music.py` does not serialize `<fermata/>` into `.musicxml`,
-    whereas `scorereader/abc_export.py` writes `!fermata!`. When `.abc` carries
-    fermatas and `.musicxml` lacks `<fermata`, we verify exact non-fermata structure
-    via `assert_roundtrip` while `verify_with_verovio` verifies the `<fermata>`
-    count on the unmodified `parsed_abc`.
-    """
+    """Compare the entire ABC result with the MusicXML file, including fermatas."""
     parts, _, _ = musicxml_to_parts(xml_path, hymn_json_path)
-    xml_text = xml_path.read_text(encoding='utf-8')
-    has_abc_fermata = any(
-        ev.get('fermata')
-        for v in parsed_abc['voices'].values()
-        for b in v['bars']
-        for ev in b['events']
-    )
-    if has_abc_fermata and '<fermata' not in xml_text:
-        parsed_cmp = copy.deepcopy(parsed_abc)
-        for v in parsed_cmp['voices'].values():
-            for b in v['bars']:
-                for ev in b['events']:
-                    ev['fermata'] = False
-                for ev in b['pitched_events']:
-                    ev['fermata'] = False
-        assert_roundtrip(parts, parsed_cmp, title=title)
-    else:
-        assert_roundtrip(parts, parsed_abc, title=title)
+    assert_roundtrip(parts, parsed_abc, title=title)
 
 
 def validate_abc_outputs(
