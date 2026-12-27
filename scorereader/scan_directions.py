@@ -30,6 +30,18 @@ class Word(NamedTuple):
         return self.y + self.h / 2
 
 
+def _margin_colon(stats, right, top, bottom, space):
+    """Return the right edge of two aligned dots after the last letter."""
+    dots = sorted((y + h / 2, x + w / 2, x + w) for x, y, w, h, area in stats.tolist()
+                  if right <= x < right + .6 * space and top <= y < bottom and area > .01 * space ** 2
+                  and .12 * space < min(w, h) and max(w, h) < .45 * space)
+    if len(dots) == 2:
+        (y0, x0, end0), (y1, x1, end1) = dots
+        if abs(x0 - x1) < .2 * space and .45 * space < y1 - y0 < 1.2 * space:
+            return max(end0, end1)
+    return None
+
+
 def margin_cue(grey, staff):
     """Read an isolated singer instruction to the left of the first staff in a system."""
     import cv2
@@ -40,7 +52,7 @@ def margin_cue(grey, staff):
     if space < 8 or left < 4 * space or left > grey.shape[1]:
         return None
     y = staff['lines'][0][0][1]
-    top = max(0, round(y - 2 * space))
+    top = max(0, round(y - 3 * space))
     start = max(0, round(left - 16 * space))
     margin = grey[top:round(y + 6 * space), start:left]
     if not margin.size:
@@ -50,24 +62,44 @@ def margin_cue(grey, staff):
     letters = [(x, t, w, h) for x, t, w, h, area in stats.tolist()
                if .55 * space < h < 2.4 * space and .1 * space < w < 2.9 * space
                and area > .07 * space ** 2 and x + w < margin.shape[1] - .9 * space]
-    if len(letters) != 6:
+    if not 4 <= len(letters) <= 6:
         return None
     x0, x1 = min(x for x, _, _, _ in letters), max(x + w for x, _, w, _ in letters)
     y0, y1 = min(t for _, t, _, _ in letters), max(t + h for _, t, _, h in letters)
-    if not (3.5 * space < x1 - x0 < 9 * space and space < y1 - y0 < 2.4 * space
-            and y <= top + (y0 + y1) / 2 <= y + 4 * space
-            and min(t + h for _, t, _, h in letters) >= y1 - .4 * space and ocr.available()):
+    center = top + (y0 + y1) / 2
+    if not (3.5 * space < x1 - x0 < 9 * space and space < y1 - y0 < 2.6 * space
+            and y - 2 * space <= center <= y + 4 * space):
+        return None
+    end = _margin_colon(stats, x1, y0, y1, space)
+    if end is None and (len(letters) != 6 or center < y or y1 - y0 >= 2.4 * space
+                        or min(t + h for _, t, _, h in letters) < y1 - .4 * space):
+        return None
+    if not ocr.available():
         return None
     pad = round(.45 * space)
     crop = margin[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
+    if end is not None:
+        # The dots can merge with the final letter during OCR. Read the word separately.
+        crop = crop.copy()
+        crop[:, x1 - max(0, x0 - pad):] = 255
     try:
         words = ocr._line(cv2.resize(crop, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_CUBIC), lang='eng')
     except OSError:
         return None
-    if len(words) != 1 or words[0][0].lower() != 'unison' or words[0][3] < 70:
+    if len(words) != 1:
         return None
-    return dict(mark='unison', text=words[0][0], x=start + (x0 + x1) / 2,
-                y=top + (y0 + y1) / 2, target_x=left, before_staff=True)
+    text, _, _, confidence = words[0]
+    mark = text.lower()
+    if end is None:
+        if mark != 'unison' or confidence < 70:
+            return None
+    else:
+        if mark not in ('choir', 'people') or confidence < 60:
+            return None
+        text += ':'
+        x1 = end
+    return dict(mark=mark, text=text, x=start + (x0 + x1) / 2,
+                y=center, target_x=left, before_staff=True)
 
 
 def pitch_cues(grey, staff):

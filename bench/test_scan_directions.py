@@ -53,6 +53,40 @@ class ScanDirectionsTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('Unison', 5, 102, 94)]):
             self.assertIsNone(scan_directions.margin_cue(self.grey, raw))
 
+    @patch('scorereader.ocr.available', return_value=True)
+    def test_response_in_the_left_margin_needs_a_colon(self, _):
+        from bench.audit_markings import check_exports, check_split
+        from scorereader import markings
+
+        raw = dict(left=310, space=20, lines=[[(310, y)] for y in range(100, 181, 20)])
+        staff = dict(x0=310, x1=560, rows=list(range(100, 181, 20)))
+        for label, y in [('Choir', 60), ('People', 120)]:
+            with self.subTest(label=label):
+                page = self.grey.copy()
+                for i in range(len(label)):
+                    x = 54 + i * 19
+                    top = y if i == 0 else y + 8
+                    bottom = y + (43 if label == 'People' and i == 3 else 32)
+                    page[top:bottom, x:x + 16] = 0
+                page[y + 10:y + 15, x + 20:x + 25] = 0
+                with patch('scorereader.ocr._line', return_value=[(label, 5, 110, 85)]):
+                    self.assertIsNone(scan_directions.margin_cue(page, raw))
+                    page[y + 27:y + 32, x + 20:x + 25] = 0
+                    cue = scan_directions.margin_cue(page, raw)
+                self.assertIsNotNone(cue)
+                self.assertEqual((cue['mark'], cue['text'], cue['target_x']), (label.lower(), label + ':', 310))
+                self.assertIsNone(expression.normalize(cue['text']))
+                self.assertEqual(expression.normalize(cue['text'], direction=True), label.lower())
+                note = dict(step='C', octave=4, midi=60, alter=0, onset=0, length=2, voice=1, x=378)
+                bars = [dict(notes=[note], key=0, clef='G')]
+                mark, = markings.attach([staff], {0: bars}, [dict(cue, staff=0)])
+                self.assertEqual((mark['onset'], mark['text'], mark['x']), (0, cue['text'], cue['x']))
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+                for word, confidence in [('Priest', 92), (label, 22), ('Unison', 93)]:
+                    with patch('scorereader.ocr._line', return_value=[(word, 5, 110, confidence)]):
+                        self.assertIsNone(scan_directions.margin_cue(page, raw))
+
     def test_paired_pitch_cues_need_the_slash_and_pitch_letter(self):
         image = np.full((250, 620), 255, np.uint8)
         staff = dict(left=10, right=609, space=25, lines=[[(10, 200), (609, 200)]])

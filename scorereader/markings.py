@@ -83,7 +83,7 @@ BYZANTINE_TEMPOS = {
     'agogi-gorgoteri': '𝂠', 'agogi-poli-gorgi': '𝂡',
 }
 BYZANTINE_DIRECTIONS = {**BYZANTINE_TEMPOS, 'fthora-hard-chromatic-pa': '𝃅'}
-ENSEMBLE_CUES = {'choir': 'Choir', 'clergy': 'Clergy', 'trio': 'Trio'}
+ENSEMBLE_CUES = {'choir': 'Choir', 'clergy': 'Clergy', 'trio': 'Trio', 'people': 'People'}
 SINGER_CUES = {
     'pitch-cue': 'Pitch cue',
     'solo': 'solo', 'tutti': 'tutti', 'unison': 'Unison', 'echo': '(echo)', 'chanter': 'Chanter',

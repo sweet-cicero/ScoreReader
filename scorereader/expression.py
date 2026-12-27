@@ -10,7 +10,7 @@ from .markings import (BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, ENS
 _ENSEMBLE_START = re.compile(r"[1-9]\.|#[1-9]|choir|clergy|trio|female|male|women[’']s|first|second", re.I)
 _ENSEMBLE = re.compile(
     r'(?:(?:[1-9]\. |#[1-9] [-–] )?(?:(?:female |male )?(trio)|(clergy)|(choir)(?: to end)?)'
-    r'|(?:first|second) (choir):|women[’\']s (trio):)', re.I)
+    r'|(people)|(?:first|second) (choir):|women[’\']s (trio):)', re.I)
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items() if mark not in ENSEMBLE_CUES}
 _NAMES.update({
     'with vigor; rhythm strongly marked (but not too fast!)': 'with-vigor-rhythm-strongly-marked',
@@ -300,6 +300,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'moderato'
     if re.fullmatch(r'(?:soprano|alto|tenor|bass) \(ad lib\.?\)', text, re.I):
         return 'ad-lib'
+    if direction and text.lower() in ('choir:', 'people:'):
+        return text[:-1].lower()
     if group := _ENSEMBLE.fullmatch(text):
         return group[group.lastindex].lower()
     if text == 'ATTOS*':

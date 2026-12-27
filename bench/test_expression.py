@@ -228,6 +228,10 @@ class ExpressionTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'directions'):
             assert_abc_markings(parts, parse_abc(abc.replace('[r:"quotes 8 30"]', '')))
 
+    def test_people_in_the_lyrics_is_not_a_response_cue(self):
+        for word in ['People', 'People:', 'people']:
+            self.assertEqual(expression.vector([_word(word, 25)], _STAVES), [])
+
     def test_normalize(self):
         for mark, text in DIRECTIONS.items():
             self.assertEqual(expression.normalize(text), mark)
