@@ -114,8 +114,8 @@ _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\
 _REPEAT_FACTOR = re.compile(r'(\()?([x×]\s*[1-9]\d?|[1-9]\d?\s*[x×])(?(1)\))', re.I)
 _PART_PASSES = re.compile(r'(?:choir: first and third|clergy: second and fourth) time', re.I)
 _SHORT_COUNT = re.compile(
-    r'(?:^\s*|[-–]\s*|\btone\s+\d+[:,]\s*|\bverse\s+\d+\s*)'
-    r'(\(?(?:sing|sung)\s+(?:twice|thrice)\)?|(?:1st and 2nd|first and second) times)\s*$', re.I)
+    r'(?:^\s*(?:(?:prokeimenon,|refrain:)\s+)?|[-–]\s*|\btone\s+\d+[:,]\s*|\bverse\s+\d+\s*)'
+    r'((?:\(\s*)?(?:sing|sung)\s+(?:twice|thrice)\)?|(?:1st and 2nd|first and second) times)\s*$', re.I)
 _SUNG_COUNT = re.compile(
     r'(?:^\s*|[-–]\s*|\btone\s+\d+[:,]\s*|\bverse\s+\d+\s*)'
     r'(\(?(?:sing|sung)(?:\s+first\s+part)?\s+(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+times\)?)'

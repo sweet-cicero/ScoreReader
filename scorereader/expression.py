@@ -608,7 +608,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return False
         if (_key(word['text']) in ('sing', 'sung', 'and') and before
                 and (not after or after['x0'] - row[end - 1]['x1'] > 2 * height)):
-            if before['text'].lower() == 'refrain:':
+            if before['text'].lower() == 'refrain:' or i == 1 and before['text'].lower() == 'prokeimenon,':
                 return False
             if _ison_before_count(row, i):
                 return False
@@ -737,9 +737,10 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         ('repeat after ', 'after '))
     choices = []
     quoted = ' “' in text and not refers_back
-    written = _WRITTEN_COUNT.fullmatch(text.strip('()'))
-    count = written or _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
-    sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
+    inner = text.strip('()').strip()
+    written = _WRITTEN_COUNT.fullmatch(inner)
+    count = written or _COUNT.fullmatch(text) or _TIMES.fullmatch(inner)
+    sung = count and inner.lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
     pass_heading = _LATER_PASS.fullmatch(text) or _FIRST_PASSES.fullmatch(text)
     ending = ending_label(text)
@@ -1424,7 +1425,10 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                 continue
             if key == 'alleluia' and (i + 1 == len(row) or not _COUNT.fullmatch(row[i + 1]['text'])):
                 continue
-            if key not in _STARTS and word['text'].lower() != '(and' and not _numeric_start(word['text'], row, i):
+            # An opening parenthesis can occupy a separate PDF word before a repeat count.
+            count_start = word['text'] == '(' and i + 1 < len(row) and _key(row[i + 1]['text']) in ('sing', 'sung')
+            if (not count_start and key not in _STARTS and word['text'].lower() != '(and'
+                    and not _numeric_start(word['text'], row, i)):
                 continue
             if margin := _margin_instruction(rows, row_num, word, staves):
                 marks.append(margin)

@@ -229,6 +229,12 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page([first, dict(last, font='Small')])['marks'], [])
         self.assertEqual(_page([first])['marks'], [])
 
+    def test_spaced_parenthesis_and_liturgical_headings(self):
+        texts = ['( Sing twice)', 'Prokeimenon, Sing twice', 'Refrain:  Sing Twice',
+                 'After the prokeimenon, sing twice', 'Sing twice as fast']
+        marks = _page([_run('Times', text, y=40 * i) for i, text in enumerate(texts)])['marks']
+        self.assertEqual([m['text'] for m in marks], ['( Sing twice)', 'Sing twice', 'Sing Twice'])
+
     def test_sung_count_in_words(self):
         row = _page([_run('Times', 'Troparion - Tone 4: Sing three times'),
                      _run('Times', 'SING TWO TIMES (Quickly)', y=160),

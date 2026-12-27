@@ -800,6 +800,20 @@ class ExpressionTest(unittest.TestCase):
             low = [dict(w, top=156, bottom=170) for w in words]
             self.assertEqual(expression.vector(low, [staff]), [])
 
+    def test_count_after_a_heading_or_loose_parenthesis(self):
+        staff = dict(_STAVES[0], repeat_edges=[(64, 'repeat_forward'), (243, 'repeat_forward')])
+        song = [_word('Sing', 139), _word('twice', 163)]
+        heading = _word('Prokeimenon,', 57, width=76)
+        count, = expression.vector([heading] + song, [staff])
+        self.assertEqual((count['text'], count['target_x']), ('Sing twice', 64))
+        self.assertEqual(expression.without_markings([heading] + song, [count]), [heading])
+        self.assertFalse(expression.vector([dict(heading, text='We')] + song, [staff]))
+        separate = [_word('(', 254, width=4), _word('Sing', 262), _word('twice)', 286)]
+        middle, = expression.vector(separate, [staff])
+        self.assertEqual((middle['text'], middle['target_x']), ('( Sing twice)', 243))
+        self.assertTrue(middle['before_note'])
+        self.assertFalse(expression.vector(separate[:-1], [staff]))
+
     def test_sing_twice_then_repeat_after_a_quoted_title(self):
         staff = dict(_STAVES[0], repeat_edges=[(60, 'repeat_forward'), (497, 'repeat_backward')])
         heading = 'Sing twice, then "First" and repeat again; then "Second"'
