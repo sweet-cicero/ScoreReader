@@ -2403,7 +2403,7 @@ def _arrow_keys(staves, heads, signs, clefs, keys) -> None:
             keys[i] = 0
 
 
-def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None) -> list[tuple[float, int]]:
+def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, following=None) -> list[tuple[float, int]]:
     """Find a new signature after a double bar. Keep signs in the next chord separate."""
     gap = staff['gap']
     changes = []
@@ -2442,7 +2442,12 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None) -> list[
                 new_key += step
             edge = s['x']
             sequence.append(s)
-        if len(sequence) < 2 or cancelled not in (0, len(old)) or key == new_key:
+        if not sequence or cancelled not in (0, len(old)) or key == new_key:
+            continue
+        # A single sign needs the next signature as evidence. Keep a local accidental on its chord.
+        if len(sequence) == 1 and (not new_key or new_key != following or first == staff['x1']
+                or any(right < h['x0'] <= first + gap and abs(h['cy'] - sequence[0]['y']) < 0.4 * gap
+                       for h in heads)):
             continue
         if opening is not None and new_key != opening:
             continue
@@ -3928,8 +3933,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 keys[staff['index']] = keys[earlier[-1]['index']]
                 if earlier[-1].get('key_accidentals'):
                     staff['key_accidentals'] = earlier[-1]['key_accidentals'].copy()
-    changes = {i: _key_changes(staff, bars[i], [h for h in heads if h['staff'] == i], signs, clefs[i], keys[i])
-               for i, staff in enumerate(staves)}
+    changes = {}
+    for i, staff in enumerate(staves):
+        following = next((keys[s['index']] for s in staves[i + 1:] if s['number'] == staff['number']), None)
+        changes[i] = _key_changes(staff, bars[i], [h for h in heads if h['staff'] == i],
+                                  signs, clefs[i], keys[i], following=following)
     dot_heads: dict[int, list[dict]] = {}
     for head in heads:
         gap = head['gap']

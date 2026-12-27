@@ -43,3 +43,16 @@ def test_opening_double_bar_without_a_clef():
     signs = [first, second]
     assert vector._key_changes(staff, [10, 12.5], heads, signs, 'G', 0, opening=2) == [(12.5, 2)]
     assert all(s['in_key'] for s in signs)
+
+
+def test_single_flat_after_a_double_bar_matches_the_next_system():
+    staff = dict(middle=110, gap=5, x0=0, x1=400)
+    heads = [dict(x0=80, cy=115), dict(x0=122, cy=117.5)]
+    for following in (None, 0, -2, -1):
+        flat = dict(kind='flat', x=108, wide=4.5, y=110)
+        changes = vector._key_changes(staff, [100, 103], heads, [flat], 'G', 0, following=following)
+        assert changes == ([(103, -1)] if following == -1 else [])
+        assert bool(flat.get('in_key')) == (following == -1)
+    heads[-1]['cy'] = 110
+    flat = dict(kind='flat', x=108, wide=4.5, y=110)
+    assert not vector._key_changes(staff, [100, 103], heads, [flat], 'G', 0, following=-1)
