@@ -6000,6 +6000,22 @@ def _chunk_band(src: np.ndarray, top_in_src: float, bot_in_src: float, first: in
     return _dashed(out, dash_xs) if dash_xs else out
 
 
+def _keep_lyric_case(row: list[dict], words: list[tuple[str, float, float, float]]) -> None:
+    """Keep Tesseract case when the printed letters and positions agree with lowercase LyricNet."""
+    prior = [(text.strip('-'), left, right) for text, left, right, _ in words if any(c.isalpha() for c in text)]
+    if len(row) != len(prior):
+        return
+    for piece, (text, left, right) in zip(row, prior):
+        if piece['text'].lower() != text.lower():
+            return
+        common = min(piece['x1'], right) - max(piece['x0'], left)
+        if 2 * common <= max(piece['x1'] - piece['x0'], right - left):
+            return
+    for piece, (text, _, _) in zip(row, prior):
+        if piece['text'].islower() and (text.istitle() or text.isupper()):
+            piece['text'] = text
+
+
 def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool = True,
           ways: dict[str, tuple[str, ...]] | None = None, more: tuple[int, ...] = ()) -> list[dict]:
     """The syllables of a row from the reading that fits best. `read(size)` gives Tesseract's words at one size.
@@ -6521,6 +6537,8 @@ def _pick(read, grey: np.ndarray, band: dict, known: dict[str, int], mend: bool 
                         and s_new_ne >= 78.0 and _alpha_len(row) >= 0.60 * _alpha_len(best[0]):
                     force_ln = True
             if force_ln:
+                if best is not None and best[1] >= 0:
+                    _keep_lyric_case(row, read(HIGH))
                 best = (row, max(fit, best[1] + 0.01) if best is not None else fit)
                 rows.append(row)
             elif not band.get('non_eng') and row and _row_sure(row) >= 85.0:
