@@ -171,7 +171,7 @@ class MarkingsTest(unittest.TestCase):
                 self.assertEqual(xml.count('<breath-mark'), 2)
                 self.assertIn(f'print-object="no">parenthesized {shape}</other-notation>', xml)
                 self.assertEqual(abc.count('!breath!'), 2)
-                self.assertIn(f'[r:paren 2 {shape}]', abc)
+                self.assertIn(f'[r:"paren 2 {shape}"]', abc)
                 self.assertEqual(check_exports([bars], {}), {})
                 self.assertEqual(check_split([bars], {}), {})
 
@@ -187,7 +187,7 @@ class MarkingsTest(unittest.TestCase):
         self.assertEqual([m.get('shape') for m in records], ['upbow', None])
         abc = to_abc([bars])
         self.assertEqual(abc.count('!breath!'), 2)
-        self.assertIn('[r:upbow1]', abc)
+        self.assertIn('[r:"upbow1"]', abc)
         self.assertEqual(check_exports([bars], {}), {})
 
     def test_breath_mark_in_the_right_margin(self):

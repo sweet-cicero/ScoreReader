@@ -148,9 +148,9 @@ class MarkingParserTest(unittest.TestCase):
                    markings=[dict(mark='fine', placement='below', voice=1, onset=3)])
         abc, _ = self.check_score(bar)
         self.assertIn('[I:ornament above]', abc)
-        self.assertIn('[r:side 1 accent below]', abc)
+        self.assertIn('[r:"side 1 accent below"]', abc)
         self.assertIn('!fine!', abc)
-        for bad in (abc.replace('[r:side 1 accent below]', ''),
+        for bad in (abc.replace('[r:"side 1 accent below"]', ''),
                     abc.replace('[I:ornament below]', '[I:ornament above]')):
             with self.assertRaises(AssertionError):
                 assert_abc_markings([[bar]], parse_abc(bad))

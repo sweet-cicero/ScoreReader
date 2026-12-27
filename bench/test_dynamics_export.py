@@ -117,11 +117,11 @@ class DynamicsExport(unittest.TestCase):
                     dynamics=[_mark('crescendo-stop', 0, number=2), _mark('crescendo-stop', 1, number=1)])
         parts = [[first, last]]
         abc, _ = self.check_score(parts)
-        self.assertIn('[r:wedge 2 2]', abc)
-        self.assertIn('[r:wedge 1 2]', abc)
-        for code in ('', '[r:wedge 1 3]', '[r:wedge 1 2 above]', '[r:wedge 3 2]'):
+        self.assertIn('[r:"wedge 2 2"]', abc)
+        self.assertIn('[r:"wedge 1 2"]', abc)
+        for code in ('', '[r:"wedge 1 3"]', '[r:"wedge 1 2 above"]', '[r:"wedge 3 2"]'):
             with self.subTest(code=code), self.assertRaises(AssertionError):
-                parse_abc(abc.replace('[r:wedge 1 2]', code))
+                parse_abc(abc.replace('[r:"wedge 1 2"]', code))
 
     def test_opposite_hairpins_on_the_same_chord(self):
         bar = dict(key=0, clef='G', notes=[_note(0, 2, 1, 'E', 4), _note(0, 2, 1, 'C', 4)],
@@ -130,8 +130,8 @@ class DynamicsExport(unittest.TestCase):
                              _mark('crescendo-stop', 2, number=1),
                              _mark('diminuendo-stop', 2, placement='above', number=2)])
         abc, _ = self.check_score([[bar]])
-        self.assertIn('[r:wedge 2 2 above]', abc)
-        self.assertIn('[r:wedge 4 2 above]', abc)
+        self.assertIn('[r:"wedge 2 2 above"]', abc)
+        self.assertIn('[r:"wedge 4 2 above"]', abc)
 
     def test_direction_sides_in_abc(self):
         bar = dict(key=0, clef='G', notes=[_note(i, 1, 1, 'D', 4) for i in range(4)],
@@ -158,6 +158,21 @@ class DynamicsExport(unittest.TestCase):
         self.assertIn('!f!"_f"D', abc)
         self.assertEqual(abc.count('!f!'), 1)
 
+    def test_remarks_do_not_add_notes_in_another_abc_reader(self):
+        from bench.test_abc_roundtrip import verify_with_music21
+
+        note = _note(0, 4, 1, 'G', 4, articulations=['breath-mark-upbow'])
+        parts = [[dict(key=0, clef='G', notes=[note], dynamics=[_mark('p', 0, parentheses=True)])]]
+        abc, _ = self.check_score(parts)
+        parsed = parse_abc(abc)
+        verify_with_music21(abc, parsed)
+        self.assertIn('[r:"dyn()1"]', abc)
+        self.assertIn('[r:"upbow1"]', abc)
+        legacy = abc.replace('[r:"dyn()1"]', '[r:dyn()1]').replace('[r:"upbow1"]', '[r:upbow1]')
+        self.assertEqual(parse_abc(legacy), parsed)
+        with self.assertRaises(AssertionError):
+            parse_abc(abc.replace('dyn()1"]', 'dyn()1]'))
+
     def test_parenthesized_levels(self):
         from scorereader.dynamics import attach
         from scorereader.vector_dynamics import text_marks
@@ -172,7 +187,7 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual([m['mark'] for m in found if m.get('parentheses')], ['p', 'sf', 'mf'])
         bar['dynamics'].reverse()
         abc, root = self.check_score([[bar]])
-        self.assertIn('[r:dyn()2] [r:dyn()3]', abc)
+        self.assertIn('[r:"dyn()2"] [r:"dyn()3"]', abc)
         self.assertIn('!f!C !p!C "^(sf)"C "^(cresc.)"C !mf!C', abc)
         levels = root.findall('.//dynamics')
         self.assertEqual([(el.tag, el.text) for el in levels[1]],
@@ -180,7 +195,7 @@ class DynamicsExport(unittest.TestCase):
         with self.assertRaises(AssertionError):
             parse_abc(abc.replace('dyn()3', 'dyn()4'))
         with self.assertRaises(AssertionError):
-            assert_roundtrip([[bar]], parse_abc(abc.replace('[r:dyn()2]', '')))
+            assert_roundtrip([[bar]], parse_abc(abc.replace('[r:"dyn()2"]', '')))
 
     def test_all_levels_and_words(self):
         names = sorted(LEVELS | WORDS)
@@ -398,7 +413,7 @@ class DynamicsExport(unittest.TestCase):
         self.assertEqual({n.tag for n in articulations}, ARTICULATIONS - {'breath-mark-upbow'})
         self.assertEqual([n.text for n in articulations if n.tag == 'breath-mark'].count('upbow'), 1)
         self.assertEqual([n.get('type') for n in articulations if n.tag == 'strong-accent'], ['up'])
-        self.assertIn('[r:upbow1]', abc)
+        self.assertIn('[r:"upbow1"]', abc)
         self.assertIn('!marcato!', abc)
         self.assertEqual({n.tag for n in root.findall('.//ornaments/*')},
                          (ORNAMENTS - {'tremblement'}) | {'other-ornament'})

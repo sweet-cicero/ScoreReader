@@ -442,6 +442,11 @@ _ABC_SYMBOLS = {
 _ANNOTATED_SYMBOLS = {'caesura': '//', 'tremblement': 'Tremblement'}
 
 
+def _remark(text: str) -> str:
+    # Some ABC readers treat unquoted letters in a remark as chord pitches.
+    return f'[r:"{text}"]'
+
+
 def _marking_abc(item: dict) -> str:
     mark = item['mark']
     if mark == 'metronome':
@@ -470,7 +475,7 @@ def _marking_abc(item: dict) -> str:
         positions = [str(i) for i, char in enumerate(text) if char == '"']
         quotes = iter('“”' * len(positions))
         text = ''.join(next(quotes) if char == '"' else char for char in text)
-        return f'[r:quotes {" ".join(positions)}]"{side}{text}"'
+        return _remark('quotes ' + ' '.join(positions)) + f'"{side}{text}"'
     return f'"{side}{text}"'
 
 
@@ -517,7 +522,7 @@ def _position_ornaments(timeline: list[dict], changes: dict, fields: list[str]) 
             if side not in ('above', 'below'):
                 raise ValueError(f'Invalid placement for {mark} {side!r}.')
             if changes.setdefault(onset, side) != side:
-                fields.append(f'[r:side {i} {mark} {side}]')
+                fields.append(_remark(f'side {i} {mark} {side}'))
 
 
 def _symbols_abc(events: list[dict]) -> str:
@@ -764,14 +769,14 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     # Keep the playable level. Index native decorations in print order within this bar and voice.
     for i, item in enumerate(sorted(levels, key=lambda d: _frac(d['onset'])), 1):
         if item.get('parentheses'):
-            prefix_fields.append(f'[r:dyn(){i}]')
+            prefix_fields.append(_remark(f'dyn(){i}'))
     # Native hairpin decorations have no number. Keep the pairing and side when two hairpins share a voice.
     for i, item in enumerate(sorted(wedges, key=lambda d: _frac(d['onset'])), 1):
         number = int(item.get('number', 1))
         side = item.get('placement', 'below')
         override = '' if side == positions['dynamic'][_frac(item['onset'])] else f' {side}'
         if number != 1 or override:
-            prefix_fields.append(f'[r:wedge {i} {number}{override}]')
+            prefix_fields.append(_remark(f'wedge {i} {number}{override}'))
     # A visible annotation would print the sign twice. Use one inline remark per parenthesized accidental.
     # Number the pitches from one in each voice and bar. Include grace notes in their written order.
     pitches = (note for ev in timeline if not ev['rest'] for group in ('graces', 'notes', 'after_graces')
@@ -782,12 +787,12 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     for i, event in enumerate(timeline, 1):
         notes = [event] if event['rest'] else event['notes']
         if any('breath-mark-upbow' in note.get('articulations', ()) for note in notes):
-            prefix_fields.append(f'[r:upbow{i}]')
+            prefix_fields.append(_remark(f'upbow{i}'))
         for name in sorted({mark for n in notes for mark in n.get('mark_parentheses', ())}):
             if name not in ('breath-mark', 'breath-mark-upbow') or not any(
                     name in n.get('articulations', ()) for n in notes):
                 raise ValueError(f'Invalid parenthesized breath mark {name!r}.')
-            prefix_fields.append(f'[r:paren {i} {name}]')
+            prefix_fields.append(_remark(f'paren {i} {name}'))
     tokens: list[str] = list(prefix_fields)
     bar_lyrics: dict[int, list[str]] = {v: [] for v in verse_nums}
     idx = 0

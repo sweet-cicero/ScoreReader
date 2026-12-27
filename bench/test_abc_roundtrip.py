@@ -487,6 +487,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
             line_pitched_events: list[list[dict]] = []
 
             for b_content, barline in raw_bars:
+                # Check quoted and older unquoted remarks with the same grammar.
+                b_content = re.sub(r'\[r:"([^"\[\]]+)"\]', r'[r:\1]', b_content)
                 ending = {}
                 label = re.match(r'\[([1-9][0-9]*(?:[,-][1-9][0-9]*)*)\s+', b_content)
                 if label:

@@ -177,13 +177,13 @@ class ExpressionTest(unittest.TestCase):
         item = dict(mark='repeat', text='(repeat "All things are filled" above)', voice=1, onset=Fraction(0))
         parts = [[dict(clef='G', key=0, notes=[note], markings=[item])]]
         abc = to_abc(parts)
-        self.assertIn('[r:quotes 8 30]"^(repeat “All things are filled” above)"', abc)
+        self.assertIn('[r:"quotes 8 30"]"^(repeat “All things are filled” above)"', abc)
         self.assertEqual(check_exports(parts, {}), {})
         self.assertEqual(check_split(parts, {}), {})
         with self.assertRaisesRegex(AssertionError, 'quote position'):
             parse_abc(abc.replace('quotes 8', 'quotes 9'))
         with self.assertRaisesRegex(AssertionError, 'directions'):
-            assert_abc_markings(parts, parse_abc(abc.replace('[r:quotes 8 30]', '')))
+            assert_abc_markings(parts, parse_abc(abc.replace('[r:"quotes 8 30"]', '')))
 
     def test_normalize(self):
         for mark, text in DIRECTIONS.items():
