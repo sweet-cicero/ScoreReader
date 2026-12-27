@@ -843,6 +843,16 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     # A closing hairpin or a repeat instruction can follow the last event in the measure.
     if target_dur in directions:
         tokens.append(''.join(tempo_fields.pop(target_dur, ())) + directions.pop(target_dur))
+    if preview := bar.get('courtesy_key'):
+        # The next system has its own K field. Put the printed preview on this barline.
+        if preview.get('key_cancel'):
+            cancelled_key(preview)
+        symbols = {'flat': '♭', 'sharp': '♯'}
+        signs = [f'{step}{octave}♮' for step, octave in preview.get('key_cancel', ())]
+        signs.extend(step + symbols[sign] for step, sign in key_signs(preview).items())
+        if not signs:
+            raise ValueError('A courtesy key must have a printed sign.')
+        tokens.append('"^Next key ' + ' '.join(signs) + '"')
     state['tied_alters'] = tied_in
     return ' '.join(tokens), bar_lyrics
 

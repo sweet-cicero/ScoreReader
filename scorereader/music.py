@@ -2746,7 +2746,7 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
             out.append(f'<measure number="{index + 1}">')
             bar_time = bar.get('time')
             state = (bar['clef'], bar['key'], bar_time, bar.get('key_accidentals'))
-            if state != shown or bar.get('key_cancel'):
+            if state != shown or bar.get('key_cancel') or (index and bars[index - 1].get('courtesy_key')):
                 if bar['clef'] == 'F':
                     sign, line = 'F', 4
                 elif bar['clef'] == 'C':
@@ -2853,6 +2853,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
                 delta_pad = Fraction(bar['pad_to']) - cur_pos
                 if delta_pad > 0:
                     out.append(f'<forward><duration>{int(delta_pad * ticks)}</duration></forward>')
+            if bar.get('courtesy_key'):
+                out.append(f'<attributes>{_key_xml(bar["courtesy_key"])}</attributes>')
             style = bar.get('bar_style')
             if bar.get('repeat_backward') or bar.get('ending_stop') or style in ('dashed', 'light-light', 'tick', 'short'):
                 b_parts = ['<barline location="right">']
@@ -3475,6 +3477,11 @@ def _split_staff_bars(
                 new_bar['system'] = src_bar['system']
             if src_bar.get('bar_style') and not rep_info.get('repeat_backward'):
                 new_bar['bar_style'] = src_bar['bar_style']
+            if src_bar.get('courtesy_key'):
+                preview = dict(src_bar['courtesy_key'])
+                if preview.get('key_cancel'):
+                    preview['key_cancel'] = list(preview['key_cancel'])
+                new_bar['courtesy_key'] = preview
             if src_bar.get('key_cancel'):
                 new_bar['key_cancel'] = list(src_bar['key_cancel'])
             if src_bar.get('key_accidentals'):

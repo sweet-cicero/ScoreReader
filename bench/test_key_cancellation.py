@@ -56,3 +56,37 @@ def test_reject_an_invalid_order_of_naturals():
     parts[0][0]['key_cancel'] = [('A', 4), ('C', 5)]
     with pytest.raises(ValueError):
         to_abc(parts)
+
+
+@pytest.mark.parametrize('signature,text', [
+    (dict(key=-2, key_cancel=[('F', 5)]), 'F5♮ B♭ E♭'),
+    (dict(key=0, key_cancel=[('F', 5)]), 'F5♮'),
+    (dict(key=2), 'F♯ C♯'),
+])
+def test_courtesy_key_follows_the_last_event_without_changing_its_pitch(signature, text):
+    parts = _sample()
+    parts[0][0]['courtesy_key'] = signature
+    for group in [parts, explode_voices(deepcopy(parts))[0]]:
+        xml = musicxml(group)
+        for part in ET.fromstring(xml).findall('part'):
+            first, second = part.findall('measure')
+            assert first.findtext('attributes/key/fifths') == '1'
+            assert first[-1].findtext('key/fifths') == str(signature['key'])
+            assert second.findtext('attributes/key/fifths') == '1'
+        restored = musicxml_to_parts(io.StringIO(xml))[0]
+        assert_marking_roundtrip(group, restored)
+        for part in restored:
+            assert [b['key'] for b in part] == [1, 1]
+            assert part[0]['courtesy_key'] == signature
+            assert 'courtesy_key' not in part[1]
+        abc = to_abc(group)
+        label = f'"^Next key {text}"'
+        assert abc.count(label + ' |') == (2 if group is parts else len(group))
+        assert_abc_markings(group, parse_abc(abc))
+        with pytest.raises(AssertionError):
+            assert_abc_markings(group, parse_abc(abc.replace(label, '', 1)))
+        broken = ET.fromstring(xml)
+        bar = broken.find('part/measure')
+        bar.remove(bar[-1])
+        with pytest.raises(AssertionError):
+            assert_marking_roundtrip(group, musicxml_to_parts(io.StringIO(ET.tostring(broken, encoding='unicode')))[0])
