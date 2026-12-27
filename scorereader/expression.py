@@ -40,6 +40,7 @@ _ENDING_STARTS = {
     'third', 'typical',
 }
 _COUNT_WORDS = {'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'}
+_MARGIN_PASSES = re.compile(r'first (?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times|final time', re.I)
 _WRITTEN_COUNT = re.compile(r'[*]?(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times', re.I)
 _REPEAT_STARTS = {*_COUNT_WORDS, 'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | _ENDING_STARTS | set(SINGER_CUES) | {
@@ -178,7 +179,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'pitch-cue'
     if direction and text.lower() == 'keep going':
         return 'proceed'
-    if direction and (text.lower() == 'repeat here' or _WRITTEN_COUNT.fullmatch(text)):
+    if direction and (text.lower() == 'repeat here' or _WRITTEN_COUNT.fullmatch(text)
+                      or _MARGIN_PASSES.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
         return 'no-breath'
@@ -864,9 +866,10 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
 
 
 def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[dict]) -> dict | None:
-    """Check two or three lines of instructions beside a short staff."""
+    """Check up to three lines of instructions beside a short staff."""
     opening = word['text'].lower()
-    if opening not in ('alternate', 'alternative', 'repeat', 'repeat,'):
+    passes = opening in ('first', 'final')
+    if not passes and opening not in ('alternate', 'alternative', 'repeat', 'repeat,'):
         return None
     left, top = word['x0'], word['top']
     height = word['bottom'] - top
@@ -883,10 +886,13 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
                 continue
         elif not 0 < staff['x0'] - word['x1'] <= 8 * space:
             continue
+        if passes and not lines[0] - space <= top <= lines[4]:
+            continue
+        right = staff['x0'] if passes else left + 12 * height
         block = []
         baseline = word['bottom']
         for row in rows[start:start + 3]:
-            line = sorted((w for w in row if left - height <= w['x0'] < left + 12 * height),
+            line = sorted((w for w in row if left - height <= w['x0'] < right),
                           key=lambda w: w['x0'])
             if not line:
                 continue
@@ -897,9 +903,13 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
             block.extend(line)
             if len(block) == len(line):
                 first_line = line
-                continue
+                if not passes:
+                    continue
             text = ' '.join(w['text'] for w in block)
-            if not (_MARGIN_REPEAT.fullmatch(text) if repeat else ending_label(text)):
+            if passes:
+                if not _MARGIN_PASSES.fullmatch(text):
+                    continue
+            elif not (_MARGIN_REPEAT.fullmatch(text) if repeat else ending_label(text)):
                 continue
             x0, x1 = min(w['x0'] for w in block), max(w['x1'] for w in block)
             if (repeat and x1 < staff['x1']) or (not repeat and x1 > staff['x0']):

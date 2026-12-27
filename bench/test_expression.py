@@ -736,6 +736,22 @@ class ExpressionTest(unittest.TestCase):
         heading[-1]['text'] = 'page'
         self.assertEqual(expression.vector(heading + count, staves), [previous])
 
+    def test_labels_for_the_first_and_final_passes_in_the_left_margin(self):
+        first = [_word('first', 25, 112), _word('three', 50, 112), _word('times', 39, 128)]
+        final = [_word('final', 25, 256), _word('time', 50, 256)]
+        staves = [dict(x0=80, x1=500, lines=[y + j * 10 for j in range(5)]) for y in (100, 236)]
+        marks = expression.vector(first + final, staves)
+        self.assertEqual([(m['staff'], m['text'], m['target_x']) for m in marks],
+                         [(0, 'first three times', 80), (1, 'final time', 80)])
+        self.assertEqual(expression.without_markings(first + final, marks), [])
+        for mark in marks:
+            self.assertEqual(expression.normalize(mark['text'], direction=True), 'repeat')
+        self.assertIsNone(expression.normalize('first three times'))
+        self.assertEqual(expression.normalize('final time'), 'repeat')
+        self.assertEqual(expression.vector(first[:2], staves), [])
+        self.assertEqual(expression.vector([_word('final', 125, 256), _word('time', 150, 256)], staves), [])
+        self.assertEqual(expression.vector(final + [_word('only', 72, 256)], staves), [])
+
     def test_written_repeat_count_at_a_margin_or_repeat_bar(self):
         for text, x, target in [('*Three times', -15, 20), ('(three times)', 510, 500),
                                 ('Three times', 202, 195), ('Three times', 390, 500)]:
