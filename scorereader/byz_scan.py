@@ -184,8 +184,35 @@ def _klasma_ending(ccs, first, scale, width):
             a, u = marks[0]
             columns = (prior if pair else []) + [(x, x + w), (a, a + u)]
             return dict(y0=y, y1=y + h, yc=y + h / 2, n_wide=len(columns), x_span=a + u - left,
-                        lyr_y0=min(b for b, _ in letters), lyr_y1=max(b for _, b in letters), klasma_ending=True,
+                        lyr_y0=min(b for b, _ in letters), lyr_y1=max(b for _, b in letters), klasma_ending=(-1,),
                         ending_columns=columns)
+    return None
+
+
+def _ison_margin(ccs, row, scale, width):
+    """Find a martyria in the right margin after one held ison."""
+    if len(row['cols']) != 1:
+        return None
+    x, end = row['cols'][0]
+    y = row['y0']
+    w, h = end - x, row['y1'] - y
+    if not (x < 0.2 * width and 82 * scale <= w <= 140 * scale and 2.8 * h < w < 4.2 * h):
+        return None
+    marks = _margin_martyria(ccs, y, scale, width)
+    if len(marks) != 1:
+        return None
+    pieces = [(a, b, u, v) for _, a, b, u, v, _, _ in ccs if x < a < end + w / 2 and abs(b - y) < 5 * h]
+    if not any(0.3 * w < a - x < 0.55 * w and 0.25 * w < u < 0.45 * w
+               and 0 < y - b < 0.55 * h and 0.3 * h < v < 0.6 * h for a, b, u, v in pieces):
+        return None
+    # A single letter and a period can fall below the lyric threshold.
+    for a, b, u, v in pieces:
+        if not (a < end and 1.5 * h < b - y - h < 3 * h and 0.12 * w < u < 0.4 * w and 0.65 * h < v < 1.35 * h):
+            continue
+        if any(0 <= c - a - u < 0.4 * u and b + 0.4 * v < d < b + v
+               and 0.12 * v < p < 0.3 * v and 0.7 * p < q < 1.4 * p for c, d, p, q in pieces):
+            right, span = marks[0]
+            return right, right + span
     return None
 
 
@@ -681,6 +708,9 @@ def segment_byzantine_image(grey: np.ndarray, deskew: bool = True) -> dict:
         r['y_top'] = y_top
         r['y_bot'] = y_bot
         r['cols'] = r.get('ending_columns', final_cols)
+        if ri and (margin := _ison_margin(ccs, r, scale, w)):
+            r['cols'].append(margin)
+            r['klasma_ending'] = (0,)
         r['row_mask'] = row_mask
 
     return {'clean': clean, 'scale': scale, 'neume_scale': neume_scale, 'rows': rows, 'lyr_proj': lyr_proj}
@@ -2119,7 +2149,7 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
                 pred >= 3 and time_p[i, TIME_TO_ID['dipli']] > 0.9 for pred, i in zip(preds, cidxs))):
             continue
         if r.get('klasma_ending') and (
-                not used_cnn or preds != [STEP_TO_ID[(-1,)]] * (len(cidxs) - 1) + [STEP_TO_ID['martyria']]
+                not used_cnn or preds != [STEP_TO_ID[r['klasma_ending']]] * (len(cidxs) - 1) + [STEP_TO_ID['martyria']]
                 or time_p[cidxs[-2], TIME_TO_ID['klasma']] <= 0.9):
             continue
         # Reject header/footer/blurred-text rows with too few actual neumes (preserve 1-note + martyria concluding lines)

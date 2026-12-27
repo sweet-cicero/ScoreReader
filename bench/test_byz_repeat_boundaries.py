@@ -63,6 +63,24 @@ class RepeatBoundaryTest(unittest.TestCase):
         self.assertTrue(row['klasma_ending'])
         self.assertEqual((row['yc'], row['lyr_y0'], row['lyr_y1']), (545, 612, 644))
 
+    def test_single_ison_with_a_klasma_and_final_syllable(self):
+        row = dict(y0=605, y1=637, cols=[(270, 380)])
+        sign = [(270, 605, 110, 32)]
+        klasma = [(311, 595, 38, 15)]
+        final = [(306, 707, 24, 31), (334, 724, 7, 7)]
+        margin = [(1930, 631, 25, 26), (1932, 668, 24, 43)]
+
+        def ending(parts):
+            boxes = [(i, x, y, w, h, w * h, w / h) for i, (x, y, w, h) in enumerate(parts)]
+            return byz_scan._ison_margin(boxes, row, 1, 2300)
+
+        for missing in [klasma, final, margin, margin[1:], final[1:]]:
+            parts = [p for p in sign + klasma + final + margin if p not in missing]
+            self.assertIsNone(ending(parts))
+        self.assertEqual(ending(sign + klasma + final + margin), (1930, 1955))
+        row['cols'].append((510, 600))
+        self.assertIsNone(ending(sign + klasma + final + margin))
+
     def test_a_two_note_ending_beside_an_instruction(self):
         first = dict(yc=330, x_span=1880, n_wide=14)
         cadence = [(310, 580, 54, 34), (410, 580, 54, 34), (411, 555, 43, 19)]
