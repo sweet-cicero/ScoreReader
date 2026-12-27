@@ -64,6 +64,7 @@ _FONTS = _SMUFL_FONTS | _LEGACY_FONTS | _OTHER.keys() | _SUBSET_WIDTHS.keys()
 _ARROWS = {'flat-up': 'flat', 'sharp-down': 'sharp'}
 _ACCIDENTALS = {'sharp', 'flat', 'natural', *_ARROWS}
 _TERMS = {
+    'allamarcia': 'alla-marcia', 'andant': 'andante', 'raggiante': 'raggiante',
     'allegro': 'allegro', 'andante': 'andante', 'moderato': 'moderato',
     'presto': 'presto', 'allegretto': 'allegretto', 'adagio': 'adagio', 'andantino': 'andantino',
     'largo': 'largo', 'lento': 'lento', 'maestoso': 'maestoso', 'marcato': 'marcato',
@@ -83,7 +84,7 @@ _PHRASE = re.compile(
     r'\b(?:d\s*\.\s*[cs]\.(?:\s*al\s*(?:fine|coda)\b)?|'
     r'(?:presto|allegretto|adagio|andantino|largo|lento|maestoso|marcato|'
     r'rall(?:entando)?|(?:pi[uù]|meno)\s+mosso)\b\.?|'
-    r'(?:allegro|andante|moderato|rit(?:ard(?:ando)?)?|accel(?:erando)?|a\s+tempo|'
+    r'(?:alla\s+marcia|raggiante|allegro|andante?|moderato|rit(?:ard(?:ando)?)?|accel(?:erando)?|a\s+tempo|'
     r'in\s+tempo|tempo\s+io|allarg(?:ando)?|con\s+motto|'
     r'agitato|dolce|espr(?:ess(?:ivo)?)?|cantabile|legato|tranquillo|sostenuto|'
     r'segno|(?:to\s+)?coda|da\s+capo|dal\s+segno|fine)\b\.?)',
@@ -119,6 +120,7 @@ _REPEAT_TIMES = re.compile(r'(?:repeat\s+)?\d+\s+times(?:,\s+quickly,\s+when\s+s
 _ENGLISH_TEMPO = {
     'steady march like tempo',
     'dynamic', 'dynamic crisp', 'dynamic joyful', 'dynamic with life', 'dynamic with much life',
+    'moving', 'sustained', 'gentle then build',
     'with life', 'crisp with life', 'crisp', 'gentle', 'distinctly', 'delicately',
     'more quickly', 'still slower', 'fervently', 'with vigor rhythm strongly marked',
     'dont hurry', 'in a brisk 4', 'beat halves',
@@ -517,7 +519,7 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
             if phrase == source and phrase[0].islower():
                 return None
         if key in ('fast', 'slow', 'majestic', 'slowly', 'joyfully', 'tranquil', 'tenderly',
-                   'simply', 'fervently', 'gentle', 'with life') and phrase == source:
+                   'simply', 'fervently', 'gentle', 'moving', 'sustained', 'with life') and phrase == source:
             if phrase.endswith((',', ';')) or _in_sentence(x0, x1, y, size, font, spans):
                 return None
         # An appendix can repeat the tempo in a section title above the actual direction.

@@ -4,7 +4,8 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-from .markings import BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, ENSEMBLE_CUES, SINGER_CUES, _TEMPO_CHANGES
+from .markings import (BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, ENSEMBLE_CUES,
+                       SINGER_CUES, _ITALIAN_TEMPOS, _TEMPO_CHANGES)
 
 _ENSEMBLE_START = re.compile(r"[1-9]\.|#[1-9]|choir|clergy|trio|female|male|women[’']s|first|second", re.I)
 _ENSEMBLE = re.compile(
@@ -14,6 +15,7 @@ _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items
 _NAMES.update({
     'with vigor; rhythm strongly marked (but not too fast!)': 'with-vigor-rhythm-strongly-marked',
     'legato sempre': 'legato', 'più lento': 'lento', 'piu lento': 'lento',
+    'andant': 'andante',
     'andante, ma con giubilo': 'andante', 'andante con moto': 'andante',
     'maestoso e jubiloso': 'maestoso', 'vivace e leggiero possibile': 'vivace',
     'majestically (beat quarters)': 'majestically', 'gently flowing (in 2)': 'gently-flowing',
@@ -81,11 +83,7 @@ _REPEAT_SUFFIX = re.compile(
     r'|on the previous page\.?'
     r'|(?:and )?then,? (?:sing |continue |(?=“))[\w .,‘’“”…\'-]+\)?)', re.I,
 )
-_TEMPOS = frozenset({
-    *ENGLISH_DIRECTIONS,
-    'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
-    'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
-})
+_TEMPOS = _ITALIAN_TEMPOS.union(ENGLISH_DIRECTIONS)
 
 
 _ASSIGNMENT = re.compile(r'\[once by the [a-z]+, and twice by the [a-z]+\]', re.I)
@@ -452,7 +450,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return False
         if mark in ('fast', 'slow', 'with-joy', 'joyous', 'joyfully', 'joyously',
                     'reverently', 'quietly', 'gently', 'flowing', 'quickly', 'brightly',
-                    'tenderly', 'tranquil', 'simply', 'stately', 'fervently', 'gentle', 'with-life'):
+                    'tenderly', 'tranquil', 'simply', 'stately', 'fervently', 'gentle', 'with-life',
+                    'moving', 'sustained'):
             # A long melisma can put the hyphen several notes after the lyric.
             if any(w and w['text'] in ('-', '‐', '–') for w in (before, after)):
                 return True

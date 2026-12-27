@@ -73,6 +73,16 @@ class ReferenceTest(unittest.TestCase):
             item, = _page([word, staff])['marks']
             self.assertEqual(item['mark'], name)
 
+    def test_tempo_and_expression_phrases(self):
+        staff = _run('Maestro', '%', y=110)
+        for text, mark in [('Alla Marcia', 'alla-marcia'), ('Andant', 'andante'),
+                           ('gentle, then build', 'gentle-then-build'), ('sustained', 'sustained'),
+                           ('moving', 'moving'), ('Raggiante', 'raggiante')]:
+            with self.subTest(text=text):
+                word = _run('Times-Italic', text, x=70, size=12)
+                item, = _page([word, staff])['marks']
+                self.assertEqual(item['mark'], mark)
+
     def test_printed_tenuto_and_expressions(self):
         for text, name in [('ten.', 'tenuto-text'), ('no breath', 'no-breath'),
                            ('strongly', 'strongly'), ('cascading', 'cascading'), ('agitato', 'agitato')]:

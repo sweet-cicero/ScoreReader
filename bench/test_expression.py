@@ -17,6 +17,20 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_printed_tempos_and_expressions(self):
+        for text, mark in [('Alla Marcia', 'alla-marcia'), ('Andant', 'andante'),
+                           ('gentle, then build', 'gentle-then-build'), ('sustained', 'sustained'),
+                           ('moving', 'moving'), ('Raggiante', 'raggiante')]:
+            with self.subTest(text=text):
+                words = [_word(t, 80 + 24 * i) for i, t in enumerate(text.split())]
+                item, = expression.vector(words, _STAVES)
+                self.assertEqual((item['mark'], item['text'], item['staff']), (mark, text, 0))
+
+    def test_lyrics_are_not_instructions_to_change_tempo(self):
+        for word in ('moving', 'sustained'):
+            self.assertEqual(expression.vector([_word('ever', 82), _word(word, 105)], _STAVES), [])
+            self.assertEqual(expression.vector([_word(word, 82), _word('-', 240)], _STAVES), [])
+
     def test_agitato_before_a_measure_number(self):
         words = [_word('agitato', 211, width=42), _word('15', 254, width=12)]
         item, = expression.vector(words, _STAVES)

@@ -12,6 +12,7 @@ ENGLISH_DIRECTIONS = {
     'dynamic': 'Dynamic', 'dynamic-crisp': 'Dynamic & crisp', 'dynamic-joyful': 'Dynamic & joyful',
     'dynamic-with-life': 'Dynamic, with life', 'dynamic-with-much-life': 'Dynamic, with much life',
     'with-life': 'With life', 'crisp-with-life': 'Crisp, with life', 'crisp': 'Crisp',
+    'moving': 'Moving', 'sustained': 'Sustained', 'gentle-then-build': 'gentle, then build',
     'gentle': 'Gentle', 'distinctly': 'Distinctly', 'delicately': 'Delicately',
     'more-quickly': 'More quickly', 'still-slower': 'Still slower', 'fervently': 'Fervently',
     'with-vigor-rhythm-strongly-marked': 'With vigor; rhythm strongly marked',
@@ -91,6 +92,7 @@ DIRECTIONS = {
     **SINGER_CUES, **ENSEMBLE_CUES,
     **BYZANTINE_DIRECTIONS,
     **ENGLISH_DIRECTIONS,
+    'alla-marcia': 'Alla Marcia', 'raggiante': 'Raggiante',
     'allegro': 'Allegro', 'andante': 'Andante', 'moderato': 'Moderato',
     'adagio': 'Adagio', 'allegretto': 'Allegretto', 'andantino': 'Andantino',
     'largo': 'Largo', 'larghetto': 'Larghetto', 'lento': 'Lento', 'presto': 'Presto',
@@ -122,7 +124,7 @@ NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'mark_parentheses
 
 
 _ITALIAN_TEMPOS = frozenset({
-    'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
+    'alla-marcia', 'allegro', 'andante', 'moderato', 'adagio', 'allegretto', 'andantino',
     'largo', 'larghetto', 'lento', 'presto', 'vivace', 'maestoso',
 })
 _SECTION = re.compile(r'\b(?:verse|stichos|tone|idiomelon|prosomion|glory|both now|psalm|communion hymn)\b', re.I)
