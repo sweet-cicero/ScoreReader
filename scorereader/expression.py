@@ -582,6 +582,32 @@ def _opening(x0: float, x1: float, y: float, staff: dict, space: float) -> bool:
     return y < top and x0 <= staff['x0'] + 4 * space and x1 >= staff['x0'] - space
 
 
+def _count_heading(staves: list[dict], location: dict, rows: list[list[dict]], box: list) -> dict:
+    """A title next to a short system can give the repeat count for the next hymn."""
+    left, top, _, bottom = box
+    staff = staves[location['staff']]
+    if left <= staff['x1'] or 'system' not in staff:
+        return location
+    height = bottom - top
+    # A lyric on the left can have a baseline between the title and its count.
+    heading = [w for row in rows for w in row if 0 < top - w['top'] < 2 * height
+               and left - height <= w['x0'] <= left + 16 * height]
+    if (not heading or abs(heading[0]['x0'] - left) > height
+            or not re.search(r'\b(?:hymn|troparion|kontakion|antiphon|refrain|response|verse)\b',
+                             ' '.join(w['text'] for w in heading), re.I)):
+        return location
+    for i in range(location['staff'] + 1, len(staves)):
+        next_staff = staves[i]
+        if next_staff.get('system') == staff['system']:
+            continue
+        lines = next_staff.get('lines') or next_staff['rows']
+        space = (lines[4] - lines[0]) / 4
+        if next_staff['x0'] < left < next_staff['x1'] and 0 < lines[0] - bottom < 20 * space:
+            return dict(staff=i, target_x=next_staff['x0'], section_repeat=True)
+        break
+    return location
+
+
 def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | None = None) -> dict | None:
     """Prefer the preceding system for a named section between blocks of verses."""
     x0, top, x1, bottom = box
@@ -1164,6 +1190,8 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                         anchor = [prior['x0'], *box[1:]]
                 location = _repeat_target(staves, text, anchor, row[0]['x0'] if heading else None)
                 if location:
+                    if row_num and _SHORT_COUNT.fullmatch(text):
+                        location = _count_heading(staves, location, rows[max(0, row_num - 3):row_num], box)
                     if (start and row[start - 1]['text'].lower() == 'refrain:'
                             and _REFRAIN_INSTRUCTION.fullmatch(text.strip('()').rstrip('.'))):
                         location['target_x'] = row[start - 1]['x0']

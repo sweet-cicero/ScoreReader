@@ -719,6 +719,23 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(count['target_x'], 20)
         self.assertIsNone(expression.normalize('three times'))
 
+    def test_count_under_a_heading_beside_a_short_system(self):
+        staves = [dict(x0=20, x1=280, system=0, number=0, lines=[100, 110, 120, 130, 140]),
+                  dict(x0=20, x1=280, system=0, number=1, lines=[230, 240, 250, 260, 270]),
+                  dict(x0=20, x1=540, system=1, number=0, lines=[330, 340, 350, 360, 370])]
+        count = [_word('(three', 310, 200, 40), _word('times)', 354, 200, 40)]
+        heading = [_word('Next', 310, 182, 35), _word('Hymn', 350, 182, 40)]
+        lyrics = [_word('end.', 185, 191)]
+        cue, = expression.vector(heading + lyrics + count, staves)
+        self.assertEqual((cue['text'], cue['staff'], cue['target_x']), ('(three times)', 2, 20))
+        notes = [dict(x=95, onset=0, voice=1, length=2)]
+        result, = markings.attach(staves, {2: [dict(notes=notes)]}, [cue])
+        self.assertEqual((result['placement'], result['onset']), ('above', 0))
+        previous, = expression.vector(count, staves)
+        self.assertEqual((previous['staff'], previous['target_x']), (1, 280))
+        heading[-1]['text'] = 'page'
+        self.assertEqual(expression.vector(heading + count, staves), [previous])
+
     def test_written_repeat_count_at_a_margin_or_repeat_bar(self):
         for text, x, target in [('*Three times', -15, 20), ('(three times)', 510, 500),
                                 ('Three times', 202, 195), ('Three times', 390, 500)]:
