@@ -971,6 +971,18 @@ class ExpressionTest(unittest.TestCase):
                 self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
         self.assertIsNone(expression.normalize('Proceed immediately with the meeting'))
 
+    def test_singing_instructions_at_a_verse_or_ending(self):
+        for line in ('Sing the fourth time', 'Sung after each verse', '(Sung after each Psalm verse)',
+                     'Sung before and after the Gospel reading.', 'Sing before and after the reading of the Gospel',
+                     'Repeat as needed alternating with verses below', 'Repeat four times for a total of forty'):
+            with self.subTest(line=line):
+                words = [_word(t, 45 + i * 24) for i, t in enumerate(line.split())]
+                cue, = expression.vector(words, _STAVES)
+                self.assertEqual((cue['mark'], cue['text']), ('repeat', line))
+        self.assertIsNone(expression.normalize('They sing before and after the Gospel reading.'))
+        self.assertIsNone(expression.normalize('Sung after each'))
+        self.assertIsNone(expression.normalize('(Sung after each verse'))
+
     def test_final_refrain_begins_at_the_sung_passage(self):
         text = 'Sing Alleluia only at very end.'
         words = [_word(t, 40 + i * 25) for i, t in enumerate(text.split())]

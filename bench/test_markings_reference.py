@@ -93,6 +93,14 @@ class ReferenceTest(unittest.TestCase):
         title = _run('Times-Italic', '"Next hymn..."', x=80, y=100, size=10)
         self.assertEqual(_page([first, title])['marks'], [])
 
+    def test_singing_instruction_phrases(self):
+        for line in ('Sing the fourth time', 'Sung after each verse', '(Sung after each Psalm verse)',
+                     'Sung before and after the Gospel reading.', 'Sing before and after the reading of the Gospel',
+                     'Repeat as needed alternating with verses below', 'Repeat four times for a total of forty'):
+            with self.subTest(line=line):
+                cue, = _page([_run('Times', line, x=40, size=12)])['marks']
+                self.assertEqual((cue['mark'], cue['text']), ('repeat', line))
+
     def test_final_refrain_and_next_hymn(self):
         for text, mark in [('Sing Alleluia only at very end.', 'repeat'),
                            ('Continue to "Next hymn ..."', 'proceed'),

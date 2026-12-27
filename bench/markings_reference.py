@@ -105,6 +105,11 @@ _REPEAT_CUE = re.compile(
     r'\s*[“"][^”"]+[”"](?:\s+above\))?'
     r'|\brepeat\s+(?:idiomelon|prosomion)\s+\d+\.?(?=\s*$)', re.I,
 )
+_SINGING = re.compile(
+    r'sing (?:the )?(?:fourth|fifth|sixth|[4-9]th) time(?: only)?|(?:sing|sung) (?:after each (?:psalm )?verse'
+    r'|before and after the (?:gospel reading|reading of the gospel))'
+    r'|repeat as (?:necessary|needed) alternating with (?:the )?verses(?: below)?'
+    r'|repeat [a-z0-9]+ times for a total of [a-z0-9]+', re.I)
 _REPEAT_COUNT = re.compile(r'\((?:twice|thrice)(?: without a verse in between)?\)|(?:twice|thrice):?', re.I)
 _REPEAT_FACTOR = re.compile(r'(\()?([x×]\s*[1-9]\d?|[1-9]\d?\s*[x×])(?(1)\))', re.I)
 _PART_PASSES = re.compile(r'(?:choir: first and third|clergy: second and fourth) time', re.I)
@@ -589,6 +594,11 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         start = len(text) - len(text.lstrip())
         yield _entry('tempo' if cue == 'tempo' else 'ad-lib', (chars[start][2][0] + chars[-1][3][2]) / 2,
                      chars[start][2][1] - size * 0.33, size)
+        return
+    if _SINGING.fullmatch(cue.strip('()').rstrip('.')):
+        x0, y = chars[len(text) - len(text.lstrip())][2]
+        x1 = chars[len(text.rstrip()) - 1][3][2]
+        yield dict(_entry('repeat', (x0 + x1) / 2, y - .33 * size, size), text=text.strip())
         return
     if cue == 'continue to' or cue == 'continue with':
         # The title can start a new font run on the same line as the command.

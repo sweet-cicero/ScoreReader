@@ -67,7 +67,8 @@ _REPEAT = re.compile(
     r'|after (?:each|the) (?:[a-z]+ ){0,5}(?:petition|verse|response|refrain)s?)'
     r'(?: after [a-z ,]+|: [a-z ,]+|,? then (?:continue|sing|return) [a-z ,]+)?'
 )
-_THIRD_PASS = re.compile(
+_LATER_PASS = re.compile(
+    r'sing (?:the )?(?:fourth|fifth|sixth|[4-9]th) time(?: only)?|'
     r'(?:sing (?:the )?)?(?:third|3rd) time(?: only| with final ending|:)?|\(third time(?:\)|:)', re.I)
 _FINAL_PASS = re.compile(r'\d{1,2} times \(final time [a-z ,.-]+\)', re.I)
 _TIMES = re.compile(
@@ -151,7 +152,11 @@ _RUBRIC = re.compile(
 _CONTINUE = re.compile(
     r'(?i:(\()?continue (?:to|with) (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)(?: etc)?[.]?(?(1)\)))'
     r'|(?i:proceed immediately (?:to|with)) [A-Z][\w-]+(?: [A-Z][\w-]+)*[.]?')
-_FINAL_CHORUS = re.compile(r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end[.]?', re.I)
+_REFRAIN_INSTRUCTION = re.compile(
+    r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end'
+    r'|s[ui]ng (?:after each (?:psalm )?verse|before and after the (?:gospel reading|reading of the gospel))'
+    r'|repeat as (?:needed|necessary) alternating with (?:the )?verses(?: below)?'
+    r'|repeat (?:\d+|two|three|four|five|six|seven|eight|nine|ten) times for a total of (?:\d+|[a-z]+)', re.I)
 _VERSE_END = re.compile(r'End here after [Vv]erse [1-9][0-9]?\.?')
 
 
@@ -185,8 +190,6 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         text = _quotes(re.sub(' +', ' ', text))
     if _CONTINUE.fullmatch(text):
         return 'proceed'
-    if _FINAL_CHORUS.fullmatch(text):
-        return 'repeat'
     if _VERSE_END.fullmatch(text):
         return 'fine'
     if repeat_rubric(text):
@@ -231,6 +234,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return _NAMES[text]
     # A beat unit can complete a direction. Keep the closing parenthesis in the lookup.
     phrase = text[1:-1].strip() if text.startswith('(') and text.endswith(')') else text
+    if _REFRAIN_INSTRUCTION.fullmatch(phrase.rstrip('.')):
+        return 'repeat'
     if phrase.lower() == 'unis.':
         return 'unison'
     if phrase.lower() == 'div.':
@@ -245,7 +250,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if (_COUNT.fullmatch(text) or _FINAL_PASS.fullmatch(text) or _REPEAT_TEMPO.fullmatch(text)
             or _TIMES.fullmatch(phrase) or _REFRAIN_COUNT.fullmatch(text) or text == 'Twice'
             or _RESPONSE.fullmatch(text)
-            or _FIRST_PASSES.fullmatch(text) or _THIRD_PASS.fullmatch(text) or _CLOSING_COUNT.fullmatch(text)):
+            or _FIRST_PASSES.fullmatch(text) or _LATER_PASS.fullmatch(text) or _CLOSING_COUNT.fullmatch(text)):
         return 'repeat'
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]
@@ -506,6 +511,8 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
             return False
         if (_key(word['text']) in ('sing', 'sung', 'and') and before
                 and (not after or after['x0'] - row[end - 1]['x1'] > 2 * height)):
+            if before['text'].lower() == 'refrain:':
+                return False
             if _ison_before_count(row, i):
                 return False
             # An italic measure number can sit immediately before the command.
@@ -610,7 +617,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     count = written or _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
     sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
-    pass_heading = _THIRD_PASS.fullmatch(text) or _FIRST_PASSES.fullmatch(text)
+    pass_heading = _LATER_PASS.fullmatch(text) or _FIRST_PASSES.fullmatch(text)
     ending = ending_label(text)
     center = (x0 + x1) / 2
     # A row of capitals has no descenders. Its ink center sits above the PDF font box center.
@@ -1078,7 +1085,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                 continue
             if text == 'Twice' and not {'Twice', 'Third', 'time'} <= endings:
                 continue
-            if mark == 'repeat' and _THIRD_PASS.fullmatch(text):
+            if mark == 'repeat' and _LATER_PASS.fullmatch(text):
                 # A lyric or a prose line can also contain the words “third time”.
                 height = word['bottom'] - word['top']
                 if ((i and word['x0'] - row[i - 1]['x1'] < 2 * height and row[i - 1]['text'] != 'Twice')
@@ -1157,6 +1164,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                         anchor = [prior['x0'], *box[1:]]
                 location = _repeat_target(staves, text, anchor, row[0]['x0'] if heading else None)
                 if location:
+                    if (start and row[start - 1]['text'].lower() == 'refrain:'
+                            and _REFRAIN_INSTRUCTION.fullmatch(text.strip('()').rstrip('.'))):
+                        location['target_x'] = row[start - 1]['x0']
                     # A lyric under the notes can have a baseline between the two lines of the title.
                     for following in rows[row_num + 1:row_num + 3]:
                         combined, bounds = _continue_repeat(text, box, following)
