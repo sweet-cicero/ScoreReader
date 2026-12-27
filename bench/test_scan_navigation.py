@@ -34,6 +34,32 @@ class MarginalNavigationTest(unittest.TestCase):
             self.assertIsNone(scan_navigation.margin_repeat(np.full_like(grey, 255), staff))
             line.assert_not_called()
 
+    def test_continue_arrow_needs_both_words(self):
+        import cv2
+
+        grey = np.full((640, 500), 255, np.uint8)
+        staff = dict(right=180, space=24, lines=[[(180, 100)]])
+        # Write the connected letters and leave the arrow out of the first check.
+        cv2.line(grey, (203, 190), (203, 232), 120, 2)
+        cv2.polylines(grey, [np.int32([(221, 190), (203, 213), (230, 225), (278, 205)])], False, 120, 2)
+        for x, y in ((237, 213), (255, 206), (275, 198)):
+            cv2.ellipse(grey, (x, y), (5, 9), 0, 0, 360, 120, 2)
+        cv2.line(grey, (270, 202), (270, 226), 120, 2)
+        cv2.circle(grey, (235, 270), 9, 120, 2)
+        cv2.line(grey, (244, 265), (244, 300), 120, 2)
+        cv2.line(grey, (205, 274), (226, 274), 120, 2)
+        self.assertIsNone(scan_navigation.continue_arrow(grey, staff))
+        cv2.polylines(grey, [np.int32([(256, 255), (268, 273), (285, 263), (302, 280), (333, 287),
+                                       (350, 340), (349, 410), (230, 500), (238, 465)])], False, 120, 2)
+        cv2.line(grey, (230, 500), (273, 492), 120, 2)
+        cue = scan_navigation.continue_arrow(grey, staff)
+        self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', 'Keep going', 180))
+        self.assertEqual(expression.normalize(cue['text'], direction=True), 'proceed')
+        grey[251:302, 200:250] = 255
+        self.assertIsNone(scan_navigation.continue_arrow(grey, staff))
+        grey[:240] = 255
+        self.assertIsNone(scan_navigation.continue_arrow(grey, staff))
+
     def test_full_title_replaces_a_partial_repeat_on_the_same_line(self):
         part = dict(mark='repeat', text='Repeat First Sticheron.', staff=0, box=[50, 290, 200, 310])
         full = dict(part, text='Repeat First Sticheron: “Let us pray . . .”', section_repeat=True,

@@ -15,6 +15,49 @@ _INSTRUCTION = re.compile(
 )
 
 
+def continue_arrow(grey, staff):
+    """Find a two-line Keep going cue with an arrow to the next system."""
+    right, sp = int(staff['right']), staff['space']
+    if sp < 10 or grey.shape[1] - right < 4 * sp:
+        return
+    top = max(0, round(staff['lines'][0][-1][1] - 2 * sp))
+    margin = grey[top:round(top + 28 * sp), right:round(right + 14 * sp)]
+    if not margin.size:
+        return
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((margin < 226).astype(np.uint8))
+    boxes = [(x, y, w, h, k) for k, (x, y, w, h, area) in enumerate(stats[1:].tolist(), 1)
+             if h > sp and area > .25 * sp * sp]
+    for a, b, u, v, j in boxes:
+        if v < 5 * sp or not .24 * v < u < .9 * v:
+            continue
+        # The arrow curves to the right. Its point returns to the left below the system.
+        mask = labels[b:b+v, a:a+u] == j
+        if mask.mean() > .16 or mask[:v // 4].sum() < .25 * sp * sp:
+            continue
+        if mask[v * 2 // 5:v * 3 // 5, :u // 2].any() or not mask[-v // 8:, :u // 5].any():
+            continue
+        for x, y, w, h, k in boxes:
+            if not (1.3 * h < w < 3 * h and 1.1 * sp < h < 3 * sp and .9 * h < b - y < 2.4 * h
+                    and x < a < x + w and a + u > x + w):
+                continue
+            # A capital K precedes the three loops of the connected letters e, e and p.
+            word = (labels[y:y+h, x:x+w] == k).astype(np.uint8)
+            contours = cv2.findContours(word, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]
+            loops = sorted(cv2.boundingRect(c)[0] for c in contours if cv2.contourArea(c, True) > .002 * w * h)
+            if (len(loops) != 3 or loops[0] < .28 * w or loops[-1] < .72 * w
+                    or min(np.diff(loops)) < .10 * w or word[:, :w // 4].sum(axis=0).max() < .38 * h):
+                continue
+            # The initial g sits under Keep and the final g joins the arrow.
+            for p, q, r, t, i in boxes:
+                if not (x <= p < a < p + r < a + .55 * u and abs(q - b) < .6 * h and .6 * h < t < 1.7 * h):
+                    continue
+                first = (labels[q:q+t, p:p+r] == i).astype(np.uint8)
+                edges = cv2.findContours(first, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]
+                if any(cv2.contourArea(c, True) > .01 * r * t and cv2.boundingRect(c)[1] < t / 2 for c in edges):
+                    return dict(mark='proceed', text='Keep going', x=right + x + w / 2,
+                                y=top + (y + b + h) / 2, target_x=right)
+
+
 def margin_repeat(grey, staff):
     """Read a vertical repeat instruction to the left of the first staff in a system."""
     left, sp = int(staff['left']), staff['space']

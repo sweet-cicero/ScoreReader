@@ -614,12 +614,21 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
                      opening=True, staff=0, target_x=place['x'][0][0]) for mark in headings]
         staff = staves[system[0]]
         directions = _no_breaths(grey, staff)
+        if len(places) < len(strips) and (arrow := scan_navigation.continue_arrow(grey, staff)):
+            directions.append(arrow)
         if repeat := scan_navigation.margin_repeat(grey, staff):
             directions.append(repeat)
         for cue in directions:
-            height = line_y(staff['lines'][0], cue['x']) - cue['y']
+            # A cue between staves follows the same vertical shift as the surrounding staff lines.
+            source = []
+            for index in system:
+                owner = staves[index]
+                column = min(owner['right'], max(owner['left'], cue['x']))
+                source.extend(line_y(line, column) for line in owner['lines'])
+            source = np.sort(source)
+            shift = float(np.interp(cue['y'], source, np.asarray(rows) - source))
             place.setdefault('system_directions', []).append(
-                dict(cue, x=cue['x'] + x - left, y=y + rows[0] - height, target_x=cue['target_x'] + x - left))
+                dict(cue, x=cue['x'] + x - left, y=y + cue['y'] + shift, target_x=cue['target_x'] + x - left))
         _keep_breath(grey, staves[system[0]], page, place, x + strip.shape[1])
         keep_margin(grey, staves[system[0]], page, place['x'][0][0], round(place['lines'][0][0]),
                     places[-2]['bottom'] if len(places) > 1 else 0)
