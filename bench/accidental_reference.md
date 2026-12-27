@@ -3,6 +3,20 @@
 Run the commands from the repository root. Use a new output directory for each run.
 The commands require the local PDF collection and the scan models.
 
+## Key signatures
+
+First, produce the PDF marking file as specified below.
+Then use the printed clefs to identify groups of sharps and flats at the start of each staff.
+
+```sh
+python -m bench.key_reference out/pitch/marks.jsonl --output out/pitch/keys.jsonl
+```
+
+The reference keeps the coordinates and pitch order of each complete group.
+It reports skipped signs separately.
+These include changes inside a staff and signs without a clear pitch.
+The absence of a label gives no information about the key.
+
 ## PDF signs
 
 The first command locates the visible markings in each PDF.
