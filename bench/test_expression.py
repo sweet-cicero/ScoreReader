@@ -999,6 +999,16 @@ class ExpressionTest(unittest.TestCase):
             mark, = expression.vector(words, _STAVES)
             self.assertEqual((mark['text'], mark['target_x']), ('(repeat verse 1, “Lord”)', target))
 
+    def test_bracketed_return_after_a_verse(self):
+        staves = [*_STAVES, dict(x0=20, x1=500, lines=[310, 320, 330, 340, 350])]
+        for end in ('...', '…'):
+            label = f'[Repeat opening words{end}]'
+            words = [_word(w, 60 + i * 22, 243) for i, w in enumerate(label.split())]
+            mark, = expression.vector(words, staves)
+            self.assertEqual((mark['text'], mark['staff'], mark['target_x']), (label, 0, 500))
+        self.assertIsNone(expression.normalize('[Repeat these words..]'))
+        self.assertIsNone(expression.normalize('[Repeat these words...'))
+
     def test_bracketed_repeat_and_prefix(self):
         for tokens, label in [
             (('[', 'Repeat', ']'), '[Repeat]'),

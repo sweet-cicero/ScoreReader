@@ -127,6 +127,7 @@ def ending_label(text: str) -> bool:
 
 _SECTION_REPEAT = re.compile(
     r'(?:clergy|choir|cantor|people): repeat no\. [1-9]\d?'
+    r'|\[repeat [\w ]+(?:…|\.{3})\]'
     r'|\(repeat “[^”]+” on (?:the )?previous page\)|\(and repeat\)', re.I)
 _CLOSING_REPEAT = re.compile(
     r'\(repeat the (?:previous|preceding) (?:hymn|verse|refrain|sticheron|idiomelon)\)'
@@ -136,7 +137,7 @@ _MARGIN_REPEAT = re.compile(
     r'repeat, except last time move on|repeat twice, then the third time with the 3rd ending:', re.I)
 _NEXT_ENDING = re.compile(r'[*]?alternat(?:e|ive) ending (?:on )?next page', re.I)
 _RUBRIC = re.compile(
-    r'\[repeat (?:the above|[\w ]+…|[\w .,…’\'-]+ with the refrain|\w+ times for a total of \w+\.)\]'
+    r'\[repeat (?:the above|[\w .,…’\'-]+ with the refrain|\w+ times for a total of \w+\.)\]'
     r'|\(twice, without a verse in between\)'
     r'|\(then,? repeat the above(?: \w+)?\.?\)\.?'
     r'|after completing verse \d+, repeat \w+ \d+, “[^”]+” (?:and )?then sing verse \d+ '
