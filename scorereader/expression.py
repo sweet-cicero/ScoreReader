@@ -183,7 +183,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'pitch-cue'
     if direction and text.lower() == 'keep going':
         return 'proceed'
-    if direction and (text.lower() == 'repeat here' or _WRITTEN_COUNT.fullmatch(text)
+    if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
@@ -869,6 +869,28 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _isolated_count(word: dict, staves: list[dict]) -> dict | None:
+    """Require an opening repeat or a count at the right edge. Exclude ordinary lyrics."""
+    text = word['text']
+    if text not in ('twice', 'thrice', 'TWICE.', 'THRICE.') or not re.search(
+            'italic|oblique', word.get('fontname', ''), re.I):
+        return None
+    box = [word[k] for k in ('x0', 'top', 'x1', 'bottom')]
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    for i, staff in enumerate(staves):
+        if 'lines' not in staff:
+            continue
+        lines = staff['lines']
+        gap = (lines[4] - lines[0]) / 4
+        if text.islower() and 0 < lines[0] - y <= 4 * gap:
+            for edge, kind in staff.get('repeat_edges', ()):
+                if kind == 'repeat_forward' and 0 < box[0] - edge < 3 * gap:
+                    return dict(mark='repeat', text=text, x=x, y=y, box=box, staff=i, target_x=edge, before_note=True)
+        if (text.isupper() and 0 < y - lines[4] <= 4 * gap and abs(box[2] - staff['x1']) <= gap):
+            return dict(mark='repeat', text=text, x=x, y=y, box=box, staff=i, target_x=staff['x1'], after_note=True)
+    return None
+
+
 def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[dict]) -> dict | None:
     """Check up to three lines of instructions beside a short staff."""
     opening = word['text'].lower()
@@ -1074,6 +1096,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
+        if len(row) == 1 and (count := _isolated_count(row[0], staves)):
+            marks.append(count)
+            continue
         if stop := _verse_end(rows, row_num, staves):
             marks.append(stop)
             continue

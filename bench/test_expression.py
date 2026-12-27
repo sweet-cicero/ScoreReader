@@ -765,6 +765,20 @@ class ExpressionTest(unittest.TestCase):
             inside = [dict(w, x0=w['x0'] - 250, x1=w['x1'] - 250) for w in words]
             self.assertEqual(expression.vector(inside, _STAVES), [])
 
+    def test_count_in_italics_at_a_repeat_or_after_the_last_chord(self):
+        staff = dict(_STAVES[0], repeat_edges=[(90, 'repeat_forward'), (495, 'repeat_backward')])
+        opening = dict(_word('twice', 108), fontname='Serif-Italic')
+        end = dict(_word('TWICE.', 469, 159, 34), fontname='Sans-Oblique')
+        before, after = expression.vector([opening, end], [staff])
+        self.assertEqual((before['target_x'], before['before_note']), (90, True))
+        self.assertEqual((after['target_x'], after['after_note']), (500, True))
+        for item in (before, after):
+            self.assertEqual(expression.normalize(item['text'], direction=True), 'repeat')
+        self.assertIsNone(expression.normalize('twice'))
+        self.assertEqual(expression.vector([opening], _STAVES), [])
+        self.assertEqual(expression.vector([dict(end, x0=302, x1=336)], [staff]), [])
+        self.assertEqual(expression.vector([opening, _word('today', 135)], [staff]), [])
+
     def test_written_repeat_count_at_a_margin_or_repeat_bar(self):
         for text, x, target in [('*Three times', -15, 20), ('(three times)', 510, 500),
                                 ('Three times', 202, 195), ('Three times', 390, 500)]:
