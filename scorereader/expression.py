@@ -463,7 +463,7 @@ def _in_lyrics(row: list[dict], i: int, end: int, mark: str, height: float) -> b
         if mark in ('fast', 'slow', 'with-joy', 'joyous', 'joyfully', 'joyously',
                     'reverently', 'quietly', 'gently', 'flowing', 'quickly', 'brightly',
                     'tenderly', 'tranquil', 'simply', 'stately', 'fervently', 'gentle', 'with-life',
-                    'moving', 'sustained'):
+                    'moving', 'sustained', 'with-animation', 'with-dignity', 'with-majesty'):
             # A long melisma can put the hyphen several notes after the lyric.
             if any(w and w['text'] in ('-', '‐', '–') for w in (before, after)):
                 return True

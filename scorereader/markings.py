@@ -11,6 +11,7 @@ ENGLISH_DIRECTIONS = {
     'watch-tempo': "Watch tempo - don't rush",
     'dynamic': 'Dynamic', 'dynamic-crisp': 'Dynamic & crisp', 'dynamic-joyful': 'Dynamic & joyful',
     'dynamic-with-life': 'Dynamic, with life', 'dynamic-with-much-life': 'Dynamic, with much life',
+    'with-animation': 'With animation', 'with-dignity': 'With dignity', 'with-majesty': 'With Majesty',
     'with-life': 'With life', 'crisp-with-life': 'Crisp, with life', 'crisp': 'Crisp',
     'moving': 'Moving', 'sustained': 'Sustained', 'gentle-then-build': 'gentle, then build',
     'gentle': 'Gentle', 'distinctly': 'Distinctly', 'delicately': 'Delicately',

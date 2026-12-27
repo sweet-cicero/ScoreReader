@@ -20,7 +20,9 @@ class ExpressionTest(unittest.TestCase):
     def test_printed_tempos_and_expressions(self):
         for text, mark in [('Alla Marcia', 'alla-marcia'), ('Andant', 'andante'),
                            ('gentle, then build', 'gentle-then-build'), ('sustained', 'sustained'),
-                           ('moving', 'moving'), ('Raggiante', 'raggiante')]:
+                           ('moving', 'moving'), ('Raggiante', 'raggiante'),
+                           ('With dignity', 'with-dignity'), ('With animation', 'with-animation'),
+                           ('With Majesty', 'with-majesty')]:
             with self.subTest(text=text):
                 words = [_word(t, 80 + 24 * i) for i, t in enumerate(text.split())]
                 item, = expression.vector(words, _STAVES)

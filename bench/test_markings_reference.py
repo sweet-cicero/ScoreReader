@@ -96,7 +96,9 @@ class ReferenceTest(unittest.TestCase):
         staff = _run('Maestro', '%', y=110)
         for text, mark in [('Alla Marcia', 'alla-marcia'), ('Andant', 'andante'),
                            ('gentle, then build', 'gentle-then-build'), ('sustained', 'sustained'),
-                           ('moving', 'moving'), ('Raggiante', 'raggiante')]:
+                           ('moving', 'moving'), ('Raggiante', 'raggiante'),
+                           ('With dignity', 'with-dignity'), ('With animation', 'with-animation'),
+                           ('With Majesty', 'with-majesty')]:
             with self.subTest(text=text):
                 word = _run('Times-Italic', text, x=70, size=12)
                 item, = _page([word, staff])['marks']

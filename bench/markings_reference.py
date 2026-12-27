@@ -148,7 +148,7 @@ _ENGLISH_TEMPO = {
     'very fast', 'briskly', 'calmly and unhurriedly', 'slowly and softly', 'quietly but with intensity',
     'majestic', 'brisk quarters', 'brisk rhythmic', 'joyous',
     'may be sung somewhat faster', 'with joyful vigor', 'allegretto gently and not too fast',
-    'with majesty not too fast',
+    'with majesty not too fast', 'with dignity', 'with animation', 'with majesty',
 }
 _TEMPO_PREFIX = re.compile(
     r'^(?:(?:vers?e|stichos|prosomion|idiomelon|glory|both now|after psalm)\b.*?[\s,–-]+'
@@ -519,7 +519,8 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
             if phrase == source and phrase[0].islower():
                 return None
         if key in ('fast', 'slow', 'majestic', 'slowly', 'joyfully', 'tranquil', 'tenderly',
-                   'simply', 'fervently', 'gentle', 'moving', 'sustained', 'with life') and phrase == source:
+                   'simply', 'fervently', 'gentle', 'moving', 'sustained', 'with life',
+                   'with dignity', 'with animation', 'with majesty') and phrase == source:
             if phrase.endswith((',', ';')) or _in_sentence(x0, x1, y, size, font, spans):
                 return None
         # An appendix can repeat the tempo in a section title above the actual direction.
