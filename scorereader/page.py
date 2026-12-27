@@ -21,7 +21,7 @@ import numpy as np
 from .metronome import beat_tops
 from .tempo_heading import heading, paired_headings, smooth, speeds
 from .scan_counts import keep_margin
-from . import scan_navigation
+from . import scan_directions, scan_navigation
 from .staves import _line_ys, ink_mask, line_y
 
 MARGIN_X = 150       # white at the left and right of the clean page, px
@@ -614,6 +614,7 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
                      opening=True, staff=0, target_x=place['x'][0][0]) for mark in headings]
         staff = staves[system[0]]
         directions = _no_breaths(grey, staff)
+        directions.extend(scan_directions.pitch_cues(grey, staff))
         if len(places) < len(strips) and (arrow := scan_navigation.continue_arrow(grey, staff)):
             directions.append(arrow)
         if repeat := scan_navigation.margin_repeat(grey, staff):

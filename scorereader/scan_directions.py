@@ -30,6 +30,91 @@ class Word(NamedTuple):
         return self.y + self.h / 2
 
 
+def pitch_cues(grey, staff):
+    """Find paired pencil cues for the deacon and the pitch of the next entry."""
+    import cv2
+    import numpy as np
+
+    sp = staff['space']
+    line = staff['lines'][0]
+    if sp < 10:
+        return []
+    top = max(0, round(min(y for _, y in line) - 5 * sp))
+    left = int(staff['left'])
+    band = grey[top:round(max(y for _, y in line)), left:int(staff['right'])]
+    if not band.size:
+        return []
+    ink = (band < 185).astype(np.uint8)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    letters = [(x, y, w, h, i) for i, (x, y, w, h, area) in enumerate(stats[1:].tolist(), 1)
+               if area > .04 * sp * sp and .08 * sp < w < 5 * sp and .27 * sp < h < 2 * sp]
+    starts = []
+    capitals = []
+    for x, y, w, h, i in letters:
+        if not (.86 * sp < h < 2 * sp and .38 * h < w < 1.15 * h):
+            continue
+        cap = (labels[y:y+h, x:x+w] == i).astype(np.uint8)
+        outline = cv2.morphologyEx(cap, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        holes = [cv2.boundingRect(edge) for edge in cv2.findContours(outline, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]
+                 if cv2.contourArea(edge, True) > .05 * w * h]
+        if len(holes) != 1:
+            continue
+        a, b, u, v = holes[0]
+        if v > .54 * h and u > .45 * w and b < .28 * h:
+            capitals.append((x, y, w, h))
+        if not (.24 * h < v < .56 * h and b + v < .66 * h and a < .37 * w):
+            continue
+        # Look for a short i followed by the taller t and h to the right of the P.
+        if not any(.44 * h < p - x < 1.14 * h and .42 * h < q - y < .88 * h
+                   and r < .31 * h and t < .64 * h for p, q, r, t, _ in letters):
+            continue
+        tall = [p for p, q, r, t, _ in letters if .7 * h < p - x < 2.35 * h and .6 * h < t < 1.6 * h
+                and -.68 * h < q - y < .24 * h]
+        if len(tall) >= 2:
+            starts.append((x, y, h))
+    if len(starts) < 2 or len(capitals) < 2:
+        return []
+    for x, y, h in starts:
+        # A small w and a slash precede the capital D in Deacon.
+        for a, b, u, v in capitals:
+            if not (3 * h < a - x < 5 * h and abs(b - y) < .58 * h and .55 * h < v < 1.4 * h):
+                continue
+            if not any(2.2 * h < p - x < a - x - .5 * h and .16 * h < q - y < .72 * h
+                       and .32 * h < r < h and .22 * h < t < .66 * h for p, q, r, t, _ in letters):
+                continue
+            slash = ink[y:y+h, max(0, a-h):a]
+            if slash.shape[1] < h or slash.any(axis=1).sum() < .92 * h:
+                continue
+            upper = np.nonzero(slash[:h // 4])[1]
+            lower = np.nonzero(slash[-h // 4:])[1]
+            if not .06 * h < np.median(upper) - np.median(lower) < .6 * h:
+                continue
+            tail = [(p, p + r) for p, q, r, t, _ in letters if a + u <= p < a + 4.5 * v
+                    and abs(q - b) < .58 * v and .4 * v < t < 1.25 * v]
+            if not tail or min(tail)[0] - a - u > .5 * v:
+                continue
+            # The small letters after D form a continuous row.
+            tail.sort()
+            if any(p - stop > .4 * v for (_, stop), (p, _) in zip(tail, tail[1:])):
+                continue
+            end = max(stop for _, stop in tail)
+            if not 2.1 * v < end - a - u < 4.7 * v:
+                continue
+            # The next entry has a second Pitch with a single D below it.
+            for p, q, t in starts:
+                if not .35 * t < p - end < 6 * t or abs(q - y) > 2.4 * h:
+                    continue
+                for c, d, w, r in capitals:
+                    if 0 <= c - p < 2.2 * t and .92 * t < d - q < 2 * t and .65 * t < r < 1.4 * t:
+                        return [
+                            dict(mark='pitch-cue', text='Pitch w/Deacon', x=left + (x + end) / 2, y=top + y + h / 2,
+                                 target_x=left + x, placement='above'),
+                            dict(mark='pitch-cue', text='Pitch D', x=left + c + w / 2, y=top + (q + d + r) / 2,
+                                 target_x=left + p, placement='above'),
+                        ]
+    return []
+
+
 def _words(grey, exe):
     """Keep the original staff lines when Tesseract reads isolated words."""
     import cv2

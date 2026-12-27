@@ -26,6 +26,36 @@ class ScanDirectionsTest(unittest.TestCase):
     def read(self, page, clear=(), existing=None):
         return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
 
+    def test_paired_pitch_cues_need_the_slash_and_pitch_letter(self):
+        image = np.full((250, 620), 255, np.uint8)
+        staff = dict(left=10, right=609, space=25, lines=[[(10, 200), (609, 200)]])
+
+        def pitch(x, y):
+            cv2.line(image, (x, y), (x, y + 34), 0, 2)
+            cv2.ellipse(image, (x, y + 8), (15, 8), 0, -90, 90, 0, 2)
+            cv2.circle(image, (23 + x, y + 6), 2, 0, -1)
+            cv2.line(image, (23 + x, y + 18), (23 + x, y + 34), 0, 2)
+            cv2.putText(image, 'tch', (33 + x, y + 32), cv2.FONT_HERSHEY_SIMPLEX, 1.25, 0, 2)
+
+        pitch(144, 126)
+        cv2.putText(image, 'w', (240, 154), cv2.FONT_HERSHEY_SIMPLEX, .85, 0, 2)
+        cv2.line(image, (276, 113), (264, 163), 0, 2)
+        cv2.putText(image, 'Deacon', (284, 147), cv2.FONT_HERSHEY_SIMPLEX, 1.12, 0, 2)
+        pitch(454, 102)
+        cv2.putText(image, 'C', (478, 181), cv2.FONT_HERSHEY_SIMPLEX, 1.48, 0, 2)
+        self.assertEqual(scan_directions.pitch_cues(image, staff), [])
+        image[143:, 469:] = 255
+        cv2.putText(image, 'D', (478, 181), cv2.FONT_HERSHEY_SIMPLEX, 1.48, 0, 2)
+        cues = scan_directions.pitch_cues(image, staff)
+        self.assertEqual([m['text'] for m in cues], ['Pitch w/Deacon', 'Pitch D'])
+        # A cue from the original page has no text crop on the flat staff.
+        expression._singer_cues(image, [], cues, [])
+        for cue in cues:
+            self.assertEqual(expression.normalize(cue['text'], direction=True), 'pitch-cue')
+        self.assertIsNone(expression.normalize('Pitch D'))
+        image[:, 262:281] = 255
+        self.assertEqual(scan_directions.pitch_cues(image, staff), [])
+
     def test_a_section_number_restores_a_clipped_choir_cue(self):
         words = [_word('7.', 40, width=10), _word('CHOIR', 61), _word('TO', 108, width=20), _word('END', 136)]
         marks = self.read(words, words)

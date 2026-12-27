@@ -165,6 +165,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     # A speed in beats per minute can omit the beat symbol.
     if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
         return 'tempo'
+    if direction and re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I):
+        return 'pitch-cue'
     if direction and text.lower() == 'keep going':
         return 'proceed'
     if direction and text.lower() == 'repeat here':
@@ -1962,7 +1964,7 @@ def _singer_cues(ink, staves: list[dict], directions: list[dict], levels: list[d
 
     from .dynamics import LEVELS
 
-    cues = [m for m in directions if m['mark'] in SINGER_CUES]
+    cues = [m for m in directions if m['mark'] in SINGER_CUES and 'box' in m]
     if not cues:
         return
     samples = {}
