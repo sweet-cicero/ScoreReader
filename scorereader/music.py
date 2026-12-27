@@ -2746,7 +2746,8 @@ def musicxml(parts: list[list[dict]], title: str = '', names: dict[int, str] | N
             out.append(f'<measure number="{index + 1}">')
             bar_time = bar.get('time')
             state = (bar['clef'], bar['key'], bar_time, bar.get('key_accidentals'))
-            if state != shown or bar.get('key_cancel') or (index and bars[index - 1].get('courtesy_key')):
+            if (state != shown or bar.get('key_cancel') or bar.get('key_repeat')
+                    or (index and bars[index - 1].get('courtesy_key'))):
                 if bar['clef'] == 'F':
                     sign, line = 'F', 4
                 elif bar['clef'] == 'C':
@@ -3477,6 +3478,8 @@ def _split_staff_bars(
                 new_bar['system'] = src_bar['system']
             if src_bar.get('bar_style') and not rep_info.get('repeat_backward'):
                 new_bar['bar_style'] = src_bar['bar_style']
+            if src_bar.get('key_repeat'):
+                new_bar['key_repeat'] = True
             if src_bar.get('courtesy_key'):
                 preview = dict(src_bar['courtesy_key'])
                 if preview.get('key_cancel'):

@@ -151,3 +151,13 @@ def test_read_the_complete_preview_after_a_double_bar_with_many_strokes():
     result = vector._key_changes(staff, [100, 102.8, 103], [dict(x0=80)], signs, 'G', -4, following=-1)
     assert result == []
     assert staff['courtesy_key'] == dict(key=-1, key_cancel=[('B', 4), ('E', 5), ('A', 4), ('D', 5)])
+
+
+def test_restate_the_same_signature_after_the_response():
+    for y, following, expected in [(117.5, -1, True), (110, -1, False), (117.5, 0, False)]:
+        staff = dict(middle=110, gap=5, x0=0, x1=400)
+        heads = [dict(x0=80, cy=115), dict(x0=116, cy=y)]
+        flat = dict(kind='flat', x=103, wide=4.2, y=110)
+        assert not vector._key_changes(staff, [100, 399], heads, [flat], 'G', -1, following=following)
+        assert bool(flat.get('in_key')) == expected
+        assert staff.get('key_repeats', []) == ([100] if expected else [])

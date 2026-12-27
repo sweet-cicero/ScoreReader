@@ -90,3 +90,23 @@ def test_courtesy_key_follows_the_last_event_without_changing_its_pitch(signatur
         bar.remove(bar[-1])
         with pytest.raises(AssertionError):
             assert_marking_roundtrip(group, musicxml_to_parts(io.StringIO(ET.tostring(broken, encoding='unicode')))[0])
+
+
+def test_keep_a_repeated_signature_in_the_same_system():
+    parts = _sample()
+    parts[0][1]['key_repeat'] = True
+    for group in [parts, explode_voices(deepcopy(parts))[0]]:
+        xml = musicxml(group)
+        root = ET.fromstring(xml)
+        for part in root.findall('part'):
+            assert part.findall('measure')[1].findtext('attributes/key/fifths') == '1'
+        assert_marking_roundtrip(group, musicxml_to_parts(io.StringIO(xml))[0])
+        attributes = root.find('part').findall('measure')[1].find('attributes')
+        attributes.remove(attributes.find('key'))
+        with pytest.raises(AssertionError):
+            assert_marking_roundtrip(group, musicxml_to_parts(io.StringIO(ET.tostring(root, encoding='unicode')))[0])
+        abc = to_abc(group)
+        assert abc.count('[K:G]') == (2 if group is parts else len(group))
+        assert_abc_markings(group, parse_abc(abc))
+        with pytest.raises(AssertionError):
+            assert_abc_markings(group, parse_abc(abc.replace('[K:G]', '', 1)))

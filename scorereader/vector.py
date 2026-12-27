@@ -2425,7 +2425,7 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
         if not double:
             # A single bar can consist of many thin strokes. Use the last stroke.
             if opening is not None or (i + 1 < len(bars) and (
-                    following in (None, key) or bars[i + 1] - right <= gap)):
+                    following is None or (following == key == 0) or bars[i + 1] - right <= gap)):
                 continue
             left = right
         before = any(h['x0'] < left for h in heads)
@@ -2466,7 +2466,16 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
                 new_key += step
             edge = s['x']
             sequence.append(s)
-        if not sequence or key == new_key:
+        if not sequence:
+            continue
+        if key == new_key:
+            # A new section can print the same key. Exclude signs for the next chord.
+            if (key and following == key and not cancelled and first < staff['x1']
+                    and not any(right < h['x0'] <= first + gap and abs(h['cy'] - s['y']) < 0.4 * gap
+                                for h in heads for s in sequence)):
+                staff.setdefault('key_repeats', []).append(right)
+                for s in sequence:
+                    s['in_key'] = True
             continue
         if cancelled and cancelled != list(old):
             # A move from two flats to one can cancel E alone.
@@ -4453,6 +4462,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
                                                        if row and row[0][0]['x'] > edge), None)
                 if target is not None and target < len(built_slot):
                     built_slot[target]['key_cancel'] = points
+            for edge in staff.get('key_repeats', ()):
+                target = next((j for j, row in enumerate(plan) if row and row[0][0]['x'] > edge), None)
+                if target is not None and target < len(built_slot):
+                    built_slot[target]['key_repeat'] = True
             if built_slot and staff.get('courtesy_key'):
                 built_slot[-1]['courtesy_key'] = staff['courtesy_key']
             vector_repeats.attach(built_slot, repeats[index], staff.get('short_styles'))
@@ -4464,6 +4477,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if width == 1:
                 for number, bar in enumerate(ison):
                     ison_bars.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
+                    if built_slot[number].get('key_repeat'):
+                        ison_bars[-1]['key_repeat'] = True
                     if built_slot[number].get('courtesy_key'):
                         ison_bars[-1]['courtesy_key'] = dict(built_slot[number]['courtesy_key'])
                     if built_slot[number].get('key_cancel'):

@@ -575,7 +575,8 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
     # A redundant key before the first note of a second voice can stop ABC readers.
     # Restate the base key when a change removes a previous arrow.
     previous_arrows = state.get('key_accidentals', {})
-    key_changed = bar_key != state['key'] or (bool(previous_arrows) and arrows != previous_arrows)
+    key_changed = (bar_key != state['key'] or bar.get('key_repeat', False)
+                   or (bool(previous_arrows) and arrows != previous_arrows))
     state['key_accidentals'] = arrows
     clef_changed = bar_clef != state['clef']
     if key_changed and not clef_changed and _clef_str(bar_clef) != 'treble':

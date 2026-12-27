@@ -536,6 +536,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 arrows = Counter()
                 cancellations = []
                 preview = None
+                key_field = False
                 parentheses = set()
                 upbows = set()
                 enclosed_breaths = set()
@@ -643,6 +644,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                 else:
                                     if tok_k not in _KEY_TO_FIFTHS:
                                         raise AssertionError(f'Unknown inline key {field!r}')
+                                    key_field = pos == 0
                                     cur_key = _KEY_TO_FIFTHS[tok_k]
                                     key_arrows = {}
                                     key_map = key_alters(cur_key)
@@ -1096,6 +1098,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 if preview:
                     assert preview[0] == pos, 'A courtesy key must follow the last event.'
                 bars_out.append({
+                    **({'key_field': True} if key_field else {}),
                     **({'courtesy_key': preview[1]} if preview else {}),
                     'key': cur_key, 'clef': cur_clef, 'time': cur_time, 'key_accidentals': dict(key_arrows),
                     **({'key_cancel': cancellations} if cancellations else {}),
@@ -1364,6 +1367,8 @@ def _check_double_bar(part: list[dict], index: int, parsed: dict, label: str) ->
 
 def _check_signature(source: dict, parsed: dict, voice: str, bar: int) -> None:
     """Check the active key and clef after each bar line."""
+    if source.get('key_repeat'):
+        assert parsed.get('key_field'), f'{voice} bar {bar} lost a repeated key.'
     for field in ('key', 'clef'):
         if field in source:
             assert source[field] == parsed.get(field), (
@@ -2046,6 +2051,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
         for m_el in p_el.findall('measure'):
             cancellations = []
             preview = None
+            key_field = False
             bar_time = None
             rep_fwd = False
             rep_bwd = False
@@ -2082,6 +2088,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         if naturals:
                             preview['key_cancel'] = naturals
                         continue
+                    if el.find('key') is not None and pos == 0:
+                        key_field = True
                     cancellations.extend(naturals)
                     if fifths_txt is not None:
                         cur_key = int(fifths_txt)
@@ -2310,6 +2318,8 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                 grace['after'] = True
                 graces.append(grace)
             b_dict = {'notes': notes, 'clef': cur_clef, 'key': cur_key, **endings}
+            if key_field:
+                b_dict['key_field'] = True
             if preview:
                 b_dict['courtesy_key'] = preview
             if cancellations:
