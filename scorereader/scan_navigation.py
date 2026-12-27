@@ -508,6 +508,35 @@ def endings(grey, staves):
         yield dict(_direction(label, 'repeat', box, i, target), pass_number=number)
 
 
+def apply_endings(parts, staff_bars):
+    """Close an open repeat when two numbered captions identify the final alternate measures."""
+    if len(parts) != 1 or not staff_bars:
+        return
+    bars = parts[0]
+    if any(bar.get('ending_start') or bar.get('ending_stop') for bar in bars):
+        return
+    captions = [(i, m) for i, bar in enumerate(bars) for m in bar.get('markings', ()) if m['mark'] == 'repeat']
+    if len(captions) != 2:
+        return
+    (first, a), (second, b) = captions
+    if (first >= second or a['onset'] or b['onset']
+            or (a.get('pass_number'), a.get('text')) != (1, '1st ending')
+            or (b.get('pass_number'), b.get('text')) != (2, '2nd ending')):
+        return
+    # A later system can contain more music outside the second ending.
+    if not any(bars[second] is bar for bar in staff_bars[max(staff_bars)]):
+        return
+    starts = [i for i, bar in enumerate(bars) if bar.get('repeat_forward')]
+    if len(starts) != 1 or starts[0] >= first:
+        return
+    if any(bar.get('repeat_backward') and i != second - 1 for i, bar in enumerate(bars)):
+        return
+    bars[first]['ending_start'] = '1'
+    bars[second - 1].update(ending_stop=True, ending_num='1', repeat_backward=True)
+    bars[second]['ending_start'] = '2'
+    bars[-1].update(ending_stop=True, ending_num='2')
+
+
 def without_numbers(heads, captions):
     """Discard a false note if both its head and its stem lie in an ending number."""
     removed = set()

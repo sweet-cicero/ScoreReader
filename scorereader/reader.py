@@ -10869,6 +10869,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     directions.extend(paired_breaths)
     directions.extend(ornament_marks)
     printed_marks = markings.attach(staves, staff_bars, directions, ison_letters=letters)
+    scan_navigation.apply_endings(parts, staff_bars)
     printed_marks.extend(markings.scan_holds(staves, staff_bars, holds, staff_holds))
     markings.separate_shared_holds(staff_bars, printed_marks)
     cautionary.editorial(layers, note_pairs)

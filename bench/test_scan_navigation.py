@@ -172,6 +172,45 @@ class MarginalNavigationTest(unittest.TestCase):
                 dict(two, hollow=True), dict(two, cy=298)]
         self.assertEqual(scan_navigation.without_numbers([two] + real, [heading]), real)
 
+    def test_ending_captions_close_the_open_repeat(self):
+        from bench.test_abc_roundtrip import _note
+
+        def measures():
+            bars = [dict(clef='G', key=0, notes=[_note(0, 4, 1, 'C', 4)]) for _ in range(5)]
+            bars[0]['repeat_forward'] = True
+            for index, number, label in ((1, 1, '1st ending'), (3, 2, '2nd ending')):
+                bars[index]['markings'] = [dict(mark='repeat', text=label, onset=0, placement='above',
+                                                voice=1, pass_number=number)]
+            return bars
+
+        bars = measures()
+        scan_navigation.apply_endings([bars], {0: bars[:3], 1: bars[3:]})
+        self.assertTrue(bars[2]['repeat_backward'])
+        for first, last, number in ((1, 2, '1'), (3, 4, '2')):
+            self.assertEqual(bars[first]['ending_start'], number)
+            self.assertEqual(bars[last]['ending_num'], number)
+            self.assertTrue(bars[last]['ending_stop'])
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
+        for case in ('no repeat', 'one caption', 'partial bar', 'another system', 'printed bracket', 'other end'):
+            with self.subTest(case=case):
+                bars = measures()
+                if case == 'no repeat':
+                    bars[0].pop('repeat_forward')
+                elif case == 'one caption':
+                    bars[3].pop('markings')
+                elif case == 'partial bar':
+                    bars[1]['markings'][0]['onset'] = 1
+                elif case == 'printed bracket':
+                    bars[4]['ending_start'] = '3'
+                elif case == 'other end':
+                    bars[1]['repeat_backward'] = True
+                last = 4 if case == 'another system' else 3
+                scan_navigation.apply_endings([bars], {0: bars[:last], 1: bars[last:]})
+                self.assertNotIn('ending_start', bars[1])
+                self.assertNotIn('repeat_backward', bars[2])
+
     def test_ending_bracket_starts_before_the_caption(self):
         self.staff['repeat_edges'] = [(402, 'repeat_backward')]
         box = [210, 40, 395, 57]
