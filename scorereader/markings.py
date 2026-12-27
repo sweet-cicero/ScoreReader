@@ -46,7 +46,7 @@ ENGLISH_DIRECTIONS = {
     'moderately': 'Moderately', 'not-quickly': 'Not quickly',
     'quietly-rhythmically': 'Quietly; rhythmically', 'slowly-with-devotion': 'Slowly with devotion',
     'quickly': 'Quickly', 'quietly': 'Quietly', 'brightly': 'Brightly', 'briskly': 'Briskly',
-    'very-gently': 'Very gently', 'smoothly': 'Smoothly', 'more-lively': 'More lively',
+    'very-gently': 'Very gently', 'smooth': 'Smooth', 'smoothly': 'Smoothly', 'more-lively': 'More lively',
     'with-joy': 'With joy', 'more-majestic': 'More majestic', 'sung-freely': 'Sung freely',
     'sing-slowly': 'Sing slowly', 'sing-slowly-twice': 'Sing slowly, twice',
     'slowly-and-reverently': 'Slowly and reverently',

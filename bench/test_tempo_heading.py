@@ -8,6 +8,31 @@ from scorereader.tempo_heading import heading
 
 
 class HeadingTest(unittest.TestCase):
+    def test_rising_cursive_smooth(self):
+        from scorereader.expression import normalize
+        from scorereader.tempo_heading import smooth
+
+        grey = np.full((365, 750), 255, np.uint8)
+
+        def stroke(points):
+            cv2.polylines(grey, [np.int32(points)], False, 0, 3)
+
+        stroke([(83, 199), (57, 213), (56, 222), (94, 227), (109, 240),
+                (102, 256), (86, 263), (67, 256)])
+        stroke([(106, 228), (125, 246), (115, 213), (131, 219)])
+        stroke([(138, 230), (143, 209), (152, 213), (162, 236), (179, 232)])
+        cv2.ellipse(grey, (182, 219), (14, 17), 0, 0, 360, 0, 3)
+        cv2.ellipse(grey, (222, 210), (14, 16), 0, 0, 360, 0, 3)
+        self.assertIsNone(smooth(grey, 190, 286, 20))
+        stroke([(242, 200), (247, 196), (257, 179), (255, 135), (290, 209),
+                (285, 180), (299, 177), (317, 194), (334, 184)])
+        stroke([(239, 155), (254, 205), (265, 211), (282, 206)])
+        result = smooth(grey, 190, 286, 20)
+        self.assertEqual((result['mark'], result['text']), ('smooth', 'Smooth'))
+        self.assertEqual(normalize('Smooth'), 'smooth')
+        grey[:, :105] = 255
+        self.assertIsNone(smooth(grey, 190, 286, 20))
+
     def test_underlined_speed_without_a_beat_symbol(self):
         from unittest.mock import patch
         from bench.audit_markings import check_exports

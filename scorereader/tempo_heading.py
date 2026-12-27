@@ -73,6 +73,52 @@ def _slow(parts, ink, space):
     return None
 
 
+def smooth(grey, left, line, space):
+    """Read a rising cursive Smooth in the upper margin."""
+    if space < 8:
+        return None
+    top = max(0, round(line - 12 * space))
+    strip = grey[top:round(line), :round(left + 14 * space)]
+    if strip.shape[0] < 3 * space:
+        return None
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((strip < 228).astype(np.uint8))
+    boxes = [(x, y, w, h, k) for k, (x, y, w, h, area) in enumerate(stats[1:].tolist(), 1)
+             if area > .25 * space ** 2 and h > .75 * space]
+    for x, y, w, h, k in boxes:
+        if not (2.3 * space < h < 4.5 * space and .6 * h < w < 1.1 * h):
+            continue
+        # Follow the upper and lower curves of the capital S.
+        r, c = np.nonzero(labels[y:y+h, x:x+w] == k)
+        if (not .06 < len(r) / (w * h) < .27
+                or np.median(c[(r > .08 * h) & (r < .32 * h)]) > .34 * w
+                or np.median(c[(r > .54 * h) & (r < .78 * h)]) < .69 * w):
+            continue
+        for a, b, u, v, j in boxes:
+            if not (2.15 * h < a - x < 2.85 * h and -.36 * h < b - y < .2 * h
+                    and .39 * h < v < .72 * h and .67 * v < u < 1.22 * v):
+                continue
+            # The second o must have a closed counter after the short connected letters.
+            mask = (labels[b:b+v, a:a+u] == j).astype(np.uint8)
+            contours = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]
+            if not any(cv2.contourArea(edge, oriented=True) > .18 * u * v for edge in contours):
+                continue
+            short = [p for c, d, p, q, _ in boxes if x + .6 * w < c < a and c + p <= a
+                     and .4 * h < q < .8 * h and -.2 * h < d - y < .4 * h]
+            if len(short) < 2 or sum(short) < 1.05 * h:
+                continue
+            # The final t and h have separate tall strokes and a low exit to the right.
+            for c, d, p, q, index in boxes:
+                if not (a + .35 * u < c < a + 1.65 * u and .78 * h < q < 1.6 * h
+                        and 1.2 * q < p < 2 * q and b < d + q < b + v):
+                    continue
+                tail = labels[d:d+q, c:c+p] == index
+                tips = np.flatnonzero(tail[round(.36 * q)])
+                if (len(tips) > 1 and np.diff(tips).max() >= .1 * p
+                        and tail[round(.4 * q):round(.92 * q), round(.84 * p):].any()):
+                    return dict(mark='smooth', text='Smooth', x=(x + c + p) / 2, y=top + (d + y + h) / 2)
+    return None
+
+
 def speeds(grey, left, line, space):
     """Read an underlined speed and its bpm suffix in the upper left margin."""
     from . import ocr
