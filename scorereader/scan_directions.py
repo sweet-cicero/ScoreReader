@@ -193,11 +193,19 @@ def _words(grey, exe):
     from .ocr import _encode_tesseract_input
 
     page = cv2.copyMakeBorder(grey, _PAD, _PAD, _PAD, _PAD, cv2.BORDER_CONSTANT, value=255)
-    try:
-        result = subprocess.run([exe, 'stdin', 'stdout', '--psm', '11', '-l', 'eng', 'tsv'],
-                                input=_encode_tesseract_input(page), capture_output=True,
-                                env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=20)
-    except (OSError, subprocess.TimeoutExpired):
+    payload = _encode_tesseract_input(page)
+    # Staff removal can also remove part of a letter. Retry the original pixels once on a busy computer.
+    for timeout in (20, 40):
+        try:
+            result = subprocess.run([exe, 'stdin', 'stdout', '--psm', '11', '-l', 'eng', 'tsv'],
+                                    input=payload, capture_output=True,
+                                    env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=timeout)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError:
+            return []
+    else:
         return []
     if result.returncode:
         return []

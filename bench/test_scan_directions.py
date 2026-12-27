@@ -274,10 +274,29 @@ class ScanDirectionsTest(unittest.TestCase):
         self.assertEqual(self.grey[105, 100], 0)
 
     @patch('subprocess.run')
+    def test_retry_the_same_staff_image_after_a_timeout(self, run):
+        self.grey[105, 8:589] = 0
+        row = b'5\t1\t1\t1\t1\t1\t76\t71\t44\t14\t97.2\tTenderly\n'
+        timeout = subprocess.TimeoutExpired('tesseract', 20)
+        run.side_effect = [timeout, subprocess.CompletedProcess([], 0, stdout=row),
+                           subprocess.CompletedProcess([], 0, stdout=b'')]
+        mark, = scan_directions.read(self.grey, self.staves, 10, [], 'tesseract')
+        self.assertEqual((mark['mark'], mark['text'], mark['x']), ('tenderly', 'Tenderly', 82))
+        self.assertEqual(run.call_count, 3)
+        first, retry, cleared = run.call_args_list
+        self.assertNotEqual(first.kwargs['input'], cleared.kwargs['input'])
+        self.assertEqual(first.kwargs['input'], retry.kwargs['input'])
+        self.assertGreater(retry.kwargs['timeout'], first.kwargs['timeout'])
+        run.reset_mock()
+        run.side_effect = timeout
+        self.assertEqual(scan_directions._words(self.grey, 'tesseract'), [])
+        self.assertEqual(run.call_count, 2)
+
+    @patch('subprocess.run')
     def test_tsv_coordinates_and_failed_ocr(self, run):
         row = b'5\t1\t1\t1\t1\t1\t76\t71\t42\t14\t91.2\tAllegro\n'
         run.side_effect = [subprocess.CompletedProcess([], 0, stdout=b'bad row\n' + row),
-                           subprocess.TimeoutExpired('tesseract', 20)]
+                           subprocess.TimeoutExpired('tesseract', 20), subprocess.TimeoutExpired('tesseract', 40)]
         mark, = scan_directions.read(self.grey, self.staves, 10, [], 'tesseract')
         self.assertEqual((mark['text'], mark['x'], mark['y']), ('Allegro', 81, 62))
         run.side_effect = FileNotFoundError()
