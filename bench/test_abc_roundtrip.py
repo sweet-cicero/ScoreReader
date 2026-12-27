@@ -1863,9 +1863,7 @@ def check_unsupported_marks(voice: dict, messages: list[str], result: dict) -> N
                 continue
             token = kind + (')' if name.endswith('-stop') else '(')
             warnings[f'[Warning] ABC import: Decoration {token} not supported'] += 1
-            # abcjs stores a final stop on the barline. Only notes carry its position.
-            side = '' if mark['onset'] == bar['duration'] else mark['placement']
-            expected[j, round(float(mark['onset']), 6), token, side] += 1
+            expected[j, round(float(mark['onset']), 6), token, mark['placement']] += 1
     assert warnings and Counter(messages) == warnings, f'Unexpected Verovio warnings {messages}'
     assert [round(t, 6) for t in result['durations']] == durations, 'abcjs changed the measure lengths.'
     actual_tempos = Counter((j, round(t, 6), beat, speed) for j, t, beat, speed in result.get('tempos', ()))

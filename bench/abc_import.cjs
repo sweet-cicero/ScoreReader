@@ -16,13 +16,13 @@ let position = 0;
 let scale = 1;
 let barStart = 0;
 
-function finePosition(item) {
-    if (item.el_type !== 'bar') return item.positioning?.ornamentPosition || '';
+function sideOf(item, kind) {
+    if (item.el_type !== 'bar') return item.positioning?.[kind + 'Position'] || '';
     // abcjs omits the side on a barline. Read the last placement instruction in that measure.
     let side = '';
     const before = abc.slice(barStart, item.startChar);
-    for (const field of before.matchAll(/"[^"\n]*"|\[I:ornament (above|below)\]/g)) {
-        if (field[1]) side = field[1];
+    for (const field of before.matchAll(/"[^"\n]*"|\[I:(ornament|dynamic) (above|below)\]/g)) {
+        if (field[1] === kind) side = field[2];
     }
     return side;
 }
@@ -43,13 +43,13 @@ for (const line of tunes[0].lines) {
         }
         for (const name of item.decoration || []) {
             if (name === 'fine') {
-                marks.push([durations.length, position, name, finePosition(item)]);
+                marks.push([durations.length, position, name, sideOf(item, 'ornament')]);
             }
             if (name === 'breath') {
                 marks.push([durations.length, position, name, item.positioning?.ornamentPosition || '']);
             }
             if (/^(crescendo|diminuendo)[()]$/.test(name)) {
-                marks.push([durations.length, position, name, item.positioning?.dynamicPosition || '']);
+                marks.push([durations.length, position, name, sideOf(item, 'dynamic')]);
             }
         }
         for (const group of item.chord || []) {

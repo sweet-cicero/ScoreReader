@@ -23,7 +23,7 @@ class ImportTest(unittest.TestCase):
         self.result = dict(durations=[4], marks=[
             [0, 0, 'Dolce', 'above'],
             [0, 1 / 3, 'crescendo(', 'below'],
-            [0, 4, 'crescendo)', ''],
+            [0, 4, 'crescendo)', 'below'],
         ])
 
     def test_match_the_reported_import_limits_to_the_unsupported_marks(self):
@@ -87,7 +87,8 @@ class ImportTest(unittest.TestCase):
     def test_reject_an_incomplete_or_changed_second_reading(self):
         for index, value in [(0, [0, 0, 'Dolce', 'below']), (0, [0, 0, 'Piano', 'above']),
                              (1, [0, 0, 'crescendo(', 'below']), (1, [0, 1 / 3, 'crescendo(', 'above']),
-                             (2, [1, 0, 'crescendo)', '']), (2, None)]:
+                             (2, [1, 0, 'crescendo)', 'below']), (2, [0, 4, 'crescendo)', '']),
+                             (2, [0, 4, 'crescendo)', 'above']), (2, None)]:
             result = deepcopy(self.result)
             if value is None:
                 result['marks'].pop(index)

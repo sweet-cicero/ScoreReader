@@ -46,7 +46,7 @@ Record all active weights and any training overlap. Keep fold weights outside Gi
 ## Check ABC imports
 
 For external tests, install Verovio and music21 in the Python test environment.
-For tempo values, hairpins, breath marks, and text annotations, also install Node.js and abcjs in the test environment.
+For tempo values, hairpins, Fine, breath marks, and text annotations, also install Node.js and abcjs in the test environment.
 
 ```sh
 npm install --prefix out/abc-check --ignore-scripts abcjs@6.7.3
@@ -55,10 +55,12 @@ python -m bench.test_abc_roundtrip
 python -m bench.test_abc_e2e
 ```
 
-Verovio can load a voice and omit tempo values, hairpins, breath marks, or text.
+Verovio can load a voice and omit tempo values, hairpins, Fine, breath marks, or text.
 The test reports this limit. It requires one matching warning for each unsupported sign.
 The test sends the same voice to abcjs and checks each sign, measure, time, and measure length.
-It also checks placement where the importer supplies it. A barline stop inherits the side of the hairpin.
+The test checks quoted tempo ranges as text. It checks numeric tempos by beat unit and speed.
+For a hairpin or Fine on a barline, abcjs gives the time but omits the side.
+The test reads the placement instruction in that measure and checks the side separately.
 Other import errors still fail the test. A successful second reading does not establish that Verovio displays the marks.
 
 ## Score markings
