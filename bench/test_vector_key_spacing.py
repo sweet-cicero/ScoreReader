@@ -89,3 +89,22 @@ def test_a_natural_after_a_double_bar_can_cancel_a_single_sharp():
         assert changes == ([(103, 0)] if y == 100 and target != y else [])
     heads = [dict(x0=80, cy=115), dict(x0=118, cy=115)]
     assert not vector._key_changes(staff, [100], heads, [dict(kind='natural', x=108, wide=4, y=100)], 'G', 1)
+
+
+def test_cancel_the_previous_flat_at_the_opening():
+    staves = [dict(x0=30, x1=290, lines=[80 + i * 6 for i in range(5)], gap=6)]
+    signs = [dict(kind='clef G', x=40, y=98, wide=15, size=24),
+             dict(kind='natural', x=61, y=92, wide=5, size=24),
+             dict(kind='head black', x=105, y=104, wide=6, size=24)]
+    result = vector._read(staves, signs, [], [dict(x=111, top=83, bottom=104)], [], [], '')
+    assert result['parts'][0][0]['key_cancel'] == [('B', 4)]
+    assert result['keys'] == [0]
+    assert 'accidental' not in result['notes'][0]
+
+
+def test_keep_the_position_of_a_cancelled_sharp_after_a_double_bar():
+    staff = dict(middle=110, gap=5, x0=0, x1=400)
+    heads = [dict(x0=80, cy=115), dict(x0=118, cy=115)]
+    sign = dict(kind='natural', x=108, wide=4, y=100)
+    assert vector._key_changes(staff, [100, 103], heads, [sign], 'G', 1) == [(103, 0)]
+    assert staff['key_cancellations'] == {103: [('F', 5)]}

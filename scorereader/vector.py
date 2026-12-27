@@ -2403,6 +2403,18 @@ def _arrow_keys(staves, heads, signs, clefs, keys) -> None:
             keys[i] = 0
 
 
+def _printed_naturals(staff, clef, signs):
+    """Keep the pitch and octave of each natural in a key signature."""
+    pitches = []
+    for sign in signs:
+        if sign['kind'] != 'natural':
+            continue
+        place = round(2 * (staff['middle'] - sign['y']) / staff['gap'])
+        octave, step = divmod(MIDDLE[clef] + place, 7)
+        pitches.append((STEPS[step], octave))
+    return pitches
+
+
 def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, following=None) -> list[tuple[float, int]]:
     """Check a new signature after a bar. Keep signs in the next chord separate."""
     gap = staff['gap']
@@ -2468,6 +2480,8 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
             continue
         for s in sequence:
             s['in_key'] = True
+        if cancelled and first < staff['x1']:
+            staff.setdefault('key_cancellations', {})[right] = _printed_naturals(staff, clef, sequence)
         key = new_key
         changes.append((right, key))
     return changes
@@ -3890,6 +3904,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
         first = min((head['x0'] for head in first_heads), default=staff['x1'])
         first_col = [head for head in first_heads if head['x0'] <= first + 0.5 * gap]
         count = 0
+        opening_naturals = []
         for sign in sorted((sign for sign in near if sign['kind'] in ('sharp', 'flat', 'natural')), key=lambda sign: sign['x']):
             if sign.get('parentheses'):
                 break
@@ -3919,7 +3934,14 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 break
             sign['in_key'] = True
             edge = sign['x'] + sign['wide']
+            if sign['kind'] == 'natural' and clef and not count:
+                opening_naturals.append(sign)
             count += {'sharp': 1, 'flat': -1, 'natural': 0}[sign['kind']]
+        if opening_naturals:
+            points = _printed_naturals(staff, clef, opening_naturals)
+            letters = ''.join(step for step, _ in points)
+            if 'FCGDAEB'.startswith(letters) or 'BEADGCF'.startswith(letters):
+                staff.setdefault('key_cancellations', {})[None] = points
         if 'scan' in staff:
             first_bar = staff['scan']['parts'][0][0]
             clef, count = first_bar['clef'], first_bar['key']
@@ -4410,6 +4432,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     **({'accidental': gn['accidental']} if 'accidental' in gn else {}),
                     **({'parentheses': True} if g.get('parentheses') else {}),
                 })
+            for edge, points in staff.get('key_cancellations', {}).items():
+                # The opening key starts in the first measure, even when it starts with a rest.
+                target = 0 if edge is None else next((j for j, row in enumerate(plan)
+                                                       if row and row[0][0]['x'] > edge), None)
+                if target is not None and target < len(built_slot):
+                    built_slot[target]['key_cancel'] = points
             vector_repeats.attach(built_slot, repeats[index], staff.get('short_styles'))
             slot_bars[dst_slot] = built_slot
             staff_bars[index] = built_slot
@@ -4419,6 +4447,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if width == 1:
                 for number, bar in enumerate(ison):
                     ison_bars.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
+                    if built_slot[number].get('key_cancel'):
+                        ison_bars[-1]['key_cancel'] = list(built_slot[number]['key_cancel'])
                     if staff.get('key_accidentals'):
                         ison_bars[-1]['key_accidentals'] = staff['key_accidentals'].copy()
                     for note in bar:
