@@ -606,13 +606,24 @@ def run_tier1(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
         p = run_cli(['hymn', str(pdf_3p), '--out', str(out), '--name', 'MyHymn', '--abc'])
         assert p.returncode == 0, p.stderr
         assert (out / 'MyHymn.abc').exists() and (out / 'MyHymn.musicxml').exists() and (out / 'MyHymn.hymn.json').exists()
-        assert not (out / 'MyHymn-p1.abc').exists(), 'hymn should emit joined .abc only'
+        page_bars = []
+        for number in (1, 2, 3):
+            page = out / f'MyHymn-p{number}'
+            parsed_page, _, _ = validate_abc_outputs(
+                page.with_suffix('.abc'), page.with_suffix('.musicxml'),
+                use_external=use_external, force_strict=True,
+            )
+            _assert_parsed(parsed_page, voices=1, bars=2, min_notes=4, meter=(4, 4, None), key=1)
+            page_bars.extend(parsed_page['voices']['P1']['bars'])
         parsed, _, _ = validate_abc_outputs(
             out / 'MyHymn.abc', out / 'MyHymn.musicxml', out / 'MyHymn.hymn.json',
             use_external=use_external, force_strict=True,
         )
         _assert_parsed(parsed, voices=1, bars=6, min_notes=12, meter=(4, 4, None), key=1)
-        return '3p pdf -> 6 bars joined'
+        for index, (page_bar, joined) in enumerate(zip(page_bars, parsed['voices']['P1']['bars'])):
+            for field in ('events', 'dynamics', 'markings', 'w_lines'):
+                assert joined[field] == page_bar[field], f'Bar {index + 1} changed {field} at the page join.'
+        return '3 pages and 6 joined bars'
 
     def t1_f1_hymn_pages_subset() -> str:
         out = t1_dir / 'f1_pages'
