@@ -3879,6 +3879,13 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     and sign['x'] + sign['wide'] <= first - 2.0 * gap:
                 step_lim = KEY_FIRST * gap
             on_first_pitch = any(abs(sign['y'] - head['cy']) <= 0.6 * gap for head in first_col)
+            # Some editions leave extra space between the treble clef and the first flat.
+            # Require B on the middle line and clear space before a different pitch.
+            if (count == 0 and clef in ('G', 'G8vb') and sign['kind'] == 'flat'
+                    and not on_first_pitch and target is None
+                    and abs(sign['y'] - staff['middle']) < 0.2 * gap
+                    and first - sign['x'] - sign['wide'] >= gap):
+                step_lim = max(step_lim, 1.75 * gap)
             right_lim = first - (0.5 * gap if on_first_pitch else 0.1 * gap)
             if sign['x'] - edge > step_lim or (sign['x'] + sign['wide'] > right_lim and (on_first_pitch or sign['x'] >= first - 0.1 * gap)):
                 break

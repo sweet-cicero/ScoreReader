@@ -1,0 +1,31 @@
+"""Check the space between a clef and a flat before the first attack."""
+from scorereader import vector
+
+
+def _first_flat(*, place=0, space=1.65, pitch=-4):
+    gap = 6
+    staves = [dict(x0=30, x1=290, lines=[80 + i * gap for i in range(5)], gap=gap)]
+    x = 55 + space * gap
+    y = 92 - pitch * gap / 2
+    signs = [dict(kind='clef G', x=40, y=98, wide=15, size=24),
+             dict(kind='flat', x=x, y=92 - place * gap / 2, wide=5.4, size=24),
+             dict(kind='head black', x=x + 2.3 * gap, y=y, wide=6, size=24)]
+    stem = dict(x=x + 2.3 * gap + 6, top=y - 21, bottom=y)
+    return vector._read(staves, signs, [], [stem], [], [], '')
+
+
+def test_flat_in_the_key_on_a_widely_spaced_staff():
+    result = _first_flat()
+    assert result['keys'] == [-1]
+    assert result['parts'][0][0]['key'] == -1
+
+
+def test_leave_a_local_flat_on_the_first_note():
+    result = _first_flat(pitch=0)
+    assert result['keys'] == [0]
+    assert result['notes'][0]['accidental'] == 'flat'
+
+
+def test_exclude_a_flat_at_the_wrong_pitch_or_far_from_the_clef():
+    assert _first_flat(place=1)['keys'] == [0]
+    assert _first_flat(space=2.8)['keys'] == [0]
