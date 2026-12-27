@@ -1,4 +1,4 @@
-"""Read key signatures after clefs from the PDF signs in bench.markings_reference.
+"""Read printed signatures after clefs and barlines from the PDF signs in bench.markings_reference.
 
 Require a printed clef and a complete sequence of pitch letters in key order.
 Count unresolved signs separately. Keep the printed coordinates for a visual check.
@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 from bench.accidental_reference import _anchors, _BOTTOM_LINE_CLEFS, _pitch, _staff_lines
-from bench.markings_reference import _ARROWS, _visible_spans
+from bench.markings_reference import _ARROWS, _bar_lines, _visible_spans
 
 _ORDER = {'sharp': 'FCGDAEB', 'flat': 'BEADGCF'}
 
@@ -123,9 +123,113 @@ def _signatures(signs, clefs, heads, skipped: Counter, lines=()) -> list[dict]:
     return labels
 
 
+def _short_staff(sign, clefs, lines, bars):
+    """Find a short opening with a double bar and a single clef type on the later staves."""
+    _, x, y, size, _ = sign
+    rows = [r for a, z, r in lines if a < x < min(z, a + 1.4 * size) and abs(r[2] - y) < .78 * size]
+    if len(rows) != 1:
+        return None
+    row, = rows
+    choices = {pitch for _, cy, height, pitch, _ in clefs if cy > row[4] and .92 < size / height < 1.1}
+    strokes = [u for u, top, bottom in bars if 0 < x - u < .95 * size and top <= row[2] <= bottom
+               and bottom - top > .7 * size]
+    if len(choices) != 1 or not any(.05 * size < b - a < .25 * size for a in strokes for b in strokes):
+        return None
+    clef, = choices
+    line = row[1 if clef == 'F3' else 3]
+    delta = (line - y) * 8 / (row[4] - row[0])
+    if abs(delta - round(delta)) > .2:
+        return None
+    octaves, step = divmod('CDEFGAB'.index(clef[0]) + round(delta), 7)
+    return 'CDEFGAB'[step], int(clef[1]) + octaves, clef, line
+
+
+def _series(sequence):
+    """Require consecutive naturals, then the printed order of the new key."""
+    cancel = []
+    for sign in sequence:
+        if sign[0] != 'natural':
+            break
+        cancel.append(list(sign[4][:2]))
+    new = sequence[len(cancel):]
+    fifths = 0
+    if new:
+        kind = new[0][0]
+        if kind not in _ORDER or any(s[0] != kind for s in new):
+            return None
+        if not _ORDER[kind].startswith(''.join(s[4][0] for s in new)):
+            return None
+        fifths = len(new) if kind == 'sharp' else -len(new)
+    if cancel:
+        letters = ''.join(step for step, octave in cancel)
+        if not (any(order.startswith(letters) for order in _ORDER.values())
+                or (new and _ORDER[new[0][0]][len(new):].startswith(letters))):
+            return None
+    return fifths, cancel
+
+
+def _other_signatures(signs, clefs, heads, lines, bars):
+    """Separate a later change from a preview. Keep a change before a silent measure."""
+    rows = defaultdict(list)
+    for sign in signs:
+        note = sign[4] or _short_staff(sign, clefs, lines, bars)
+        if note:
+            rows[note[2], note[3]].append((*sign[:4], note))
+    labels = []
+    for (clef, anchor), signs in rows.items():
+        groups = []
+        for sign in sorted(signs, key=lambda s: s[1]):
+            if not groups or sign[1] - groups[-1][-1][1] > .68 * sign[3]:
+                groups.append([])
+            groups[-1].append(sign)
+        for sequence in groups:
+            data = _series(sequence)
+            if data is None:
+                continue
+            fifths, cancel = data
+            _, x, _, size, _ = sequence[0]
+            end = sequence[-1][1]
+            center = anchor + (.25 if clef == 'F3' else -.25) * size
+            bands = [(a, b, r) for a, b, r in lines if a <= x <= b and abs(r[2] - center) < .1 * size]
+            left = min((a for a, _, _ in bands), default=0)
+            right = max((b for _, b, _ in bands), default=None)
+            if bands:
+                center = bands[0][2][2]
+                # A barline can split the five paths. Join touching sections only.
+                aligned = sorted((a, b) for a, b, r in lines if abs(r[2] - center) < .05 * size)
+                for a, b in reversed(aligned):
+                    if a < left <= b + .01 * size:
+                        left = a
+                for a, b in aligned:
+                    if a - .01 * size <= right < b:
+                        right = b
+            near = [cx for cx, cy, _, kind, _ in clefs if kind == clef and left <= cx < x
+                    and abs(cy - anchor) < .1 * size]
+            close = near and x - max(near) < 1.35 * size
+            at_bar = any(0 < x - u < .5 * size and top <= center <= bottom and bottom - top > .65 * size
+                         for u, top, bottom in bars)
+            if close and cancel:
+                stage = 'opening'
+            elif not near and at_bar and len(sequence) >= 2 and x - left < 1.35 * size:
+                stage = 'opening'
+            elif at_bar and near:
+                later = any(end < u and (right is None or u < right) and abs(v - center) < 1.03 * size
+                            and .75 * size < height < 1.25 * size for u, v, height in heads)
+                stage = 'change' if later or (right and right - end > 1.5 * size) else 'courtesy'
+            else:
+                continue
+            label = dict(x=x, center=round(center, 2), height=round(size, 2), clef=clef, stage=stage,
+                         fifths=fifths, signs=[list(s[:3]) for s in sequence])
+            if cancel:
+                label['key_cancel'] = cancel
+            labels.append(label)
+    return sorted(labels, key=lambda label: (label['center'], label['x']))
+
+
 def key_labels(signs, page) -> tuple[list, Counter]:
     """Locate each sign relative to an independent PDF clef and staff."""
-    glyphs, clefs = _anchors(_visible_spans(page))
+    spans = _visible_spans(page)
+    glyphs, clefs = _anchors(spans)
     staves = list(_staff_lines(page.get_cdrawings()))
     heads = [(x, y, size) for (kind, x, y), (_, _, size, _) in glyphs.items() if kind == 'head']
     printed = []
@@ -137,7 +241,23 @@ def key_labels(signs, page) -> tuple[list, Counter]:
             note = _line_pitch(glyph, clefs, staves)
         printed.append((*key, sign['size'], note))
     skipped = Counter()
-    return _signatures(printed, clefs, heads, skipped, staves), skipped
+    labels = _signatures(printed, clefs, heads, skipped, staves)
+    if sum(skipped.values()) > skipped['overprint']:
+        used = Counter(tuple(s) for label in labels for s in label['signs'])
+        remaining = []
+        for sign in printed:
+            if used[sign[:3]]:
+                used[sign[:3]] -= 1
+            elif not any(k == sign[0] and abs(x - sign[1]) < .01 * sign[3] and abs(y - sign[2]) < .01 * sign[3]
+                         for k, x, y in used):
+                remaining.append(sign)
+        extra = _other_signatures(remaining, clefs, heads, staves, list(_bar_lines(page, spans)))
+        if extra:
+            labels.extend(extra)
+            found = sum(len(label['signs']) for label in extra)
+            overprint = sum(skipped.values()) - len(remaining)
+            skipped = +Counter(overprint=overprint, unresolved=len(remaining) - found)
+    return labels, skipped
 
 
 def main() -> int:

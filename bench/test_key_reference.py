@@ -116,3 +116,53 @@ def test_small_printing_offsets_on_a_rounded_staff():
     assert _line_pitch((34, 109.5, 19, 'Maestro'), clefs, lines)[:2] == ('B', 4)
     assert _line_pitch((34, 109.0, 19, 'Maestro'), clefs, lines) is None
     assert _line_pitch((34, 109.5, 19, 'Other'), clefs, lines) is None
+
+
+def test_cancellations_before_a_rest_and_at_the_end_are_different():
+    from bench.key_reference import _other_signatures
+
+    staff = [(10, 400, [100, 105, 110, 115, 120])]
+    clefs = [(20, 115, 20, 'G4', 'Maestro')]
+    groups = [_sign('natural', 33, 'B'), _sign('natural', 107, 'E', y=102.5),
+              _sign('flat', 112, 'B', y=110), _sign('natural', 395, 'B', y=110)]
+    bars = [(x, 100, 120) for x in [100, 250, 389]]
+    labels = _other_signatures(groups, clefs, [(70, 110, 20)], staff, bars)
+    assert [(v['stage'], v['key_cancel'], v['fifths']) for v in labels] == [
+        ('opening', [['B', 4]], 0), ('change', [['E', 4]], -1), ('courtesy', [['B', 4]], 0)]
+
+
+def test_require_the_bar_and_the_correct_order():
+    from bench.key_reference import _other_signatures
+
+    staff = [(10, 400, [100, 105, 110, 115, 120])]
+    clefs = [(20, 115, 20, 'G4', 'Maestro')]
+    for group in [[_sign('flat', 122, 'B')], [_sign('flat', 106, 'E')], [_sign('natural', 106, 'D')],
+                  [_sign('sharp', 106, 'F'), _sign('flat', 111, 'B')]]:
+        assert not _other_signatures(group, clefs, [(70, 110, 20)], staff, [(100, 100, 120)])
+
+
+def test_short_opening_without_a_clef_needs_another_printed_staff():
+    from bench.key_reference import _other_signatures
+
+    staff = [(200, 400, [100, 105, 110, 115, 120])]
+    clefs = [(20, 215, 20, 'G4', 'Maestro')]
+    group = [_sign('sharp', 220, None, y=100), _sign('sharp', 226, None, y=107.5)]
+    for bars in ([], [(210, 100, 120)]):
+        assert not _other_signatures(group, clefs, [], staff, bars)
+    bars = [(210, 100, 120), (212, 100, 120)]
+    assert not _other_signatures(group, [], [], staff, bars)
+    label, = _other_signatures(group, clefs, [], staff, bars)
+    assert (label['stage'], label['fifths'], label['clef']) == ('opening', 2, 'G4')
+
+
+def test_a_barline_can_split_the_paths_for_one_staff():
+    from bench.key_reference import _other_signatures
+
+    lines = [100, 105, 110, 115, 120]
+    clefs = [(20, 115, 20, 'G4', 'Maestro')]
+    bar = [(100, 100, 120)]
+    signs = [_sign('flat', 106, 'B', y=110)]
+    rows = [(10, 100, lines), (100, 400, lines)]
+    key, = _other_signatures(signs, clefs, [(230, 105, 20)], rows, bar)
+    assert key['stage'] == 'change'
+    assert not _other_signatures(signs, clefs, [(230, 105, 20)], [(10, 78, lines), rows[1]], bar)
