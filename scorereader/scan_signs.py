@@ -1217,7 +1217,7 @@ def recover(layers: dict, heads: list[dict], bars: dict | None = None,
             graces: list[dict] | None = None, rests: list[dict] | None = None) -> None:
     """Check the printed accidentals before pitch calculation."""
     if graces is not None:
-        scan_graces.recover(layers, heads, graces)
+        scan_graces.recover(layers, heads, graces, bars=bars, rests=rests)
     if layers.get('_handwritten_page'):
         _hand_naturals(layers['bare'], layers['staves'], heads)
     sign_pairs.resolve(layers, heads)

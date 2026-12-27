@@ -284,8 +284,27 @@ def _small_eighths(layers, heads, graces, remove):
         remove.add(id(head))
 
 
-def recover(layers: dict, heads: list[dict], graces: list[dict]) -> None:
+def _rest_tip(grace: dict, heads: list[dict], bars: dict, rests: list[dict], space: float) -> bool:
+    """Check for a quarter rest at the end of a bar before a small note can cross that barline."""
+    if grace.get('pitch_cue') or grace.get('whole_cue') or grace.get('sign') is not None:
+        return False
+    index, x = grace['staff'], grace['cx']
+    edge = min((b for b in bars.get(index, ()) if b > x), default=np.inf)
+    if not 0.8 * space < edge - x < 5.5 * space:
+        return False
+    if any(h['staff'] == index and x < h['cx'] < edge for h in heads):
+        return False
+    # Two voices can put a second rest directly below the first.
+    return any(rest['staff'] == index and rest.get('kind') == 'quarter' and rest.get('prob', 0) >= 0.98
+               and abs(rest['x'] - x) < 0.22 * space and 'top' in rest and 'bottom' in rest
+               and rest['top'] <= grace['cy'] <= rest['bottom'] + 2.6 * space for rest in rests)
+
+
+def recover(layers: dict, heads: list[dict], graces: list[dict], *,
+            bars: dict | None = None, rests: list[dict] | None = None) -> None:
     """Move the small head to the grace notes before the reader calculates the rhythm."""
+    if bars and rests and graces:
+        graces[:] = [g for g in graces if not _rest_tip(g, heads, bars, rests, layers['staves'][g['staff']]['space'])]
     remove = set()
     for note in heads:
         if note.get('sign') not in (-1, 1) or note['hollow']:

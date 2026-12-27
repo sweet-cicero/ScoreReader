@@ -197,3 +197,19 @@ def test_keep_only_one_grace_with_a_crossed_flag():
     assert note['sign'] is None
     assert graces == [grace]
     assert grace['slash'] is True
+
+
+def test_quarter_rest_before_a_barline_does_not_add_a_grace_note():
+    for case in ('center', 'lower rest', 'other staff', 'pitch cue', 'main note', 'weak', 'offset'):
+        staff = dict(rows=[60, 80, 100, 120, 140], space=20)
+        layers = dict(staves=[staff], bare=np.zeros((200, 260), np.uint8))
+        rests = [dict(staff=int(case == 'other staff'), x=113 if case == 'offset' else 100, kind='quarter',
+                      top=49, bottom=113, prob=0.6 if case == 'weak' else 0.998, neural=True)]
+        grace = dict(staff=0, cx=100, cy=141 if case == 'lower rest' else 101, place=0)
+        if case == 'pitch cue':
+            grace['pitch_cue'] = True
+        notes = [dict(staff=0, cx=131 if case == 'main note' else 195, cy=90, x0=183,
+                      x1=207, stems=[], hollow=False, sign=None, tails={}, place=1)]
+        group = [grace]
+        scan_graces.recover(layers, notes, group, bars={0: [30, 160, 230]}, rests=rests)
+        assert group == ([] if case in ('center', 'lower rest') else [grace])
