@@ -366,6 +366,30 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual(lyrics, [lyric])
         self.assertEqual([(m['text'], m['staff'], m['placement']) for m in marks], [(label, 0, 'below')])
 
+    def test_page_turn_after_a_final_rest(self):
+        text = '(Continue with the Prokeimenon on the next page.)'
+        data = dict(Subtype=SimpleNamespace(name='FreeText'), F=4)
+        cue = dict(contents=text, x0=40, x1=280, top=160, bottom=172, data=data)
+        words = byz_repeats.annotations(SimpleNamespace(annots=[cue]))
+        lyrics, marks = byz_repeats.read(words, [dict(y=90)], [dict(row=0)])
+        self.assertEqual(lyrics, [])
+        mark, = marks
+        self.assertEqual((mark['mark'], mark['text'], mark['placement']), ('proceed', text, 'below'))
+        bar = dict(notes=[dict(onset=0, length=2)], rests=[dict(onset=2, length=1)])
+        result, = byz_repeats.attach([[bar]], [dict(staff=0, bar=0)], marks, rest_rows=[0])
+        self.assertEqual((result['staff'], result['bar'], result['onset']), (0, 0, 3))
+
+    def test_page_turn_below_the_last_melody_row(self):
+        text = '(Continue on the next page)'
+        words = [_word(w, 115 + i * 25, 135) for i, w in enumerate(text.split())]
+        lyrics, marks = byz_repeats.read(words, [dict(y=80)], [dict(row=0)])
+        self.assertEqual((lyrics, [m['text'] for m in marks]), ([], [text]))
+        for row in (100, 150):
+            staves = [dict(y=60), dict(y=row)]
+            _, marks = byz_repeats.read(words, staves, [dict(row=0), dict(row=1)])
+            self.assertEqual([m['staff'] for m in marks], [1] if row == 100 else [])
+        self.assertEqual(byz_repeats.read(words[:-1], [dict(y=80)], [dict(row=0)])[1], [])
+
     def test_visible_pdf_annotation(self):
         text = '(Repeat the Refrain after each verse, both on the next page.)'
         word = _word(text, 35, 85)

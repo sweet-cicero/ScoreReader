@@ -171,6 +171,7 @@ _CONTINUE = re.compile(
     r'|(?i:proceed immediately (?:to|with)) [A-Z][\w-]+(?: [A-Z][\w-]+)*[.]?')
 _PAGE_TURN = re.compile(
     r'(\()?continue on (?:the )?next page(?: with (?:verse [1-9]\d*|the (?:kathisma|refrain|chorus)))?\.?(?(1)\))'
+    r'|\(continue with the (?:prokeimenon|kathisma|refrain|chorus) on the next page\.?\)'
     r'|continue on to either page [1-9]\d* \(long version\) or page [1-9]\d* \(short version\)\.?', re.I)
 _REFRAIN_INSTRUCTION = re.compile(
     r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end'

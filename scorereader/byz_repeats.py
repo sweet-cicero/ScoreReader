@@ -167,7 +167,7 @@ def annotation_lines(item) -> list[dict]:
             joined = _annotation_text(line.strip() + ' ' + lines[i + 1].strip())
             if expression.normalize(joined) == 'repeat':
                 command = joined
-        if expression.normalize(command) == 'repeat':
+        if expression.normalize(command) == 'repeat' or expression._PAGE_TURN.fullmatch(command):
             top = item['top'] + i * height
             # A trailing space extends the annotation by about one quarter of the line height.
             spaces = len(line) - len(line.rstrip(' '))
@@ -241,12 +241,12 @@ def _printed_title(text, words):
 
 
 def _instructions(words, rows, events):
-    """Read a complete repeat instruction, including a second line with a title or alternate ending."""
+    """Read page turns and repeat instructions. Include a second line with a title or alternate ending."""
     if not events:
         return
     for word in words:
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
-        if not (key in expression._ENDING_STARTS
+        if not (key == 'continue' or key in expression._ENDING_STARTS
                 or key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd', 'third')
                 or word['text'].lower().startswith(('(on', '(at', '(with', 'and repeat:'))):
             continue
@@ -270,6 +270,16 @@ def _instructions(words, rows, events):
                                  key=lambda w: w['x0'])
             text = expression._quotes(' '.join(w['text'] for w in phrase))
             text = re.sub(r'(?<=[(\[]) | (?=[]):])', '', text)
+            if key == 'continue':
+                if start or not expression._PAGE_TURN.fullmatch(text):
+                    break
+                top, bottom = _bounds(phrase)
+                row = events[-1]['row']
+                if 0 < top - rows[row]['y'] <= 12 * height:
+                    left, right = phrase[0]['x0'], phrase[-1]['x1']
+                    yield dict(mark='proceed', text=text, staff=row, placement='below',
+                               x=(left + right) / 2, y=(top + bottom) / 2, box=[left, top, right, bottom])
+                break
             # The response can end without punctuation immediately before the instruction.
             if text.lower() in ('(repeat)', '(repeat).'):
                 if not start or expression._key(line[start - 1]['text']) != 'now':
@@ -412,7 +422,7 @@ def attach(parts: list, notes: list[dict], repeats: list[dict], *, rest_rows: li
         mark = mark.copy()
         target = mark.pop('_event', None)
         bar, onset = ends[mark['staff']] if target is None else starts[target]
-        if target is None and mark['mark'] == 'repeat' and mark['staff'] in rest_ends:
+        if target is None and mark['mark'] in ('repeat', 'proceed') and mark['staff'] in rest_ends:
             bar, onset = max((bar, onset), rest_ends[mark['staff']])
         direction = dict(mark=mark['mark'], text=mark['text'], placement=mark['placement'], onset=onset, voice=1)
         parts[0][bar].setdefault('markings', []).append(direction)
