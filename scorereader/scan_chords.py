@@ -912,6 +912,38 @@ def _offset_dotted_half(group, space):
         high['paired_attack'] = low['paired_attack'] = low['cx']
 
 
+def _middle_half(bare: np.ndarray, row: list[dict], space: float) -> None:
+    """Find which stem reaches the middle head of three half notes a third apart."""
+    for group in _columns(row, space):
+        if len(group) != 3 or not all(n.get('hollow') and len(n['stems']) == 1 for n in group):
+            continue
+        high, middle, low = sorted(group, key=lambda h: h['cy'])
+        up, down = high['stems'][0], low['stems'][0]
+        if (up['direction'] != 'up' or down['direction'] != 'down' or 'end' not in up or 'end' not in down
+                or high['cy'] - up['end'] < 1.8 * space or down['end'] - low['cy'] < 1.8 * space
+                or any(abs(n['cx'] - middle['cx']) > 0.25 * space
+                       or not 0.82 * space <= abs(n['cy'] - middle['cy']) <= 1.18 * space for n in (high, low))):
+            continue
+
+        def coverage(stem, direction):
+            x, y = round(stem['x']), round(middle['cy'])
+            if not 0.35 * space <= direction * (x - middle['cx']) <= 0.8 * space:
+                return 0
+            # Check the stem and its outer edge. The inner edge can include both curved rims.
+            xs = x + direction * np.arange(round(0.1 * space) + 1)
+            ys = y - direction * np.arange(2, round(space) - 1)
+            if min(xs) < 0 or max(xs) >= bare.shape[1] or min(ys) < 0 or max(ys) >= bare.shape[0]:
+                return 0
+            return (bare[ys[:, None], xs] != 0).mean(axis=0).max()
+
+        top, bottom = coverage(up, 1), coverage(down, -1)
+        if max(top, bottom) < 0.9 or min(top, bottom) > 0.7:
+            continue
+        stem = up if top > bottom else down
+        if stem['direction'] != middle['stems'][0]['direction']:
+            middle.update(stems=[dict(stem, length=abs(stem['end'] - middle['cy']))], tails={stem['direction']: 0})
+
+
 def _open_thirds(holes: np.ndarray, staff: dict, row: list[dict]) -> None:
     """Check two hollow heads that share both detected stems on adjacent staff lines."""
     space = staff['space']
@@ -965,6 +997,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                 _faint_halves(layers['grey'], row, staff['space'], bars.get(i, ()))
                 if layers.get('open_holes') is not None:
                     _open_thirds(layers['open_holes'], staff, row)
+                if layers.get('bare') is not None:
+                    _middle_half(layers['bare'], row, staff['space'])
                 if layers.get('ink') is not None and any(n.get('sign') is not None for n in row):
                     _repeated_thirds(layers['ink'], staff['space'], row, printed=True)
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
@@ -973,6 +1007,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
             size = sum(s.get('system') == staff.get('system') for s in layers['staves'])
             row = [n for n in heads if n['staff'] == i]
             _repeated_thirds(layers['ink'], staff['space'], row)
+            if staff['space'] >= 12 and layers.get('bare') is not None:
+                _middle_half(layers['bare'], row, staff['space'])
             if size == 2 and staff.get('number') == 1:
                 for left, right in pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
                     _halves_above_quarters([h for h in row if left < h['cx'] < right], staff['space'])

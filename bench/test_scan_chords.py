@@ -16,6 +16,24 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_middle_half_note_follows_the_continuous_stem(self):
+        for case in ('up', 'down', 'both', 'neither', 'quarter', 'hand'):
+            with self.subTest(case=case):
+                first = 'up' if case == 'down' else 'down'
+                row = [_head(100, 2, 'up'), _head(100, 0, first), _head(100, -2, 'down')]
+                for note, y in zip(row, (24, 180, 180)):
+                    note['stems'][0].update(end=y, length=abs(y - note['cy']))
+                if case == 'quarter':
+                    row[1]['hollow'] = False
+                bare = np.zeros((200, 220), np.uint8)
+                bare[24:100 if case in ('up', 'both', 'quarter', 'hand') else 80, 111:113] = 1
+                bare[100 if case in ('down', 'both') else 120:180, 88:90] = 1
+                staff = dict(space=20, x0=0, x1=219, rows=[60, 80, 100, 120, 140], number=0, system=0)
+                layers = dict(staves=[staff], bare=bare, grey=255 - bare, ink=bare, _handwritten_page=case == 'hand')
+                scan_chords.recover(layers, row, {0: []})
+                expect = 'up' if case in ('up', 'hand') else 'down' if case == 'down' else first
+                self.assertEqual(row[1]['stems'][0]['direction'], expect)
+
     def test_two_open_heads_on_adjacent_lines(self):
         for case in ('third', 'single', 'different stems', 'filled'):
             with self.subTest(case=case):
