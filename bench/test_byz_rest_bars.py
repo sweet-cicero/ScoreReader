@@ -45,6 +45,22 @@ class ByzantineRestBarTest(unittest.TestCase):
                 self.assertEqual(check_exports(parts, names), {})
                 self.assertEqual(check_split(parts, names), {})
 
+    def test_dotted_gorgon_over_the_last_pair_before_a_rest(self):
+        for code, dot in [('y', 'H'), ('t', 'h')]:
+            with self.subTest(code=code):
+                line = [_glyph('!', 0), _glyph(code, 25, 40, 'EZSpecialI'),
+                        _glyph(dot, 65, 0, 'EZSpecialI'), _glyph('|', 75)]
+                parts, names, notes, rests = _score(line)
+                bar, = parts[0]
+                self.assertEqual([n['length'] for n in bar['notes']],
+                                 [Fraction(1, 2), Fraction(1, 2), Fraction(1, 4), Fraction(3, 4)])
+                self.assertEqual(bar['rests'][0]['onset'], 2)
+                repeat = dict(mark='repeat', text='(Twice)', placement='below', staff=0)
+                mark, = byz_repeats.attach(parts, notes, [repeat], rest_rows=rests)
+                self.assertEqual((mark['bar'], mark['onset']), (0, 3))
+                self.assertEqual(check_exports(parts, names), {})
+                self.assertEqual(check_split(parts, names), {})
+
     def test_rest_before_the_next_row_in_the_same_bar(self):
         parts, names, notes, rows = _score(
             [_glyph('!', 0), _glyph('K', 20, 0), _glyph('|', 25)],

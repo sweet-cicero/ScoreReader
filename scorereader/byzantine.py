@@ -1409,8 +1409,10 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
             elif 'hapli' in times and 'gorgon' not in times and 'parestigmene' not in times and not has_antikenoma:
                 events[last_i]['length'] += Fraction(1)
 
-            if 'heteron_2note' in times and len(emitted_indices) == 2:
-                events[first_i]['length'] = Fraction(1, 4)
+            # On a running elaphron with kentemata, the dotted gorgon divides the last pair.
+            if ('heteron_2note' in times
+                    and (len(emitted_indices) == 2 or len(emitted_indices) == 3 and 'gorgon_first_pair' in times)):
+                events[emitted_indices[-2]]['length'] = Fraction(1, 4)
                 events[last_i]['length'] = Fraction(3, 4)
             if 'flourish_f008' in times:
                 if first_i > 0:
