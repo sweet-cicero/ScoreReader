@@ -56,3 +56,25 @@ def test_single_flat_after_a_double_bar_matches_the_next_system():
     heads[-1]['cy'] = 110
     flat = dict(kind='flat', x=108, wide=4.5, y=110)
     assert not vector._key_changes(staff, [100, 103], heads, [flat], 'G', 0, following=-1)
+
+
+def test_cancel_a_key_at_a_single_or_thick_bar():
+    staff = dict(middle=110, gap=5, x0=0, x1=400)
+    heads = [dict(x0=80, cy=115), dict(x0=144, cy=117.5)]
+    for bars in ([100], [99.8, 100, 100.1]):
+        for following in (1, -2, None):
+            signs = [dict(kind='natural', x=106, wide=4, y=110),
+                     dict(kind='natural', x=112, wide=4, y=102.5),
+                     dict(kind='sharp', x=118, wide=4, y=100)]
+            result = vector._key_changes(staff, bars, heads, signs, 'G', -2, following=following)
+            assert [k for x, k in result] == ([1] if following == 1 else [])
+            assert all(bool(s.get('in_key')) == (following == 1) for s in signs)
+
+
+def test_cancel_only_the_old_flat_that_leaves_the_key():
+    staff = dict(middle=110, gap=5, x0=0, x1=400)
+    heads = [dict(x0=80, cy=115), dict(x0=144, cy=117.5)]
+    for y in (102.5, 110):
+        signs = [dict(kind='natural', x=106, wide=4, y=y), dict(kind='flat', x=112, wide=4, y=110)]
+        result = vector._key_changes(staff, [100], heads, signs, 'G', -2, following=-1)
+        assert result == ([(100, -1)] if y == 102.5 else [])

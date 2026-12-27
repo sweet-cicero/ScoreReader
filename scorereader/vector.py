@@ -2404,12 +2404,17 @@ def _arrow_keys(staves, heads, signs, clefs, keys) -> None:
 
 
 def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, following=None) -> list[tuple[float, int]]:
-    """Find a new signature after a double bar. Keep signs in the next chord separate."""
+    """Check a new signature after a bar. Keep signs in the next chord separate."""
     gap = staff['gap']
     changes = []
-    for left, right in zip(bars, bars[1:]):
-        if not 0.2 * gap <= right - left <= gap:
-            continue
+    for i, right in enumerate(bars):
+        left = bars[i - 1] if i else right
+        double = 0.2 * gap <= right - left <= gap
+        if not double:
+            # A single bar can consist of many thin strokes. Use the last stroke.
+            if opening is not None or following in (None, key) or (i + 1 < len(bars) and bars[i + 1] - right <= gap):
+                continue
+            left = right
         before = any(h['x0'] < left for h in heads)
         if opening is not None:
             if before or right > staff['x0'] + 4 * gap:
@@ -2423,7 +2428,7 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
         sequence = []
         old = (SHARPS if key > 0 else FLATS)[:abs(key)]
         new_key = 0
-        cancelled = 0
+        cancelled = []
         edge = right
         for s in candidates:
             if s['x'] - edge > 1.8 * gap:
@@ -2431,9 +2436,9 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
             place = round((staff['middle'] - s['y']) * 2 / gap)
             name = (MIDDLE[clef] + place) % 7
             if s['kind'] == 'natural':
-                if new_key or cancelled >= len(old) or name != old[cancelled]:
+                if new_key or name not in old or name in cancelled:
                     break
-                cancelled += 1
+                cancelled.append(name)
             else:
                 step = 1 if s['kind'] == 'sharp' else -1
                 order = SHARPS if step == 1 else FLATS
@@ -2442,7 +2447,13 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
                 new_key += step
             edge = s['x']
             sequence.append(s)
-        if not sequence or cancelled not in (0, len(old)) or key == new_key:
+        if not sequence or key == new_key:
+            continue
+        if cancelled and cancelled != list(old):
+            # A move from two flats to one can cancel E alone.
+            if key * new_key <= 0 or cancelled != list(old[abs(new_key):]):
+                continue
+        if not double and (not cancelled or new_key != following or len(sequence) < 2):
             continue
         # A single sign needs the next signature as evidence. Keep a local accidental on its chord.
         if len(sequence) == 1 and (not new_key or new_key != following or first == staff['x1']
