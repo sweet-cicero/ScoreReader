@@ -199,6 +199,19 @@ def _pitch_instruction(text: str) -> bool:
     return bool(_PITCH_INSTRUCTION.fullmatch(text))
 
 
+def page_destination(item: dict) -> dict | None:
+    """Keep the complete destination at the position of its first printed line."""
+    text = item['contents']
+    phrase = ' '.join(text.split())
+    if not _PAGE_TURN.fullmatch(phrase):
+        return None
+    # Include blank lines in the line height.
+    lines = text.splitlines()
+    height = (item['bottom'] - item['top']) / len(lines)
+    top = item['top'] + next(i for i, line in enumerate(lines) if line.strip()) * height
+    return dict(text=phrase, x0=item['x0'], x1=item['x1'], top=top, bottom=top + height, page_turn=True)
+
+
 def printed_instructions(page) -> list[dict]:
     """Read printed score instructions from PDF text annotations."""
     try:
@@ -221,12 +234,8 @@ def printed_instructions(page) -> list[dict]:
                 and left < right and top < bottom):
             continue
         phrase = ' '.join(text.split())
-        if _PAGE_TURN.fullmatch(phrase):
-            # Locate the first printed line. A blank line can separate the two parts of the destination.
-            lines = text.splitlines()
-            height = (bottom - top) / len(lines)
-            top += next(i for i, line in enumerate(lines) if line.strip()) * height
-            words.append(dict(text=phrase, x0=left, x1=right, top=top, bottom=top + height, page_turn=True))
+        if destination := page_destination(item):
+            words.append(destination)
         elif _pitch_instruction(phrase):
             words.append(dict(text=phrase, x0=left, x1=right, top=top, bottom=bottom))
         elif 'and repeat:' in text.lower():

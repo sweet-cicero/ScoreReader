@@ -379,6 +379,26 @@ class ByzantineRepeatTest(unittest.TestCase):
         result, = byz_repeats.attach([[bar]], [dict(staff=0, bar=0)], marks, rest_rows=[0])
         self.assertEqual((result['staff'], result['bar'], result['onset']), (0, 0, 3))
 
+    def test_destination_before_the_next_section(self):
+        text = '(Continue with the following stichoi (verses) \r\rand troparia of the First Canon of the 3rd Ode)'
+        data = dict(Subtype=SimpleNamespace(name='FreeText'), F=4)
+        cue = dict(contents=text, x0=140, x1=405, top=180, bottom=216, data=data)
+        words = byz_repeats.annotations(SimpleNamespace(annots=[cue]))
+        events = [dict(row=i) for i in range(3)]
+        rows = [dict(y=y) for y in (80, 155, 250)]
+        lyrics, marks = byz_repeats.read(words, rows, events)
+        self.assertEqual(lyrics, [])
+        mark, = marks
+        self.assertEqual((mark['mark'], mark['text']), ('proceed', ' '.join(text.split())))
+        self.assertEqual((mark['staff'], mark['placement'], mark['y']), (1, 'below', 186))
+        parts = [[dict(notes=[dict(onset=t, length=2) for t in (0, 2, 4)])]]
+        result, = byz_repeats.attach(parts, [dict(staff=i, bar=0) for i in range(3)], marks)
+        self.assertEqual(result['onset'], 4)
+        self.assertEqual(byz_repeats.read(words, [dict(y=235)], [dict(row=0)])[1], [])
+        cue['contents'] = '(Continue on the next page.)'
+        words = byz_repeats.annotations(SimpleNamespace(annots=[cue]))
+        self.assertEqual(byz_repeats.read(words, rows, events)[1], [])
+
     def test_page_turn_below_the_last_melody_row(self):
         text = '(Continue on the next page)'
         words = [_word(w, 115 + i * 25, 135) for i, w in enumerate(text.split())]

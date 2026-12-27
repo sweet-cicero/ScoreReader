@@ -156,6 +156,8 @@ def text_annotations(page) -> list[dict]:
 
 def annotation_lines(item) -> list[dict]:
     """Keep the printed lines of a repeat separate from the verse text."""
+    if destination := expression.page_destination(item):
+        return [destination]
     words = []
     text = item['contents']
     # A verse and a repeat can share a FreeText annotation. Empty lines affect the printed position.
@@ -271,11 +273,15 @@ def _instructions(words, rows, events):
             text = expression._quotes(' '.join(w['text'] for w in phrase))
             text = re.sub(r'(?<=[(\[]) | (?=[]):])', '', text)
             if key == 'continue':
-                if start or not expression._PAGE_TURN.fullmatch(text):
+                destination = expression._PAGE_TURN.fullmatch(text)
+                if start or not destination:
                     break
                 top, bottom = _bounds(phrase)
                 row = events[-1]['row']
-                if 0 < top - rows[row]['y'] <= 12 * height:
+                if destination['section']:
+                    # The next section can start on the same page.
+                    row = next((e['row'] for e in reversed(events) if rows[e['row']]['y'] < top), None)
+                if row is not None and 0 < top - rows[row]['y'] <= 12 * height:
                     left, right = phrase[0]['x0'], phrase[-1]['x1']
                     yield dict(mark='proceed', text=text, staff=row, placement='below',
                                x=(left + right) / 2, y=(top + bottom) / 2, box=[left, top, right, bottom])
