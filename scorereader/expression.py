@@ -168,6 +168,9 @@ _RUBRIC = re.compile(
 _CONTINUE = re.compile(
     r'(?i:(\()?continue (?:to|with) (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)(?: etc)?[.]?(?(1)\)))'
     r'|(?i:proceed immediately (?:to|with)) [A-Z][\w-]+(?: [A-Z][\w-]+)*[.]?')
+_PAGE_TURN = re.compile(
+    r'(\()?continue on (?:the )?next page(?: with (?:verse [1-9]\d*|the (?:kathisma|refrain|chorus)))?\.?(?(1)\))'
+    r'|continue on to either page [1-9]\d* \(long version\) or page [1-9]\d* \(short version\)\.?', re.I)
 _REFRAIN_INSTRUCTION = re.compile(
     r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end'
     r'|s[ui]ng (?:after each (?:psalm )?verse|before and after the (?:gospel reading|reading of the gospel))'
@@ -214,7 +217,7 @@ def printed_instructions(page) -> list[dict]:
                 and left < right and top < bottom):
             continue
         phrase = ' '.join(text.split())
-        if _pitch_instruction(phrase):
+        if _pitch_instruction(phrase) or _PAGE_TURN.fullmatch(phrase):
             words.append(dict(text=phrase, x0=left, x1=right, top=top, bottom=bottom))
         elif 'and repeat:' in text.lower():
             from .byz_repeats import annotation_lines
@@ -239,7 +242,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'tempo'
     if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
         return 'pitch-cue'
-    if direction and text.lower() == 'keep going':
+    if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)):
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
@@ -930,6 +933,39 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _page_turn(rows, index, staves):
+    """Keep a one-line or two-line destination below the final staff."""
+    row = rows[index]
+    if not row or row[0]['text'].lower().lstrip('(').partition(' ')[0] != 'continue':
+        return None
+    staff = staves[-1]
+    lines = staff.get('lines') or staff['rows']
+    space = (lines[4] - lines[0]) / 4
+    top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
+    y = (top + bottom) / 2
+    if not 2 * space < y - lines[4] <= 32 * space:
+        return None
+    left, right = row[0]['x0'], row[-1]['x1']
+    x = (left + right) / 2
+    if right < staff['x0'] or left > staff['x1']:
+        return None
+    text = ' '.join(w['text'] for w in row)
+    if not _PAGE_TURN.fullmatch(text):
+        if index + 1 == len(rows) or not rows[index + 1]:
+            return None
+        tail = sorted(rows[index + 1], key=lambda w: w['x0'])
+        if (tail[0]['bottom'] - bottom > 1.8 * (bottom - top)
+                or tail[0]['x0'] > right or tail[-1]['x1'] < left):
+            return None
+        text += ' ' + ' '.join(w['text'] for w in tail)
+        if not _PAGE_TURN.fullmatch(text):
+            return None
+        left, right = min(left, tail[0]['x0']), max(right, tail[-1]['x1'])
+        bottom = max(w['bottom'] for w in tail)
+    return dict(mark='proceed', text=text, x=x, y=y, box=[left, top, right, bottom], page_turn=True,
+                staff=len(staves) - 1, target_x=staff['x1'])
+
+
 def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> dict | None:
     """Place a return instruction under the preceding system. Preserve the printed quotation marks."""
     row = rows[index]
@@ -1272,7 +1308,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
-        if section := _section_return(rows, row_num, staves):
+        if section := _page_turn(rows, row_num, staves) or _section_return(rows, row_num, staves):
             marks.append(section)
             continue
         if row and (condition := _pass_condition(row, staves)):
