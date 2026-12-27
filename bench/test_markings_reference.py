@@ -229,6 +229,14 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page([first, dict(last, font='Small')])['marks'], [])
         self.assertEqual(_page([first])['marks'], [])
 
+    def test_complete_return_and_destination(self):
+        for text in ('Repeat the first Idiomelon on page 6, then continue with the following.',
+                     'Repeat the previous Sticheron, and then continue with the following:',
+                     'Now repeat Prosomia 4, and then continue with the "Next part"'):
+            cue, = _page([_run('Times-Italic', text, x=27, y=73, size=11)])['marks']
+            self.assertEqual((cue['mark'], cue['text']), ('repeat', text))
+        self.assertEqual(_page([_run('Times', 'Repeat the first hymn on page 1, then continue with')])['marks'], [])
+
     def test_ending_with_a_pass_number(self):
         label = '(For the ending-third time)'
         cue, = _page([_run('Times-Italic', label, x=50, y=80, size=10)])['marks']

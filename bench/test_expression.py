@@ -800,6 +800,24 @@ class ExpressionTest(unittest.TestCase):
             low = [dict(w, top=156, bottom=170) for w in words]
             self.assertEqual(expression.vector(low, [staff]), [])
 
+    def test_repeat_then_continue_after_the_previous_staff(self):
+        staves = [_STAVES[0], dict(_STAVES[0], lines=[320, 330, 340, 350, 360])]
+        for text in ('Repeat the first Idiomelon on page 6, then continue with the following.',
+                     'Repeat the previous Sticheron, and then continue with the Glory/Both now.',
+                     'Now repeat Prosomia 4, and then continue with the "Next part"'):
+            words = [_word(t, 100 + 23 * j, 261) for j, t in enumerate(text.split())]
+            cue, = expression.vector(words, staves)
+            self.assertEqual((cue['mark'], cue['text']), ('repeat', text))
+            self.assertEqual((cue['staff'], cue['target_x']), (0, 500))
+            self.assertTrue(cue['after_note'])
+            self.assertEqual(expression.normalize(text, direction=True), 'repeat')
+            self.assertEqual(expression.without_markings(words, [cue]), [])
+            self.assertFalse(expression.vector(words, staves[1:]))
+            short, = expression.vector(words, [dict(staves[0], x1=166)])
+            self.assertEqual(short['target_x'], 166)
+            self.assertFalse(expression.vector(words, [dict(staves[0], x1=86)]))
+        self.assertIsNone(expression.normalize('Repeat the previous hymn, and then continue with the', direction=True))
+
     def test_pass_number_after_the_ending_title(self):
         for number in ['first', 'second', 'third']:
             words = [_word(t, 134 + 33 * i, width=30) for i, t in

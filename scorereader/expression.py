@@ -128,6 +128,10 @@ def ending_label(text: str) -> bool:
 
 
 _QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
+_REPEAT_AND_CONTINUE = re.compile(
+    r'(?:now )?repeat (?:the (?:first|second|third|previous|preceding) (?:idiomelon|sticheron|troparion|hymn)'
+    r'(?: on page [1-9]\d*)?|(?:prosomion|prosomia|stichera) [1-9]\d*), (?:and )?then continue with '
+    rf'(?:the )?(?:(?:following|glory(?:/both now)?)[.:]|{_QUOTED_CUE}\.?)', re.I)
 _SUNG_SEQUENCE = re.compile(
     rf'sing twice, then {_QUOTED_CUE},? and (?:repeat again|sing a third time); then {_QUOTED_CUE}'
     rf'(?:, and continue with {_QUOTED_CUE})?', re.I)
@@ -273,7 +277,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
-                      or _PASS_CONDITION.fullmatch(text) or _NAMED_SECTION.fullmatch(text) or _SUNG_SEQUENCE.fullmatch(text)
+                      or _PASS_CONDITION.fullmatch(text) or _NAMED_SECTION.fullmatch(text)
+                      or _SUNG_SEQUENCE.fullmatch(text) or _REPEAT_AND_CONTINUE.fullmatch(text)
                       or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
@@ -1043,7 +1048,7 @@ def _sung_sequence(rows, index, staves):
 def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> dict | None:
     """Place a return instruction under the preceding system. Preserve the printed quotation marks."""
     row = rows[index]
-    if not row or _key(row[0]['text']) != 'repeat':
+    if not row or _key(row[0]['text']) not in ('repeat', 'now'):
         return None
     line = ' '.join(w['text'] for w in row)
     text = line
@@ -1051,7 +1056,8 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
     bottom = first['bottom']
     box = [first['x0'], first['top'], row[-1]['x1'], bottom]
     bare = _RETURN_TITLE.fullmatch(line)
-    if not bare and not _NAMED_SECTION.fullmatch(line):
+    route = _REPEAT_AND_CONTINUE.fullmatch(line)
+    if not bare and not route and not _NAMED_SECTION.fullmatch(line):
         if index + 1 == len(rows) or not rows[index + 1]:
             return None
         tail = sorted(rows[index + 1], key=lambda w: w['x0'])
@@ -1066,7 +1072,10 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
             continue
         lines = staff['lines']
         gap = (lines[4] - lines[0]) / 4
-        if not (3 * gap < y - lines[4] <= 12 * gap and staff['x0'] <= x <= staff['x1']):
+        # A long destination can extend past the last barline of a short system.
+        limit = 14 if route else 12
+        anchor = first['x0'] if route else x
+        if not (3 * gap < y - lines[4] <= limit * gap and staff['x0'] <= anchor <= staff['x1']):
             continue
         if bare and (i != len(staves) - 1 or first['x0'] > staff['x0'] + 5 * gap or y - lines[4] < 8 * gap):
             return None
