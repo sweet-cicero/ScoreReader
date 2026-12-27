@@ -133,6 +133,7 @@ _REPEAT_AND_CONTINUE = re.compile(
     r'(?:now )?repeat (?:the (?:first|second|third|previous|preceding) (?:idiomelon|sticheron|troparion|hymn)'
     r'(?: on page [1-9]\d*)?|(?:prosomion|prosomia|stichera) [1-9]\d*), (?:and )?then continue with '
     rf'(?:the )?(?:(?:following|glory(?:/both now)?)[.:]|{_QUOTED_CUE}\.?)', re.I)
+_VERSE_DESTINATION = re.compile(rf'\(then continue with {_QUOTED_CUE}\)?', re.I)
 _SUNG_SEQUENCE = re.compile(
     rf'sing twice, then {_QUOTED_CUE},? and (?:repeat again|sing a third time); then {_QUOTED_CUE}'
     rf'(?:, and continue with {_QUOTED_CUE})?', re.I)
@@ -274,7 +275,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'tempo'
     if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
         return 'pitch-cue'
-    if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)):
+    if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text) or _VERSE_DESTINATION.fullmatch(text)):
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
@@ -974,13 +975,31 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
 def _page_turn(rows, index, staves):
     """Keep a one-line or two-line destination below the final staff."""
     row = rows[index]
-    if not row or row[0]['text'].lower().lstrip('(').partition(' ')[0] != 'continue':
+    if not row:
+        return None
+    start = row[0]['text'].lower().lstrip('(').partition(' ')[0]
+    if start not in ('continue', 'then'):
         return None
     staff = staves[-1]
     lines = staff.get('lines') or staff['rows']
     space = (lines[4] - lines[0]) / 4
     top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
     y = (top + bottom) / 2
+    # The verse block can extend below the final staff. Keep the closing instruction at the release.
+    if start == 'then':
+        text = ' '.join(w['text'] for w in row)
+        prior = rows[index - 1] if index else []
+        if (len(prior) < 2 or prior[0]['text'].lower() not in ('v.', 'verse')
+                or not re.fullmatch(r'[1-9]\d*[:.]', prior[1]['text'])
+                or not 0 < bottom - prior[0]['bottom'] < 2 * (bottom - top)
+                or not 2 * space < y - lines[4] <= 44 * space
+                or not _VERSE_DESTINATION.fullmatch(text)):
+            return None
+        left, right = row[0]['x0'], row[-1]['x1']
+        if staff['x0'] <= left < right <= staff['x1']:
+            return dict(mark='proceed', text=text, x=(left + right) / 2, y=y, box=[left, top, right, bottom],
+                        staff=len(staves) - 1, target_x=staff['x1'], page_turn=True, after_note=True)
+        return None
     if not 2 * space < y - lines[4] <= 32 * space:
         return None
     left, right = row[0]['x0'], row[-1]['x1']

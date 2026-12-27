@@ -111,7 +111,8 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
         limit = 18 if repeat or ('staff' in symbol and symbol.get('text')) else 12
         # A page turn can appear in the footer, well below the last line of lyrics.
         if symbol.get('page_turn') and symbol['mark'] == 'proceed' and i == len(staves) - 1 and side == 'below':
-            limit = 34
+            # Numbered verses can put the next title farther below the staff.
+            limit = 46 if symbol.get('after_note') else 34
         # A repeat instruction between prose verses can be far from its assigned staff.
         if distance <= limit or opening or (repeat and symbol.get('section_repeat')):
             choices.append((distance, i, side, space))

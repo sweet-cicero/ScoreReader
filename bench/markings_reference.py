@@ -675,6 +675,7 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
                 break
         return
     if (re.fullmatch(r'\(?continue (?:to|with) ["“][^"”]+["”](?: etc)?\.?\)?', cue)
+            or re.fullmatch(r'\(then continue with (?:"[^"]+"|“[^”]+”)\)?', cue)
             or re.fullmatch(r'proceed to (?:"[^"]+"|“[^”]+”) in tone [1-8]\.?', cue)
             or re.fullmatch(r'(?i:proceed immediately (?:to|with))(?: [A-Z][\w-]+)+\.?', text.strip())
             or re.fullmatch(r'sing (?:the )?(?:alleluia|chorus|refrain) only at (?:the )?(?:very )?end\.?', cue)):

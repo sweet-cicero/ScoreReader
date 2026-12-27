@@ -229,6 +229,12 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(_page([first, dict(last, font='Small')])['marks'], [])
         self.assertEqual(_page([first])['marks'], [])
 
+    def test_quoted_title_after_the_verses(self):
+        text = '(Then continue with "Next hymn . . . ."'
+        cue, = _page([_run('Times-Italic', text, size=10)])['marks']
+        self.assertEqual((cue['mark'], cue['text']), ('proceed', text))
+        self.assertEqual(_page([_run('Times-Italic', text[:-1], size=10)])['marks'], [])
+
     def test_singer_on_the_last_pass(self):
         heading = _run('Helvetica-Oblique', 'THIRD TIME (Clergy):', x=20, size=11)
         lyric = _run('Helvetica', ' Some words', x=124, size=11)

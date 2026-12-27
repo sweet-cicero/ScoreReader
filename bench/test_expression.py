@@ -800,6 +800,21 @@ class ExpressionTest(unittest.TestCase):
             low = [dict(w, top=156, bottom=170) for w in words]
             self.assertEqual(expression.vector(low, [staff]), [])
 
+    def test_destination_at_the_end_of_numbered_verses(self):
+        verse = [_word(t, 39 + 29 * j, 502) for j, t in enumerate(['V.', '4:', 'Words'])]
+        # A page can close the quoted title without closing the parenthesis.
+        for text in ['(Then continue with "Next hymn . . . ."', '(Then continue with “Next hymn ...”)']:
+            line = [_word(t, 74 + 30 * j, 519) for j, t in enumerate(text.split())]
+            cue, = expression.vector(verse + line, _STAVES)
+            self.assertEqual(dynamics._staff(_STAVES, cue), (0, 'below', 10))
+            self.assertIsNone(dynamics._staff(_STAVES, dict(cue, y=600)))
+            self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
+            self.assertEqual(expression.normalize(text, direction=True), 'proceed')
+            self.assertEqual(expression.without_markings(verse + line, [cue]), verse)
+            self.assertFalse(expression.vector(line, _STAVES))
+            self.assertFalse(expression.vector(verse + line[:-1], _STAVES))
+        self.assertIsNone(expression.normalize('(Then continue with "Start', direction=True))
+
     def test_singer_for_a_third_pass_after_a_repeat_bar(self):
         staff = dict(_STAVES[0], repeat_edges=[(495, 'repeat_backward')])
         count = _word('(TWICE)', 428, 165, 60)
