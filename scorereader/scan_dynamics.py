@@ -1639,7 +1639,7 @@ def _leading_tip(ink: np.ndarray, x: float, y: float, space: float) -> dict | No
 
 
 def without_level_letters(heads: list[dict], marks: list[dict]) -> list[dict]:
-    """Exclude a short stem and filled head if both fit inside a printed dynamic such as sfz."""
+    """Exclude a filled head inside a printed dynamic if the stem belongs to the letter or an adjacent note."""
     boxes = [m['level_box'] for m in marks if 'level_box' in m]
     if not boxes:
         return heads
@@ -1648,9 +1648,29 @@ def without_level_letters(heads: list[dict], marks: list[dict]) -> list[dict]:
         if abs(head['place']) < 6 or head['hollow'] or len(head['stems']) != 1:
             return False
         stem = head['stems'][0]
-        return any(left <= head['x0'] and head['x1'] <= right and top <= head['y0'] and head['y1'] <= bottom
-                   and left <= stem['x'] <= right and top <= stem['end'] <= bottom
-                   for left, top, right, bottom in boxes)
+        for left, top, right, bottom in boxes:
+            if not (left <= head['x0'] and head['x1'] <= right and top <= head['y0'] and head['y1'] <= bottom
+                    and left <= stem['x'] <= right):
+                continue
+            if top <= stem['end'] <= bottom:
+                return True
+            # A letter just beyond a stem can look like another note that uses the same stem in reverse.
+            if stem.get('direction') and shared_stem(head, stem):
+                return True
+        return False
+
+    def shared_stem(head, stem):
+        margin = (head['y1'] - head['y0'] + 1) / 2
+        for other in heads:
+            if (other['staff'] != head['staff'] or abs(other['place']) > 4
+                    or not other['x0'] <= stem['x'] <= other['x1']
+                    or not other['y0'] <= stem['end'] <= other['y1']):
+                continue
+            for own in other['stems']:
+                if (own['direction'] != stem['direction'] and head['x0'] <= own['x'] <= head['x1']
+                        and head['y0'] - margin <= own['end'] <= head['y1'] + margin):
+                    return True
+        return False
 
     return [head for head in heads if not is_letter(head)]
 

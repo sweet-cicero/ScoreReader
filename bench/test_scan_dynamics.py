@@ -472,6 +472,21 @@ def test_ignore_a_notehead_and_stem_inside_a_printed_level() -> None:
     assert without_level_letters([head], [dict(mark='sfz', x=88, y=58)]) == [head]
 
 
+def test_letter_below_the_stem_of_a_printed_note() -> None:
+    from scorereader.scan_dynamics import without_level_letters
+
+    mark = dict(mark='sfz', x=86, y=182, level_box=(49, 157, 123, 207))
+    down = dict(x=95, end=151, direction='down')
+    note = dict(x0=95, x1=117, y0=76, y1=94, staff=0, place=1, hollow=False, stems=[down])
+    letter = dict(x0=88, x1=100, y0=157, y1=168, staff=0, place=-7, hollow=False,
+                  stems=[dict(x=98, end=80, direction='up')])
+    assert without_level_letters([note, letter], [mark]) == [note]
+    for other in (dict(note, staff=1), dict(note, stems=[dict(down, end=122)]),
+                  dict(note, stems=[dict(down, direction='up')]), dict(note, stems=[dict(down, x=108)]),
+                  dict(note, y1=79), dict(note, x0=101)):
+        assert without_level_letters([other, letter], [mark]) == [other, letter]
+
+
 def test_bold_forte_pair_does_not_add_a_half_note() -> None:
     from scorereader.symbols import without_f_marks
 
