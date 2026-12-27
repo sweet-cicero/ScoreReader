@@ -912,6 +912,36 @@ def _offset_dotted_half(group, space):
         high['paired_attack'] = low['paired_attack'] = low['cx']
 
 
+def _ledger_stem(bare: np.ndarray, strokes: list[dict], row: list[dict], space: float) -> None:
+    """Check for a separate up stem above a pair of half notes on a ledger line."""
+    for group in _columns(row, space):
+        if (len(group) != 2 or not all(n.get('hollow') and n.get('hole', 0) > 0.12
+                                       and len(n['stems']) == 1 and n['stems'][0]['direction'] == 'down'
+                                       for n in group)):
+            continue
+        high, low = sorted(group, key=lambda h: h['cy'])
+        if (high['place'] < 5.5 or abs(high['cx'] - low['cx']) > 0.24 * space
+                or not 0.82 * space <= low['cy'] - high['cy'] <= 1.18 * space):
+            continue
+        down = low['stems'][0]
+        if ('end' not in down or down['end'] - low['cy'] < 1.8 * space
+                or abs(down['x'] - high['stems'][0]['x']) > 0.18 * space):
+            continue
+        up = [s for s in strokes if 0.4 * space < s['x'] - high['cx'] < 0.8 * space
+              and 1.9 * space < high['cy'] - s['y0'] < 4.5 * space
+              and abs(s['y1'] - high['cy']) < 0.42 * space]
+        if len(up) != 1:
+            continue
+        # A continuous down stem through the gap can join both notes in the same voice.
+        x = round(down['x'])
+        band = bare[round(high['cy']):round(low['cy']), max(0, x-2):x+3]
+        if not band.size or (band != 0).mean(axis=0).max() >= 0.86:
+            continue
+        stem = dict(x=up[0]['x'], end=up[0]['y0'], length=high['cy'] - up[0]['y0'],
+                    direction='up', beam_only=False, marks=[])
+        high.update(stems=[stem], tails={'up': 0})
+
+
 def _middle_half(bare: np.ndarray, row: list[dict], space: float) -> None:
     """Find which stem reaches the middle head of three half notes a third apart."""
     for group in _columns(row, space):
@@ -999,6 +1029,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
                     _open_thirds(layers['open_holes'], staff, row)
                 if layers.get('bare') is not None:
                     _middle_half(layers['bare'], row, staff['space'])
+                    if layers.get('strokes'):
+                        _ledger_stem(layers['bare'], layers['strokes'], row, staff['space'])
                 if layers.get('ink') is not None and any(n.get('sign') is not None for n in row):
                     _repeated_thirds(layers['ink'], staff['space'], row, printed=True)
     if layers.get('_handwritten_page') and layers.get('ink') is not None:

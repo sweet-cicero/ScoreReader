@@ -16,6 +16,27 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_two_ledger_heads_with_an_independent_stem(self):
+        for case in ('separate', 'no stem', 'too short', 'too far', 'same chord'):
+            with self.subTest(case=case):
+                row = [_head(100, 7, 'down'), _head(100, 5, 'down')]
+                for head in row:
+                    head.update(hole=0.3, cy=head['cy'] + 100)
+                    head['stems'][0]['end'] = 245
+                staff = dict(space=20, rows=[160, 180, 200, 220, 240], number=1, system=0)
+                stroke = dict(x=111 if case != 'too far' else 125,
+                              y0=112 if case == 'too short' else 76, y1=136)
+                bare = np.zeros((300, 200), np.uint8)
+                bare[75:136, 110:113] = 1
+                bare[150:246, 88:91] = 1
+                if case == 'same chord':
+                    bare[130:150, 88:91] = 1
+                layers = dict(staves=[staff], grey=255 - bare, bare=bare,
+                              strokes=[] if case == 'no stem' else [stroke])
+                scan_chords.recover(layers, row, {0: []})
+                self.assertEqual(row[0]['stems'][0]['direction'], 'up' if case == 'separate' else 'down')
+                self.assertEqual(row[1]['stems'][0]['direction'], 'down')
+
     def test_middle_half_note_follows_the_continuous_stem(self):
         for case in ('up', 'down', 'both', 'neither', 'quarter', 'hand'):
             with self.subTest(case=case):
