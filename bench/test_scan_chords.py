@@ -16,6 +16,30 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_two_open_heads_on_adjacent_lines(self):
+        for case in ('third', 'single', 'different stems', 'filled'):
+            with self.subTest(case=case):
+                holes = np.zeros((200, 240), np.uint8)
+                for y in ([120] if case == 'single' else [100, 120]):
+                    holes[y-6:y-1, 102:109] = 1
+                    holes[y+2:y+7, 92:99] = 1
+                row = [_head(100, -1, 'up'), _head(100, -2, 'up')]
+                for note in row:
+                    note['stems'].append(dict(direction='down', x=89))
+                    note.update(y0=note['cy'] - 10, y1=note['cy'] + 10)
+                if case == 'different stems':
+                    row[0]['stems'][0]['x'] += 10
+                if case == 'filled':
+                    row[1]['hollow'] = False
+                staff = dict(space=20, rows=[60, 80, 100, 120, 140], number=0, system=0)
+                layers = dict(staves=[staff], grey=255 - holes, open_holes=holes)
+                scan_chords.recover(layers, row, {0: []})
+                if case == 'third':
+                    self.assertEqual([n['place'] for n in row], [0, -2])
+                    self.assertEqual([[s['direction'] for s in n['stems']] for n in row], [['up'], ['down']])
+                else:
+                    self.assertEqual([n['place'] for n in row], [-1, -2])
+
     def test_paired_dots_after_the_last_half_notes_with_two_stems(self):
         for case in ('both', 'one dot', 'quarter', 'offset', 'another note'):
             with self.subTest(case=case):

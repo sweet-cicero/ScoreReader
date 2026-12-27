@@ -912,6 +912,49 @@ def _offset_dotted_half(group, space):
         high['paired_attack'] = low['paired_attack'] = low['cx']
 
 
+def _open_thirds(holes: np.ndarray, staff: dict, row: list[dict]) -> None:
+    """Check two hollow heads that share both detected stems on adjacent staff lines."""
+    space = staff['space']
+    for group in _columns(row, space):
+        if len(group) != 2 or not all(n['hollow'] and len(n['stems']) == 2 for n in group):
+            continue
+        upper, lower = sorted(group, key=lambda h: h['cy'])
+        if (abs(upper['cx'] - lower['cx']) > 0.2 * space
+                or not 0.35 * space < lower['cy'] - upper['cy'] < 0.65 * space):
+            continue
+        stems = [{s['direction']: s for s in note['stems']} for note in (upper, lower)]
+        if (not all(set(pair) == {'up', 'down'} for pair in stems)
+                or any(abs(stems[0][d]['x'] - stems[1][d]['x']) > 0.2 * space for d in ('up', 'down'))):
+            continue
+        # A staff line divides the white opening into an upper right and a lower left section.
+        line = round(upper['place'])
+        line += line % 2
+        if not -2 <= line <= 4:
+            continue
+        ys = staff['rows'][2 - line // 2:4 - line // 2]
+        x = (upper['cx'] + lower['cx']) / 2
+        if not all(abs(note['cy'] - y) <= 0.6 * space for note, y in zip((upper, lower), ys)):
+            continue
+        left = max(0, round(x - 0.6 * space))
+        top = max(0, round(ys[0] - 0.45 * space))
+        patch = holes[top:round(ys[1] + 0.45 * space), left:round(x + 0.6 * space)]
+        if not patch.size:
+            continue
+        _, _, stats, centers = cv2.connectedComponentsWithStats(patch)
+        points = [(a + left, b + top) for (a, b), stat in zip(centers[1:], stats[1:])
+                  if 0.035 * space ** 2 <= stat[-1] <= 0.18 * space ** 2]
+        if len(points) != 4 or not all(any(0.07 * space < sign * (a - x) < 0.4 * space
+                                         and 0.07 * space < sign * (y - b) < 0.35 * space for a, b in points)
+                                        for y in ys for sign in (1, -1)):
+            continue
+        for i, (note, y, direction) in enumerate(zip((upper, lower), ys, ('up', 'down'))):
+            dy = round(y - note['cy'])
+            stem = stems[i][direction]
+            if 'end' in stem:
+                stem = dict(stem, length=abs(stem['end'] - y))
+            note.update(cy=y, place=line - 2 * i, y0=note['y0'] + dy, y1=note['y1'] + dy, stems=[stem])
+
+
 def recover(layers: dict, heads: list[dict], bars: dict) -> None:
     """Recover whole notes and correct chords before the reader groups notes by onset."""
     _paired_breves(layers, heads, bars)
@@ -920,6 +963,8 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
             if staff['space'] >= 12:
                 row = [n for n in heads if n['staff'] == i]
                 _faint_halves(layers['grey'], row, staff['space'], bars.get(i, ()))
+                if layers.get('open_holes') is not None:
+                    _open_thirds(layers['open_holes'], staff, row)
                 if layers.get('ink') is not None and any(n.get('sign') is not None for n in row):
                     _repeated_thirds(layers['ink'], staff['space'], row, printed=True)
     if layers.get('_handwritten_page') and layers.get('ink') is not None:
