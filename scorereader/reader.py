@@ -828,6 +828,18 @@ def _head_agreement(detections: list[dict], heads: list[dict], space: float, rep
     return (missing + uncertain) / count <= 0.06, missing / count >= 0.35
 
 
+def _distinct_filled_heads(one: dict, other: dict, space: float) -> bool:
+    """Keep two filled heads separate if each has a stem and its own row of ink."""
+    if (one.get('hollow') or other.get('hollow') or abs(one['cx'] - other['cx']) > 0.3 * space
+            or len(one.get('stems', ())) != 1 or len(other.get('stems', ())) != 1
+            or one['stems'][0]['direction'] == other['stems'][0]['direction']):
+        return False
+    upper, lower = sorted((one, other), key=lambda h: h['cy'])
+    return (0.8 * space <= lower['cy'] - upper['cy'] <= 1.3 * space
+            and upper['y1'] - lower['y0'] < 0.12 * space
+            and all(0.72 * space <= h['y1'] - h['y0'] + 1 <= 1.4 * space for h in (one, other)))
+
+
 def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before: int | None = None,
               clefs_before: list[str] | None = None, key_hymn: int | None = None, ties_before: list | None = None,
               layers: dict | None = None, meter_before: tuple | None = None) -> dict:
@@ -6040,6 +6052,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                                 crisp_engraved_page
                                 or not h_dirs_dp
                                 or not {s['direction'] for s in (o.get('stems') or ())}
+                                or (float(nn_probs['kind'][oi_c][0]) >= 0.85
+                                    and float(pk[0]) >= 0.85
+                                    and _distinct_filled_heads(head, o, sp_dp))
                                 or not h_dirs_dp.isdisjoint({s['direction'] for s in (o.get('stems') or ())})
                                 or (
                                     _printed_photocopy_page and head.get('hollow') and o.get('hollow')
