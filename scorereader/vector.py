@@ -2424,7 +2424,8 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
         double = 0.2 * gap <= right - left <= gap
         if not double:
             # A single bar can consist of many thin strokes. Use the last stroke.
-            if opening is not None or following in (None, key) or (i + 1 < len(bars) and bars[i + 1] - right <= gap):
+            if opening is not None or (i + 1 < len(bars) and (
+                    following in (None, key) or bars[i + 1] - right <= gap)):
                 continue
             left = right
         before = any(h['x0'] < left for h in heads)
@@ -2434,9 +2435,12 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
         elif not before:
             continue
         first = min((h['x0'] for h in heads if h['x0'] > right), default=staff['x1'])
+        if first == staff['x1'] and i + 1 < len(bars) and bars[i + 1] - right < 0.2 * gap:
+            continue
+        last_bar = opening is None and i + 1 == len(bars) and first == staff['x1']
         candidates = sorted((s for s in signs if s['kind'] in ('natural', 'sharp', 'flat')
                              and not s.get('parentheses') and right < s['x']
-                             and (s['x'] <= first - 2 * gap or
+                             and ((last_bar and s['x'] + s['wide'] <= first) or s['x'] <= first - 2 * gap or
                                   (double and abs(key) == 1 and s['kind'] == 'natural'
                                    and s['x'] + s['wide'] <= first - 0.5 * gap))
                              and abs(s['y'] - staff['middle']) <= 2.6 * gap), key=lambda s: s['x'])
@@ -2468,6 +2472,17 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
             # A move from two flats to one can cancel E alone.
             if key * new_key <= 0 or cancelled != list(old[abs(new_key):]):
                 continue
+        if last_bar and first - (sequence[-1]['x'] + sequence[-1]['wide']) <= 4 * gap:
+            # A time signature can follow the preview. The current measure keeps its key.
+            if len(sequence) != len(candidates) or following not in (None, new_key):
+                continue
+            preview = dict(key=new_key)
+            if cancelled:
+                preview['key_cancel'] = _printed_naturals(staff, clef, sequence)
+            staff['courtesy_key'] = preview
+            for s in sequence:
+                s['in_key'] = True
+            continue
         if not double and (not cancelled or new_key != following or len(sequence) < 2):
             continue
         if len(sequence) == 1:
@@ -2480,7 +2495,7 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
             continue
         for s in sequence:
             s['in_key'] = True
-        if cancelled and first < staff['x1']:
+        if cancelled:
             staff.setdefault('key_cancellations', {})[right] = _printed_naturals(staff, clef, sequence)
         key = new_key
         changes.append((right, key))
@@ -4438,6 +4453,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
                                                        if row and row[0][0]['x'] > edge), None)
                 if target is not None and target < len(built_slot):
                     built_slot[target]['key_cancel'] = points
+            if built_slot and staff.get('courtesy_key'):
+                built_slot[-1]['courtesy_key'] = staff['courtesy_key']
             vector_repeats.attach(built_slot, repeats[index], staff.get('short_styles'))
             slot_bars[dst_slot] = built_slot
             staff_bars[index] = built_slot
@@ -4447,6 +4464,8 @@ def _read(staves, signs, level, upright, shapes, words, title,
             if width == 1:
                 for number, bar in enumerate(ison):
                     ison_bars.append({'notes': bar, 'clef': clef, 'key': measure_keys[number], 'system': sys_id})
+                    if built_slot[number].get('courtesy_key'):
+                        ison_bars[-1]['courtesy_key'] = dict(built_slot[number]['courtesy_key'])
                     if built_slot[number].get('key_cancel'):
                         ison_bars[-1]['key_cancel'] = list(built_slot[number]['key_cancel'])
                     if staff.get('key_accidentals'):
@@ -4532,7 +4551,11 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     })
             if has_ison:
                 if bi < len(ison_bars):
-                    parts[width].append(ison_bars[bi])
+                    drone = ison_bars[bi]
+                    if drone.get('courtesy_key') and not drone['notes'] and not drone.get('rests'):
+                        # Position the preview after the full measure of silence.
+                        drone['pad_length'] = ref_dur
+                    parts[width].append(drone)
                 else:
                     pad_clef = parts[width][-1]['clef'] if parts[width] else sys_clefs[0]
                     parts[width].append({

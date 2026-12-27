@@ -108,3 +108,46 @@ def test_keep_the_position_of_a_cancelled_sharp_after_a_double_bar():
     sign = dict(kind='natural', x=108, wide=4, y=100)
     assert vector._key_changes(staff, [100, 103], heads, [sign], 'G', 1) == [(103, 0)]
     assert staff['key_cancellations'] == {103: [('F', 5)]}
+
+
+def test_print_the_next_key_after_the_final_bar_without_retuning_the_staff():
+    heads = [dict(x0=80, cy=115)]
+    for width, bars, key, symbols, expected in (
+        (115, [100, 103], -1, [('natural', 110)], dict(key=0, key_cancel=[('B', 4)])),
+        (115, [103], 0, [('flat', 110)], dict(key=-1)),
+        (135, [100, 103], 0, [('flat', 110), ('flat', 102.5)], dict(key=-2)),
+        (120, [100, 103], 2, [('natural', 107.5), ('sharp', 100)], dict(key=1, key_cancel=[('C', 5)])),
+    ):
+        staff = dict(middle=110, gap=5, x0=0, x1=width)
+        signs = [dict(kind=k, x=108 + i * 5, wide=4, y=y) for i, (k, y) in enumerate(symbols)]
+        assert vector._key_changes(staff, bars, heads, signs, 'G', key) == []
+        assert staff['courtesy_key'] == expected
+        assert all(s.get('in_key') for s in signs)
+
+
+def test_exclude_an_isolated_sign_without_a_final_bar_or_without_a_valid_key():
+    for bars, y in (([], 110), ([103], 102.5), ([90], 110)):
+        staff = dict(middle=110, gap=5, x0=0, x1=115)
+        sign = dict(kind='flat', x=108, wide=4, y=y)
+        assert not vector._key_changes(staff, bars, [dict(x0=80, cy=115)], [sign], 'G', 0)
+        assert 'courtesy_key' not in staff
+        assert not sign.get('in_key')
+
+
+def test_keep_the_cancellation_when_only_rests_follow_the_change():
+    staff = dict(middle=110, gap=5, x0=0, x1=230)
+    heads = [dict(x0=80, cy=115)]
+    signs = [dict(kind='natural', x=108, wide=4, y=102.5), dict(kind='flat', x=113, wide=4, y=110)]
+    result = vector._key_changes(staff, [103, 160, 230], heads, signs, 'G', -2, following=-1)
+    assert result == [(103, -1)]
+    assert staff['key_cancellations'] == {103: [('E', 5)]}
+    assert 'courtesy_key' not in staff
+
+
+def test_read_the_complete_preview_after_a_double_bar_with_many_strokes():
+    staff = dict(middle=110, gap=5, x0=0, x1=135)
+    signs = [dict(kind='natural', x=108 + 5 * i, wide=4, y=y) for i, y in enumerate([110, 102.5, 112.5, 105])]
+    signs.append(dict(kind='flat', x=128, wide=4, y=110))
+    result = vector._key_changes(staff, [100, 102.8, 103], [dict(x0=80)], signs, 'G', -4, following=-1)
+    assert result == []
+    assert staff['courtesy_key'] == dict(key=-1, key_cancel=[('B', 4), ('E', 5), ('A', 4), ('D', 5)])
