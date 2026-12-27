@@ -29,3 +29,17 @@ def test_leave_a_local_flat_on_the_first_note():
 def test_exclude_a_flat_at_the_wrong_pitch_or_far_from_the_clef():
     assert _first_flat(place=1)['keys'] == [0]
     assert _first_flat(space=2.8)['keys'] == [0]
+
+
+def test_opening_double_bar_without_a_clef():
+    staff = dict(middle=110, gap=5, x0=0, x1=400)
+    heads = [dict(x0=44)]
+    first = dict(kind='sharp', x=18.5, wide=4.5, y=100)
+    second = dict(kind='sharp', x=24, wide=4.5, y=107.5)
+    for bars, key in (([10, 12.5], 1), ([10, 12.5], -2), ([12.5], 2)):
+        signs = [dict(first), dict(second)]
+        assert not vector._key_changes(staff, bars, heads, signs, 'G', 0, opening=key)
+        assert all(not s.get('in_key') for s in signs)
+    signs = [first, second]
+    assert vector._key_changes(staff, [10, 12.5], heads, signs, 'G', 0, opening=2) == [(12.5, 2)]
+    assert all(s['in_key'] for s in signs)

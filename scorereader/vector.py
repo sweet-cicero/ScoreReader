@@ -2403,12 +2403,18 @@ def _arrow_keys(staves, heads, signs, clefs, keys) -> None:
             keys[i] = 0
 
 
-def _key_changes(staff, bars, heads, signs, clef, key) -> list[tuple[float, int]]:
+def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None) -> list[tuple[float, int]]:
     """Find a new signature after a double bar. Keep signs in the next chord separate."""
     gap = staff['gap']
     changes = []
     for left, right in zip(bars, bars[1:]):
-        if not 0.2 * gap <= right - left <= gap or not any(h['x0'] < left for h in heads):
+        if not 0.2 * gap <= right - left <= gap:
+            continue
+        before = any(h['x0'] < left for h in heads)
+        if opening is not None:
+            if before or right > staff['x0'] + 4 * gap:
+                continue
+        elif not before:
             continue
         first = min((h['x0'] for h in heads if h['x0'] > right), default=staff['x1'])
         candidates = sorted((s for s in signs if s['kind'] in ('natural', 'sharp', 'flat')
@@ -2437,6 +2443,8 @@ def _key_changes(staff, bars, heads, signs, clef, key) -> list[tuple[float, int]
             edge = s['x']
             sequence.append(s)
         if len(sequence) < 2 or cancelled not in (0, len(old)) or key == new_key:
+            continue
+        if opening is not None and new_key != opening:
             continue
         for s in sequence:
             s['in_key'] = True
@@ -3906,6 +3914,16 @@ def _read(staves, signs, level, upright, shapes, words, title,
             earlier = [other for other in staves if other['index'] < staff['index'] and other['number'] == staff['number']
                        and clefs[other['index']] is not None]
             clefs[staff['index']] = clefs[earlier[-1]['index']] if earlier else 'G'
+            # A short opening staff can start with a double bar in place of a clef.
+            # Require the same signature on the next staff in this part.
+            i = staff['index']
+            if not earlier and not keys[i]:
+                later = next((s['index'] for s in staves[i + 1:] if s['number'] == staff['number']), None)
+                if later is not None and clefs[later] and abs(keys[later]) >= 2:
+                    initial = _key_changes(staff, bars[i], [h for h in heads if h['staff'] == i],
+                                           signs, clefs[later], 0, opening=keys[later])
+                    if initial:
+                        clefs[i], keys[i] = clefs[later], initial[0][1]
             if earlier and keys[staff['index']] == 0 and not staff.get('key_accidentals'):
                 keys[staff['index']] = keys[earlier[-1]['index']]
                 if earlier[-1].get('key_accidentals'):
