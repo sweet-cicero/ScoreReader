@@ -101,6 +101,17 @@ class ReferenceTest(unittest.TestCase):
                 cue, = _page([_run('Times', line, x=40, size=12)])['marks']
                 self.assertEqual((cue['mark'], cue['text']), ('repeat', line))
 
+    def test_refrain_choice_on_one_or_two_lines(self):
+        phrase = 'Proceed to one of the two refrains on the following page.'
+        first = _run('Times', phrase.removesuffix(' following page.'), x=305, y=124, size=10)
+        last = _run('Times', 'following page.', x=316, y=136, size=10)
+        combined = dict(first, chars=first['chars'] + last['chars'])
+        for spans in ([first, last], [combined], [_run('Times', phrase, x=305, y=124, size=10)]):
+            cue, = _page(spans)['marks']
+            self.assertEqual((cue['mark'], cue['text']), ('proceed', phrase))
+        self.assertFalse(_page([first])['marks'])
+        self.assertFalse(_page([first, _run('Times', 'following page.', x=14, y=136, size=10)])['marks'])
+
     def test_final_refrain_and_next_hymn(self):
         for text, mark in [('Sing Alleluia only at very end.', 'repeat'),
                            ('Continue to "Next hymn ..."', 'proceed'),

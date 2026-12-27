@@ -420,6 +420,13 @@ def _text_marks(span: dict, spans: list[dict], tempos: list[dict], page=None):
         text = ''.join(chr(c[0]) for c in span['chars'])
         if re.match(r'\s*(?:reader|priest|choir):', text, re.I) and not any(s['font'] in _FONTS for s in spans):
             return
+    for run in _text_rows(span):
+        yield from _line_marks(run, span['size'], span['font'], spans, tempos)
+
+
+def _text_rows(span):
+    """Split a PDF text operation at a baseline change or a wide gap."""
+    vertical = abs(span.get('dir', (1, 0))[1]) > 0.95
     run = []
     for char in span['chars']:
         if vertical:
@@ -429,10 +436,11 @@ def _text_marks(span: dict, spans: list[dict], tempos: list[dict], page=None):
             separate = run and (abs(run[-1][2][1] - char[2][1]) > 0.25 * span['size']
                                 or abs(run[-1][3][2] - char[2][0]) > 2 * span['size'])
         if separate:
-            yield from _line_marks(run, span['size'], span['font'], spans, tempos)
+            yield run
             run = []
         run.append(char)
-    yield from _line_marks(run, span['size'], span['font'], spans, tempos)
+    if run:
+        yield run
 
 
 def _inline_word(x: float, y: float, size: float, spans: list[dict]) -> bool:
@@ -599,6 +607,27 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]
         yield dict(_entry('repeat', (x0 + x1) / 2, y - .33 * size, size), text=text.strip())
+        return
+    if re.fullmatch(r'proceed to one of the (?:two|three) refrains on the(?: (?:following|next) page\.?)?', cue):
+        start = len(text) - len(text.lstrip())
+        x0, y = chars[start][2]
+        x1 = chars[len(text.rstrip()) - 1][3][2]
+        destination = text.strip()
+        if cue.endswith(' on the'):
+            # A narrow margin can put the destination on a second line.
+            rows = (run for span in spans if span['font'] == font and span.get('type') != 3
+                    and span.get('opacity') != 0 for run in _text_rows(span))
+            for run in rows:
+                x, baseline = run[0][2]
+                if abs(x - x0) > 2 * size or not .7 * size <= baseline - y <= 1.6 * size:
+                    continue
+                tail = ''.join(chr(c[0]) for c in run).strip()
+                if re.fullmatch(r'(?:following|next) page\.?', tail, re.I):
+                    destination += ' ' + tail
+                    break
+            else:
+                return
+        yield dict(_entry('proceed', (x0 + x1) / 2, y - .33 * size, size), text=destination)
         return
     if cue == 'continue to' or cue == 'continue with':
         # The title can start a new font run on the same line as the command.

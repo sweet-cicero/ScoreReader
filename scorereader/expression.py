@@ -175,6 +175,7 @@ _PAGE_TURN = re.compile(
     r'|\(continue with the (?:prokeimenon|kathisma|refrain|chorus) on the next page\.?\)'
     r'|(?P<section>\(continue with the following (?:stichoi \(verses\)|verses) and '
     r'(?:troparia|katavasiae) of the (?:[\w&-]+ ){1,12}(?:odes?|canon)\.?\))'
+    r'|proceed to one of the (?:two|three) refrains on the (?:following|next) page\.?'
     r'|continue on to either page [1-9]\d* \(long version\) or page [1-9]\d* \(short version\)\.?', re.I)
 _REFRAIN_INSTRUCTION = re.compile(
     r'sing (?:the )?(?:alleluia|refrain|chorus) only at (?:the )?(?:very )?end'
@@ -1084,12 +1085,13 @@ def _isolated_count(word: dict, staves: list[dict]) -> dict | None:
     return None
 
 
-def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[dict]) -> dict | None:
+def _margin_instruction(rows: list[list[dict]], start: int, word: dict, staves: list[dict]) -> dict | None:
     """Check up to three lines of instructions beside a short staff."""
     opening = word['text'].lower()
+    proceed = opening == 'proceed'
     passes = opening in ('first', 'final')
     closing = opening in ('(repeat', '(twice,', '(thrice,', 'sing')
-    if not passes and not closing and opening not in ('alternate', 'alternative', 'repeat', 'repeat,'):
+    if not proceed and not passes and not closing and opening not in ('alternate', 'alternative', 'repeat', 'repeat,'):
         return None
     left, top = word['x0'], word['top']
     height = word['bottom'] - top
@@ -1100,15 +1102,18 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
         space = (lines[4] - lines[0]) / 4
         if not (lines[0] - 3 * space <= top <= lines[4] + 6 * space):
             continue
-        repeat = closing or opening.startswith('repeat')
-        if repeat:
+        at_end = proceed or closing or opening.startswith('repeat')
+        if proceed:
+            if not (staff['x1'] < left <= staff['x1'] + 10 * space and lines[0] - space <= top <= lines[4]):
+                continue
+        elif at_end:
             if not staff['x1'] - 6 * space <= left <= staff['x1'] + 6 * space:
                 continue
         elif not 0 < staff['x0'] - word['x1'] <= 8 * space:
             continue
         if (passes or closing) and not lines[0] - space <= top <= lines[4]:
             continue
-        right = staff['x0'] if passes else left + 12 * height
+        right = staff['x0'] if passes else left + (32 if proceed else 12) * height
         block = []
         baseline = word['bottom']
         for row in rows[start:start + 3]:
@@ -1116,32 +1121,35 @@ def _margin_repeat(rows: list[list[dict]], start: int, word: dict, staves: list[
                           key=lambda w: w['x0'])
             if not line:
                 continue
-            if (abs(line[0]['x0'] - left) > height or line[0]['bottom'] - baseline > 1.6 * height
+            if (abs(line[0]['x0'] - left) > (2 if proceed else 1) * height or line[0]['bottom'] - baseline > 1.6 * height
                     or (not block and line[0] is not word)):
                 break
             baseline = line[0]['bottom']
             block.extend(line)
             if len(block) == len(line):
                 first_line = line
-                if not passes:
+                if not passes and not proceed:
                     continue
             text = ' '.join(w['text'] for w in block)
-            if passes:
+            if proceed:
+                if not _PAGE_TURN.fullmatch(text):
+                    continue
+            elif passes:
                 if not _MARGIN_PASSES.fullmatch(text):
                     continue
             elif closing:
                 if not _CLOSING_REPEAT.fullmatch(text):
                     continue
-            elif not (_MARGIN_REPEAT.fullmatch(text) if repeat else ending_label(text)):
+            elif not (_MARGIN_REPEAT.fullmatch(text) if at_end else ending_label(text)):
                 continue
             x0, x1 = min(w['x0'] for w in block), max(w['x1'] for w in block)
-            if (repeat and x1 < staff['x1']) or (not repeat and x1 > staff['x0']):
+            if (at_end and x1 < staff['x1']) or (not at_end and x1 > staff['x0']):
                 continue
             # Keep the anchor on the command. The box must include all lines for lyric removal.
-            x = (left + first_line[-1]['x1']) / 2 if repeat else (x0 + x1) / 2
-            y = (top + (word['bottom'] if repeat else baseline)) / 2
-            return dict(mark='repeat', text=text, x=x, y=y, staff=i,
-                        target_x=staff['x1'] if repeat else staff['x0'], box=[x0, top, x1, baseline],
+            x = (left + first_line[-1]['x1']) / 2 if at_end else (x0 + x1) / 2
+            y = (top + (word['bottom'] if at_end else baseline)) / 2
+            return dict(mark='proceed' if proceed else 'repeat', text=text, x=x, y=y, staff=i,
+                        target_x=staff['x1'] if at_end else staff['x0'], box=[x0, top, x1, baseline],
                         **({'after_note': True} if closing else {}))
     return None
 
@@ -1362,7 +1370,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                 continue
             if key not in _STARTS and word['text'].lower() != '(and' and not _numeric_start(word['text'], row, i):
                 continue
-            if margin := _margin_repeat(rows, row_num, word, staves):
+            if margin := _margin_instruction(rows, row_num, word, staves):
                 marks.append(margin)
                 break
             phrase = _phrase(row, i)

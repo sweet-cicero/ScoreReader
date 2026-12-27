@@ -1043,6 +1043,25 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(check_split([bars], {}), {})
         self.assertEqual(expression.vector(words[-4:], _STAVES), [])
 
+    def test_refrain_choice_beside_a_short_staff(self):
+        from bench.audit_markings import check_exports
+
+        text = 'Proceed to one of the two refrains on the following page.'
+        words = [_word(t, 550 + i * 24, 120) for i, t in enumerate(text.split())]
+        wrapped = [*words[:-2], _word('following', 566, 137), _word('page.', 591, 137)]
+        for line in (words, wrapped):
+            cue, = expression.vector(line, _STAVES)
+            self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
+            self.assertEqual(expression.without_markings(line, [cue]), [])
+            note = dict(step='C', octave=4, alter=0, midi=60, onset=0, length=4, voice=1, x=380)
+            bars = [dict(notes=[note], key=0, clef='G')]
+            item, = markings.attach(_STAVES, {0: bars}, [cue])
+            self.assertEqual((item['text'], item['onset']), (text, 4))
+            self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(expression.vector(wrapped[:-1], _STAVES), [])
+        self.assertEqual(expression.vector([dict(w, top=205, bottom=219) for w in words], _STAVES), [])
+        self.assertEqual(expression.vector([dict(w, x0=w['x0'] - 110, x1=w['x1'] - 110) for w in words], _STAVES), [])
+
     def test_two_line_repeat_instruction(self):
         words = [_word('(Repeat', 510, 120), _word('the', 535, 120), _word('refrain,', 560, 120),
                  _word('then', 510, 136), _word('continue', 535, 136), _word('below)', 560, 136)]
