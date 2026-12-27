@@ -127,7 +127,7 @@ _ENGLISH_TEMPO = {
     'dynamic', 'dynamic crisp', 'dynamic joyful', 'dynamic with life', 'dynamic with much life',
     'moving', 'sustained', 'gentle then build',
     'with life', 'crisp with life', 'crisp', 'gentle', 'distinctly', 'delicately',
-    'more quickly', 'still slower', 'fervently', 'with vigor rhythm strongly marked',
+    'more quickly', 'still slower', 'fervently', 'more fervently', 'with vigor rhythm strongly marked',
     'dont hurry', 'in a brisk 4', 'beat halves',
     'evenly', 'evenly with forward motion', 'festively', 'with energy', 'not hurriedly', 'tranquil',
     'with joyful dignity', 'sing softly as though spoken', 'with awe and wonder', 'with gentle joy',
@@ -524,7 +524,7 @@ def _english_direction(text: str, chars: list, size: float, font: str, spans: li
             if phrase == source and phrase[0].islower():
                 return None
         if key in ('fast', 'slow', 'majestic', 'slowly', 'joyfully', 'tranquil', 'tenderly',
-                   'simply', 'fervently', 'gentle', 'moving', 'sustained', 'with life',
+                   'simply', 'fervently', 'more fervently', 'gentle', 'moving', 'sustained', 'with life',
                    'with dignity', 'with animation', 'with majesty') and phrase == source:
             if phrase.endswith((',', ';')) or _in_sentence(x0, x1, y, size, font, spans):
                 return None

@@ -524,7 +524,7 @@ def _scan_beats(ink, space, rects):
                         rect = (left, btop, width, height, 0)
                         detached = True
                         break
-            if not (0.35 * space <= width <= 2 * space and 1.2 * space <= height <= 4 * space
+            if not (0.35 * space <= width <= 2 * space and 1.2 * space <= height <= round(4 * space)
                     and 1.1 * width <= height <= 5 * width and y < btop + height < y + 1.75 * space):
                 continue
             beat = _scan_beat(ink, rect)

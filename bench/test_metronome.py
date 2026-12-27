@@ -275,6 +275,34 @@ class MetronomeTest(unittest.TestCase):
             ink[25:92, 70:81] = 0
             self.assertEqual(metronome.scan(dict(ink=ink, space=31), [staff]), [])
 
+    def test_tall_half_note_at_the_rounded_staff_height(self):
+        import numpy as np
+
+        ink = np.zeros((196, 310), np.uint8)
+        ink[8:86, 60:64] = 1
+        ink[68:86, 41:64] = 1
+        ink[72:82, 44:60] = 0
+        ink[64:68, 76:99] = 1
+        ink[73:77, 76:99] = 1
+        for x in (112, 135, 178, 201):
+            ink[54:86, x:x + 19] = 1
+        ink[69:73, 158:173] = 1
+        staff = dict(x0=10, x1=300, rows=[110, 130, 150, 170, 190])
+        with patch('scorereader.ocr._line', side_effect=[[('76', 12, 60, 94)], [('88', 12, 60, 96)]]):
+            mark, = metronome.scan(dict(ink=ink, space=19.45), [staff])
+        self.assertEqual(mark['text'], '𝅗𝅥 = 76-88')
+        ink[7, 60:64] = 1
+        self.assertEqual(metronome.scan(dict(ink=ink, space=19.45), [staff]), [])
+
+    def test_expression_before_a_tempo_range(self):
+        staff = dict(x0=10, x1=400, lines=[100, 110, 120, 130, 140])
+        words = [dict(text=text, x0=x, x1=x + width, top=68, bottom=80)
+                 for text, x, width in [('More', 60, 30), ('fervently', 94, 54)]]
+        mark, = expression.vector(words, [staff])
+        self.assertEqual((mark['mark'], mark['text']), ('more-fervently', 'More fervently'))
+        verse = [dict(words[0], text='Pray', x0=28, x1=56), *words]
+        self.assertEqual(expression.vector(verse, [staff]), [])
+
     def test_tempo_range_with_touching_bars_and_a_short_dash(self):
         import numpy as np
 

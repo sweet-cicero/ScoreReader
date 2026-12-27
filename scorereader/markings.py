@@ -16,6 +16,7 @@ ENGLISH_DIRECTIONS = {
     'moving': 'Moving', 'sustained': 'Sustained', 'gentle-then-build': 'gentle, then build',
     'gentle': 'Gentle', 'distinctly': 'Distinctly', 'delicately': 'Delicately',
     'more-quickly': 'More quickly', 'still-slower': 'Still slower', 'fervently': 'Fervently',
+    'more-fervently': 'More fervently',
     'with-vigor-rhythm-strongly-marked': 'With vigor; rhythm strongly marked',
     'dont-hurry': "Don't hurry", 'in-a-brisk-4': 'In a brisk 4', 'beat-halves': 'Beat halves',
     'evenly': 'Evenly', 'evenly-with-forward-motion': 'Evenly with forward motion',
