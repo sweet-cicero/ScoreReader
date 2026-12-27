@@ -779,6 +779,23 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(expression.vector([dict(end, x0=302, x1=336)], [staff]), [])
         self.assertEqual(expression.vector([opening, _word('today', 135)], [staff]), [])
 
+    def test_conditions_on_a_repeat_heading(self):
+        heading = 'Three times (within the service)'
+        cue = '* Repeat v. 4 while the choir enters'
+        last = '(Last time, for “the response”, if only the short form is sung)'
+        for text, x, target in [(heading, 47, 20), (cue, 41, 20), (last, 259, 230)]:
+            words = [_word(t, x + i * 12, width=10) for i, t in enumerate(text.split())]
+            staff = dict(_STAVES[0], repeat_edges=[(230, 'repeat_backward')])
+            count, = expression.vector(words, [staff])
+            self.assertEqual((count['mark'], count['target_x'], count['text']), ('repeat', target, text))
+            self.assertEqual(expression.normalize(count['text'], direction=True), 'repeat')
+            self.assertEqual(expression.without_markings(words, [count]), [])
+            if text == last:
+                self.assertEqual(expression.vector(words, _STAVES), [])
+                self.assertEqual(expression.vector([_word('5', 24)] + words, [staff]), [count])
+            low = [dict(w, top=156, bottom=170) for w in words]
+            self.assertEqual(expression.vector(low, [staff]), [])
+
     def test_written_repeat_count_at_a_margin_or_repeat_bar(self):
         for text, x, target in [('*Three times', -15, 20), ('(three times)', 510, 500),
                                 ('Three times', 202, 195), ('Three times', 390, 500)]:

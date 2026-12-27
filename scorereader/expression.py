@@ -40,6 +40,10 @@ _ENDING_STARTS = {
     'third', 'typical',
 }
 _COUNT_WORDS = {'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'}
+_PASS_CONDITION = re.compile(
+    r'(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times \((?:within|during) [\w .,-]+\)'
+    r'|\*(?: )?repeat (?:v\.|verse) [1-9]\d{0,2} while [\w .’,-]+'
+    r'|\((?:last|final) time, for (?:“[^”]+”|"[^"]+"), if [\w -]+ (?:is|are) sung\)', re.I)
 _MARGIN_PASSES = re.compile(r'first (?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times|final time', re.I)
 _WRITTEN_COUNT = re.compile(r'[*]?(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times', re.I)
 _REPEAT_STARTS = {*_COUNT_WORDS, 'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
@@ -184,7 +188,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if direction and text.lower() == 'keep going':
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
-                      or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)):
+                      or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
+                      or _PASS_CONDITION.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
         return 'no-breath'
@@ -869,6 +874,47 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def _pass_condition(row: list[dict], staves: list[dict]) -> dict | None:
+    """Keep a condition with the count. A last pass starts after the closing repeat."""
+    # A boxed measure number can share this baseline.
+    if (len(row) > 1 and row[0]['text'].isdigit()
+            and row[1]['x0'] - row[0]['x1'] > 2 * (row[0]['bottom'] - row[0]['top'])):
+        row = row[1:]
+    first = row[0]
+    if _key(first['text']) not in _COUNT_WORDS | {'last', 'final'} and not first['text'].startswith('*'):
+        return None
+    words = [first]
+    for word in row[1:]:
+        if word['x0'] - words[-1]['x1'] > 1.5 * (first['bottom'] - first['top']):
+            break
+        words.append(word)
+    text = ' '.join(w['text'] for w in words)
+    if not _PASS_CONDITION.fullmatch(text):
+        return None
+    left, right = first['x0'], words[-1]['x1']
+    top, bottom = min(w['top'] for w in words), max(w['bottom'] for w in words)
+    y = (top + bottom) / 2
+    for i, staff in enumerate(staves):
+        if 'lines' not in staff:
+            continue
+        lines = staff['lines']
+        gap = (lines[4] - lines[0]) / 4
+        if not 0 < lines[0] - y < 6 * gap:
+            continue
+        target = staff['x0']
+        if text.startswith('('):
+            ends = [edge for edge, kind in staff.get('repeat_edges', ())
+                    if kind == 'repeat_backward' and 0 < left - edge <= 8 * gap]
+            if not ends:
+                continue
+            target = max(ends)
+        elif abs(left - target) > 6 * gap:
+            continue
+        return dict(mark='repeat', text=text, x=(left + right) / 2, y=y, box=[left, top, right, bottom],
+                    staff=i, target_x=target, before_note=True)
+    return None
+
+
 def _isolated_count(word: dict, staves: list[dict]) -> dict | None:
     """Require an opening repeat or a count at the right edge. Exclude ordinary lyrics."""
     text = word['text']
@@ -1096,6 +1142,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     for row_num, row in enumerate(rows):
         row.sort(key=lambda w: w['x0'])
+        if row and (condition := _pass_condition(row, staves)):
+            marks.append(condition)
+            continue
         if len(row) == 1 and (count := _isolated_count(row[0], staves)):
             marks.append(count)
             continue
