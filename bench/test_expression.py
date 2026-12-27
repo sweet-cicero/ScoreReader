@@ -717,6 +717,21 @@ class ExpressionTest(unittest.TestCase):
         self.assertEqual(count['target_x'], 20)
         self.assertIsNone(expression.normalize('three times'))
 
+    def test_written_repeat_count_at_a_margin_or_repeat_bar(self):
+        for text, x, target in [('*Three times', -15, 20), ('(three times)', 510, 500),
+                                ('Three times', 202, 195), ('Three times', 390, 500)]:
+            with self.subTest(text=text):
+                staff = dict(_STAVES[0], repeat_edges=[(195, 'repeat_forward'), (485, 'repeat_backward')])
+                words = [dict(_word(t, x + 24 * i), fontname='Times-Italic') for i, t in enumerate(text.split())]
+                count, = expression.vector(words, [staff])
+                self.assertEqual((count['mark'], count['text'], count['target_x']), ('repeat', text, target))
+        self.assertIsNone(expression.normalize('three times'))
+        self.assertEqual(expression.normalize('Three times', direction=True), 'repeat')
+        self.assertEqual(expression.vector([_word('three', 40), _word('times', 65)], _STAVES), [])
+        line = [dict(_word(t, 40 + 22 * i), fontname='Times-Italic')
+                for i, t in enumerate('After three times the choir enters'.split())]
+        self.assertEqual(expression.vector(line, _STAVES), [])
+
     def test_sung_count_after_a_segno_or_a_heading(self):
         words = [_word(t, 195 + 25 * i) for i, t in enumerate('Sing 3 times'.split())]
         staff = dict(_STAVES[0], repeat_edges=[(115, 'repeat_forward')])

@@ -336,7 +336,7 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
         if expression.ending_label(text):
             # Only a complete heading or a separate cue can introduce an ending.
             continue
-        count = expression._COUNT.fullmatch(text)
+        count = expression._COUNT.fullmatch(text) or expression._WRITTEN_COUNT.fullmatch(text.strip('()'))
         # A second instruction can follow the count on the same line.
         adjacent = count and end < len(line) and line[end]['text'].startswith('(')
         # A complete instruction in parentheses can touch the last syllable of a verse.

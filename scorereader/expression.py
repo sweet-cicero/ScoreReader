@@ -39,7 +39,9 @@ _ENDING_STARTS = {
     'for', 'if', 'ikos', 'intermediate', 'last', 'oikos', 'optional', 'original', 'prior', 'second', 'the',
     'third', 'typical',
 }
-_REPEAT_STARTS = {'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
+_COUNT_WORDS = {'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'}
+_WRITTEN_COUNT = re.compile(r'[*]?(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times', re.I)
+_REPEAT_STARTS = {*_COUNT_WORDS, 'repeat', 'twice', 'thrice', 'when', 'final', 'intermediate', '3rd'}
 _STARTS = {s.split()[0].rstrip(',;') for s in _NAMES} | _REPEAT_STARTS | _ENDING_STARTS | set(SINGER_CUES) | {
     'unis', 'div', 'continue',
     'ten', 'poco', 'molto', 'sempre', 'd', 'dcal', 'dsal', 'gradual', 'sing', 'sung', 'third', 'alleluia',
@@ -169,7 +171,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'pitch-cue'
     if direction and text.lower() == 'keep going':
         return 'proceed'
-    if direction and text.lower() == 'repeat here':
+    if direction and (text.lower() == 'repeat here' or _WRITTEN_COUNT.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
         return 'no-breath'
@@ -362,6 +364,9 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             text = _quotes(text)
         left = row[start - 1]['text'] if start else ''
         mark = normalize(left + text if (left, token) in (('[', ']'), ('(', ')')) else text)
+        if (not mark and key in _COUNT_WORDS and _WRITTEN_COUNT.fullmatch(text)
+                and re.search('italic|oblique', first.get('fontname', ''), re.I)):
+            mark = 'repeat'
         if not mark and text.endswith(';'):
             text = text[:-1]
             mark = normalize(text)
@@ -599,7 +604,8 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
         ('repeat after ', 'after '))
     choices = []
     quoted = ' “' in text and not refers_back
-    count = _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
+    written = _WRITTEN_COUNT.fullmatch(text.strip('()'))
+    count = written or _COUNT.fullmatch(text) or _TIMES.fullmatch(text.strip('()'))
     sung = count and text.lstrip('(').lower().startswith(('sing ', 'sung '))
     refrain = _REFRAIN_COUNT.fullmatch(text)
     pass_heading = _THIRD_PASS.fullmatch(text) or _FIRST_PASSES.fullmatch(text)
@@ -667,7 +673,7 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             target = staff['x1']
         elif x1 >= staff['x1'] - reach * space or refers_back or refrain or footer:
             target = staff['x1']
-        elif x1 <= staff['x0']:
+        elif x1 <= staff['x0'] or (written and x0 <= staff['x0']):
             target = staff['x0']
         elif _COUNT.fullmatch(text):
             target = (x0 + x1) / 2
@@ -703,6 +709,10 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
             space = (lines[4] - lines[0]) / 4
             # A multiplier centered over both sets of dots describes the passage that just ended.
             edges = staff.get('repeat_edges', ())
+            # A written count above the final chord can end before the closing repeat dots.
+            if written and any(kind == 'repeat_backward' and staff['x1'] - 2 * space <= x <= x1 + 8 * space
+                               for x, kind in edges):
+                return dict(target_x=staff['x1'], staff=index)
             if _COUNT.fullmatch(text):
                 closing = [x for x, kind in edges if kind == 'repeat_backward' and x0 <= x <= x1]
                 if closing:
@@ -1151,7 +1161,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                         if combined != text:
                             text, box = combined, bounds
                             break
-                    if normalize(text) == 'repeat':
+                    if normalize(text, direction=True) == 'repeat':
                         # Keep the musical anchor on the command and its title.
                         text, box = _repeat_suffix(text, box, row[end:])
                         # The two titles can span a phrase that ends at an interior double barline.

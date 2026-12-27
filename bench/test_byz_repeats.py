@@ -240,6 +240,13 @@ class ByzantineRepeatTest(unittest.TestCase):
         self.assertEqual([(m['staff'], m['_event'], m['text']) for m in marks],
                          [(0, 0, heading), (1, 2, assignment)])
 
+    def test_written_count_in_italics_stays_near_the_neumes(self):
+        for bottom, expected in ((101, ['Seven times']), (180, [])):
+            words = [dict(_word(t, i * 22, bottom), fontname='Times-Italic') for i, t in enumerate(['Seven', 'times'])]
+            lyrics, marks = byz_repeats.read(words, [dict(y=100, top=81)], [dict(row=0)])
+            self.assertEqual([m['text'] for m in marks], expected)
+            self.assertEqual(lyrics, [] if expected else words)
+
     def test_condition_and_count_near_the_notes(self):
         for text in ('(three times)', '[twice]', '(Then, repeat the above.)', 'Then repeat the above.',
                      '(Sung twice)', '(repeat if necessary)', '(Repeat this Refrain after each verse of the priest.)',

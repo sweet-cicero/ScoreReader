@@ -670,6 +670,15 @@ def _line_marks(chars: list, size: float, font: str, spans: list[dict], tempos: 
         yield direction
         return
     count = text.strip()
+    written = re.fullmatch(r'[(][a-z]+ times[)]|[*]?[a-z]+ times', count, re.I)
+    if (written and count.strip('()*').lower().split()[0] in
+            ('two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten')
+            and (count.startswith('(') or re.search('italic|oblique', font, re.I))):
+        x0, y = chars[len(text) - len(text.lstrip())][2]
+        x1 = chars[len(text.rstrip()) - 1][3][2]
+        if not _in_sentence(x0, x1, y, size, font, spans):
+            yield dict(_entry('repeat', (x0 + x1) / 2, y - size * .33, size), text=count)
+        return
     if _PART_PASSES.fullmatch(' '.join(count.split())):
         x0, y = chars[len(text) - len(text.lstrip())][2]
         x1 = chars[len(text.rstrip()) - 1][3][2]
