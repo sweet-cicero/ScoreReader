@@ -2563,7 +2563,7 @@ def direction_text(item: dict) -> str:
         return default
     from .expression import normalize
 
-    return text if normalize(text) == mark else default
+    return text if normalize(text, direction=True) == mark else default
 
 
 def _direction_xml(item: dict, position: Fraction, ticks: int) -> str:

@@ -211,6 +211,47 @@ class MarginalNavigationTest(unittest.TestCase):
                 self.assertNotIn('ending_start', bars[1])
                 self.assertNotIn('repeat_backward', bars[2])
 
+    def test_numbered_brackets_split_the_last_unbarred_staff(self):
+        from bench.test_abc_roundtrip import _note
+
+        self.assertIsNone(expression.normalize('(3)'))
+        for left, right in ((20, 228), (250, 476)):
+            self.grey[20:22, left:right] = 0
+            self.grey[20:61, left:left + 2] = 0
+        # The first bracket has a narrow 1, a comma and a 2. The second has a 3.
+        self.grey[26:40, 25:29] = 0
+        self.grey[36:44, 31:35] = 0
+        self.grey[26:40, 38:48] = 0
+        self.grey[27:41, 258:269] = 0
+        self.grey[54:72, 477:481] = 0
+        self.grey[54:69, 482:492] = 0
+        self.grey[54:72, 493:497] = 0
+        heads = [dict(staff=0, cx=x) for x in (92, 179, 256, 349)]
+        repeats = {0: {0: dict(backward=True)}}
+
+        def divide(readings, edges):
+            with patch('scorereader.scan_endings._text', side_effect=readings):
+                return scan_navigation.divide_endings(self.grey, [self.staff], heads, edges, repeats)
+
+        for readings in (['2', '5', '3'], ['2', '3', '8']):
+            edges = {0: [490]}
+            self.assertIsNone(divide(readings, edges))
+            self.assertEqual(edges[0], [490])
+        edges = {0: [490]}
+        count = divide(['2', '3', '3'], edges)
+        self.assertEqual(count['text'], '(3)')
+        self.assertEqual(len(edges[0]), 2)
+        self.assertTrue(179 < edges[0][0] < 256)
+        bars = [dict(clef='G', key=0, notes=[_note(0, 4, 1, 'C', 4)]) for _ in range(3)]
+        bars[0]['repeat_forward'] = True
+        bars[1]['repeat_backward'] = True
+        bars[-1]['markings'] = [dict(mark='repeat', text='(3)', onset=4, voice=1, placement='above')]
+        scan_navigation.apply_endings([bars], {0: bars[:1], 1: bars[1:]}, count)
+        self.assertEqual([b.get('ending_start') for b in bars], [None, '1,2', '3'])
+        self.assertEqual([b.get('ending_num') for b in bars], [None, '1,2', '3'])
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
     def test_ending_bracket_starts_before_the_caption(self):
         self.staff['repeat_edges'] = [(402, 'repeat_backward')]
         box = [210, 40, 395, 57]

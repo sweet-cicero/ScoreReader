@@ -9484,6 +9484,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     heads.extend(paired_notes.recover(layers, heads, bars, all_rests))
     heads.extend(paired_notes.held_notes(layers, heads, bars, holds, all_rests))
     from . import ocr, scan_chords, scan_navigation
+    triple = None
+    if width == 1 and ocr.program():
+        triple = scan_navigation.divide_endings(grey, staves, heads, bars, page_repeats)
     if layers.get('_handwritten_page') and ocr.program():
         ending_rows = [dict(staff, barlines=bars.get(i, ())) for i, staff in enumerate(staves)]
         layers['ending_captions'] = list(scan_navigation.endings(grey, ending_rows))
@@ -10867,9 +10870,11 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     timed_marks = dynamics.attach(staves, staff_bars, dynamic_marks)
     directions.extend(articulations.detect(layers, staves, heads))
     directions.extend(paired_breaths)
+    if triple:
+        directions.append(triple)
     directions.extend(ornament_marks)
     printed_marks = markings.attach(staves, staff_bars, directions, ison_letters=letters)
-    scan_navigation.apply_endings(parts, staff_bars)
+    scan_navigation.apply_endings(parts, staff_bars, triple)
     printed_marks.extend(markings.scan_holds(staves, staff_bars, holds, staff_holds))
     markings.separate_shared_holds(staff_bars, printed_marks)
     cautionary.editorial(layers, note_pairs)

@@ -690,7 +690,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                                              'placement': 'above' if annotation[1] == '^' else 'below'})
                         else:
                             from scorereader.expression import normalize
-                            mark = normalize(text)
+                            mark = normalize(text, direction=True)
                             if not mark:
                                 raise AssertionError(f'Unknown direction {text!r}.')
                             markings.append({'onset': pos, 'mark': mark, 'text': text,
@@ -2040,7 +2040,7 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             continue
                         elif symbol.tag == 'words':
                             from scorereader.expression import normalize
-                            mark = normalize(symbol.text or '')
+                            mark = normalize(symbol.text or '', direction=True)
                             if mark == 'repeat' and re.fullmatch(r'[1-9](?:, [1-9])+:', symbol.text):
                                 passes = symbol.text[:-1].split(', ')
                                 assert sound is not None and sound.get('time-only', '').split(',') == passes

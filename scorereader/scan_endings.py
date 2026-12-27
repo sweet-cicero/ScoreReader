@@ -137,6 +137,50 @@ def _single(grey, staff, caption):
     return bool(re.fullmatch(r'[1|l][s5][t7]e[nhr]ding', text))
 
 
+def three_passes(grey, staff):
+    """Check the hooks, the two ending numbers and the count in parentheses above the repeat."""
+    space, line = staff['space'], staff['rows'][0]
+    left = max(0, round(staff['x0'] - space))
+    top = max(0, round(line - 7 * space))
+    patch = grey[top:round(line - .5 * space), left:round(staff['x1'] + space)]
+    if space < 8 or not patch.size:
+        return None
+    stats = cv2.connectedComponentsWithStats((patch < 160).astype(np.uint8))[2]
+    boxes = sorted((x + left, y + top, w, h) for x, y, w, h, area in stats[1:].tolist()
+                   if area >= .04 * space ** 2)
+    hooks = [(x, y, w) for x, y, w, h in boxes if w > 8 * space and 2 * space < h < 6 * space]
+    if len(hooks) != 2:
+        return None
+    (x, y, w), (a, b, width) = hooks
+    if (abs(x - staff['x0']) > space or abs(y - b) > .5 * space
+            or not .25 * space < a - x - w < 5 * space or a + width < staff['x1'] - 8 * space):
+        return None
+    for u, v, length in hooks:
+        bar = grey[v:v + round(.45 * space), u:u + length]
+        hook = grey[v:v + round(2 * space), u:u + round(.45 * space)]
+        if (bar < 160).any(axis=0).mean() < .9 or (hook < 160).any(axis=1).mean() < .85:
+            return None
+    digits = [(u, v, dw, dh) for u, v, dw, dh in boxes if 1.1 * space < dh < 2.1 * space
+              and .22 * space < dw < 1.5 * space]
+    first = [d for d in digits if x < d[0] < x + 3 * space]
+    second = [d for d in digits if a < d[0] < a + 2 * space]
+    count = [d for d in digits if a + width < d[0] and d[1] > b + 2 * space]
+    if len(first) != 2 or len(second) != 1 or len(count) != 3:
+        return None
+    one, two = first
+    if (one[2] > .58 * space or abs(one[1] - two[1]) > .3 * space
+            or not any(one[0] + one[2] <= u < two[0] and v > one[1] + .6 * space
+                       and .2 * space < dh < 1.1 * space for u, v, dw, dh in boxes)):
+        return None
+    if max(count[0][2], count[2][2]) >= .75 * count[1][2] or count[-1][0] - count[0][0] > 2.3 * space:
+        return None
+    for (u, v, dw, dh), label in zip((two, second[0], count[1]), '233'):
+        if _text(grey[v:v + dh, u:u + dw]) != label:
+            return None
+    box = (count[0][0], min(d[1] for d in count), count[-1][0] + count[-1][2], max(d[1] + d[3] for d in count))
+    return a, box
+
+
 def detect(grey, staves, used):
     """Match captions on consecutive single-staff systems."""
     for i, staff in enumerate(staves):

@@ -508,12 +508,43 @@ def endings(grey, staves):
         yield dict(_direction(label, 'repeat', box, i, target), pass_number=number)
 
 
-def apply_endings(parts, staff_bars):
+def divide_endings(grey, staves, heads, bars, repeats):
+    """Use the second hook as a measure boundary when a chant omits the internal barline."""
+    from . import scan_endings
+
+    last = len(staves) - 1
+    if last < 0 or not repeats.get(last, {}).get(0, {}).get('backward'):
+        return None
+    staff = staves[last]
+    space = staff['space']
+    if any(staff['x0'] + 2 * space < x < staff['x1'] - 4 * space for x in bars[last]):
+        return None
+    ending = scan_endings.three_passes(grey, staff)
+    if ending is None:
+        return None
+    hook, box = ending
+    attacks = sorted(h['cx'] for h in heads if h['staff'] == last)
+    start = next((i for i, x in enumerate(attacks) if x >= hook - .5 * space), None)
+    if (not start or attacks[start] > hook + 1.5 * space or attacks[start - 1] > hook - space
+            or attacks[-1] >= box[0]):
+        return None
+    bars[last].append((attacks[start - 1] + attacks[start]) / 2)
+    bars[last].sort()
+    return dict(_direction('(3)', 'repeat', box, last, box[2]), after_note=True)
+
+
+def apply_endings(parts, staff_bars, triple=None):
     """Close an open repeat when two numbered captions identify the final alternate measures."""
     if len(parts) != 1 or not staff_bars:
         return
     bars = parts[0]
     if any(bar.get('ending_start') or bar.get('ending_stop') for bar in bars):
+        return
+    if triple:
+        pair = staff_bars[max(staff_bars)]
+        if len(pair) == 2 and pair[0].get('repeat_backward') and not pair[1].get('repeat_backward'):
+            for bar, number in zip(pair, ('1,2', '3')):
+                bar.update(ending_start=number, ending_num=number, ending_stop=True)
         return
     captions = [(i, m) for i, bar in enumerate(bars) for m in bar.get('markings', ()) if m['mark'] == 'repeat']
     if len(captions) != 2:
