@@ -37,7 +37,7 @@ ENGLISH_DIRECTIONS = {
     'with-expression': 'With expression', 'freely-and-boldly': 'Freely and boldly',
     'slowly': 'Slowly', 'not-too-slowly': 'Not too slowly', 'not-fast': 'Not fast',
     'not-too-slow': 'Not too slow', 'broader': 'Broader',
-    'quicker': 'Quicker', 'a-little-faster': 'A little faster',
+    'quicker': 'Quicker', 'a-little-faster': 'A little faster', 'a-bit-faster': 'A bit faster',
     'stay-fast': 'Stay fast',
     'fast': 'Fast', 'very-fast': 'Very fast', 'faster': 'Faster', 'not-too-fast': 'Not too fast',
     'slow': 'Slow', 'very-slow': 'Very slow', 'slower': 'Slower', 'slightly-slower': 'Slightly slower',

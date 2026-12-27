@@ -667,6 +667,45 @@ def _fractional_tempo(grey, left, top, staff, space):
                 x=(x0 + x1) / 2, y=(y0 + y1) / 2, box=[x0, y0, x1, y1])
 
 
+def _a_bit_faster(grey, space, left, top, staff):
+    """Check two lines of faint pencil above the notes of a tempo change."""
+    if space < 12 or len(grey) < 4 * space:
+        return None
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((grey < 245).astype(np.uint8))
+    letters = [(x, y, w, h, k) for k, (x, y, w, h, area) in enumerate(stats[1:].tolist(), 1)
+               if .75 * space < h < 2.4 * space and .15 * w * h < area < .62 * w * h]
+    for x, y, w, h, k in letters:
+        if not (1.3 * space < h and 2.25 * h < w < 3.4 * h and 1.6 * h < y):
+            continue
+        # The f and crossed t extend above the other letters in faster.
+        word = labels[y:y+h, x:x+w] == k
+        if (word[:, :w // 5].sum(axis=0).max() < .54 * h
+                or word[:, w // 2:round(.63 * w)].sum(axis=0).max() < .64 * h
+                or not word[:h // 5, :w // 4].any() or word[:h // 3, w // 4:w // 2].any()
+                or not word[h // 3:2 * h // 3, -w // 8:].any()):
+            continue
+        # The capital A has a closed counter. The b and short t finish on the same line.
+        row = sorted((a, b, u, v, j) for a, b, u, v, j in letters
+                     if x - 1.6 * h < a < x + w and .12 * h < y - b - v < .65 * h)
+        if len(row) != 3:
+            continue
+        (a, b, u, v, j), (c, d, p, q, index), (e, _, r, t, _) = row
+        if not (.6 * v < u < v and .75 * h < v < 1.25 * h and .7 * h < x - a < 1.4 * h
+                and abs(c - x) < .45 * h and .7 * v < q < 1.2 * v and .35 * q < p < .95 * q
+                and 0 < e - c - p < .38 * h and .45 * v < t < .97 * v and .38 * t < r < 1.1 * t):
+            continue
+        initial = (labels[b:b+v, a:a+u] == j).astype(np.uint8)
+        contours = cv2.findContours(initial, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]
+        if not any(cv2.contourArea(edge, oriented=True) > .06 * u * v for edge in contours):
+            continue
+        ascender = labels[d:d+q // 2, c:c+p] == index
+        if ascender[:, :p // 2].mean() < .19 or ascender[:, p // 2:].mean() > .2:
+            continue
+        return dict(mark='a-bit-faster', text='A bit faster', staff=staff, placement='above',
+                    target_x=left + a + u / 2, x=left + (a + x + w) / 2, y=top + (b + y + h) / 2)
+    return None
+
+
 def _watch_tempo(grey, space, left, top, staff):
     """Check a handwritten tempo reminder that starts at the clef."""
     from .ocr import _line
@@ -740,6 +779,8 @@ def changes(ink, staves: list[dict], dynamics=(), *, read_words=False, grey=None
         if grey is not None:
             high = max(0, round(edge - 7 * space))
             band = grey[high:edge, left:round(staff['x1'])]
+            if i == 0 and (change := _a_bit_faster(band, space, left, high, i)):
+                yield change
             if read_words and staff.get('system', 0) == 0:
                 if reminder := _watch_tempo(band, space, left, high, i):
                     yield reminder

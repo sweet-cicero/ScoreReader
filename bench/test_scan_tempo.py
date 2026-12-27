@@ -9,6 +9,33 @@ from scorereader.scan_tempo import before_beat, changes, restore_words
 
 
 class TempoTest(unittest.TestCase):
+    def test_two_lines_of_pencil_above_a_tempo_change(self):
+        from scorereader.expression import normalize
+        from scorereader.scan_tempo import _a_bit_faster
+
+        grey = np.full((150, 320), 255, np.uint8)
+
+        def stroke(points):
+            cv2.polylines(grey, [np.int32(points)], False, 190, 3)
+
+        stroke([(60, 63), (70, 30), (82, 62)])
+        stroke([(64, 54), (85, 53)])
+        stroke([(107, 30), (109, 59), (115, 47), (117, 58), (121, 60), (124, 54)])
+        stroke([(133, 42), (134, 58), (140, 52)])
+        stroke([(130, 50), (143, 48)])
+        stroke([(116, 83), (111, 76), (104, 84), (104, 105)])
+        stroke([(97, 99), (116, 95), (119, 103), (129, 107), (137, 93), (146, 105),
+                (155, 96), (165, 88), (160, 100), (174, 105), (181, 91), (190, 89)])
+        self.assertIsNone(_a_bit_faster(grey, 20, 100, 200, 0))
+        stroke([(148, 82), (151, 109)])
+        stroke([(141, 92), (156, 91)])
+        mark = _a_bit_faster(grey, 20, 100, 200, 0)
+        self.assertEqual((mark['mark'], mark['text']), ('a-bit-faster', 'A bit faster'))
+        self.assertEqual(normalize(mark['text']), mark['mark'])
+        self.assertLess(mark['target_x'], mark['x'])
+        grey[:68, :90] = 255
+        self.assertIsNone(_a_bit_faster(grey, 20, 100, 200, 0))
+
     @patch('scorereader.ocr._line')
     def test_watch_tempo_before_the_bass_entry(self, read):
         from scorereader.expression import normalize
