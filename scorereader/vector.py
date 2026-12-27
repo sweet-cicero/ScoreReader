@@ -2423,7 +2423,10 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
             continue
         first = min((h['x0'] for h in heads if h['x0'] > right), default=staff['x1'])
         candidates = sorted((s for s in signs if s['kind'] in ('natural', 'sharp', 'flat')
-                             and not s.get('parentheses') and right < s['x'] <= first - 2 * gap
+                             and not s.get('parentheses') and right < s['x']
+                             and (s['x'] <= first - 2 * gap or
+                                  (double and abs(key) == 1 and s['kind'] == 'natural'
+                                   and s['x'] + s['wide'] <= first - 0.5 * gap))
                              and abs(s['y'] - staff['middle']) <= 2.6 * gap), key=lambda s: s['x'])
         sequence = []
         old = (SHARPS if key > 0 else FLATS)[:abs(key)]
@@ -2455,11 +2458,12 @@ def _key_changes(staff, bars, heads, signs, clef, key, *, opening=None, followin
                 continue
         if not double and (not cancelled or new_key != following or len(sequence) < 2):
             continue
-        # A single sign needs the next signature as evidence. Keep a local accidental on its chord.
-        if len(sequence) == 1 and (not new_key or new_key != following or first == staff['x1']
-                or any(right < h['x0'] <= first + gap and abs(h['cy'] - sequence[0]['y']) < 0.4 * gap
-                       for h in heads)):
-            continue
+        if len(sequence) == 1:
+            # One natural can cancel the entire key. A new flat or sharp needs a second signature.
+            if first == staff['x1'] or (not cancelled and new_key != following):
+                continue
+            if any(right < h['x0'] <= first + gap and abs(h['cy'] - sequence[0]['y']) < 0.4 * gap for h in heads):
+                continue
         if opening is not None and new_key != opening:
             continue
         for s in sequence:

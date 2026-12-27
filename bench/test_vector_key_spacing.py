@@ -78,3 +78,14 @@ def test_cancel_only_the_old_flat_that_leaves_the_key():
         signs = [dict(kind='natural', x=106, wide=4, y=y), dict(kind='flat', x=112, wide=4, y=110)]
         result = vector._key_changes(staff, [100], heads, signs, 'G', -2, following=-1)
         assert result == ([(100, -1)] if y == 102.5 else [])
+
+
+def test_a_natural_after_a_double_bar_can_cancel_a_single_sharp():
+    staff = dict(middle=110, gap=5, x0=0, x1=400)
+    for y, target in [(100, 115), (100, 100), (107.5, 115)]:
+        heads = [dict(x0=80, cy=115), dict(x0=118, cy=target)]
+        sign = dict(kind='natural', x=108, wide=4, y=y)
+        changes = vector._key_changes(staff, [100, 103], heads, [sign], 'G', 1)
+        assert changes == ([(103, 0)] if y == 100 and target != y else [])
+    heads = [dict(x0=80, cy=115), dict(x0=118, cy=115)]
+    assert not vector._key_changes(staff, [100], heads, [dict(kind='natural', x=108, wide=4, y=100)], 'G', 1)
