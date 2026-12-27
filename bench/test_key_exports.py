@@ -63,3 +63,11 @@ def test_do_not_lose_a_key_on_a_page_without_a_staff(tmp_path):
     row = result['pages'][0]
     assert row['key_check']['skipped'] == 1
     assert 'key_reference' in row['errors']
+
+
+def test_a_missing_arrow_fails_even_if_the_number_of_fifths_matches():
+    page, parsed, label = _sample()
+    label.update(key_accidentals={'F': 'sharp-down'}, signs=[['sharp-down', 33, 100]])
+    counts, errors = compare([label], page, parsed)
+    assert errors
+    assert counts['read'] == counts['xml'] == counts['abc'] == counts['both'] == 0

@@ -7,7 +7,7 @@ from bench.key_reference import _signatures
 def _read(signs, *, heads=(), clefs=()):
     counts = Counter()
     labels = _signatures(signs, clefs or [(20, 115, 20, 'G4', 'Maestro')], heads, counts)
-    assert sum(abs(label['fifths']) for label in labels) + sum(counts.values()) == len(signs)
+    assert sum(len(label['signs']) for label in labels) + sum(counts.values()) == len(signs)
     return labels
 
 
@@ -46,3 +46,26 @@ def test_keep_a_later_key_change_separate():
     start = _sign('flat', 33, 'B')
     labels = _read([start, _sign('sharp', 108, 'F')])
     assert [label['fifths'] for label in labels] == [-1]
+
+
+def test_flat_with_an_arrow_can_change_a_single_pitch():
+    arrow, = _read([_sign('flat-up', 33, 'A', y=112.5)])
+    assert arrow['fifths'] == 0
+    assert arrow['key_accidentals'] == {'A': 'flat-up'}
+    key, = _read([_sign('flat-up', 33, 'B', y=110)])
+    assert key['fifths'] == -1
+    assert key['key_accidentals'] == {'B': 'flat-up'}
+
+
+def test_use_the_printed_lines_for_a_sign_in_a_different_font():
+    from bench.key_reference import _arrow_pitch
+
+    clefs = [(20, 115, 20, 'G4', 'Petrucci')]
+    staff = [(13, 400, [100, 105, 110, 115, 120])]
+    assert _arrow_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('A', 4)
+    assert _arrow_pitch((34, 110, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('B', 4)
+    assert _arrow_pitch((34, 111.25, 22, 'EngraverFontExtras'), clefs, staff) is None
+    assert _arrow_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, []) is None
+    clefs.append((20, 215, 20, 'G4', 'Petrucci'))
+    staff.append((13, 400, [200, 205, 210, 215, 220]))
+    assert _arrow_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('A', 4)

@@ -21,6 +21,8 @@ The absence of a label gives no information about the key.
 The audit checks the key on the staff and in its first measure.
 It compares the MusicXML measure and every ABC voice against the same reference.
 The totals count complete signatures and individual signs separately.
+For an arrow accidental, the audit also checks the pitch letter and arrow direction.
+For example, a flat with an up arrow on A does not give the same key as a B flat.
 A missing staff or measure causes a failure.
 
 ## PDF signs

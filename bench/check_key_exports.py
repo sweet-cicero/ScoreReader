@@ -12,6 +12,10 @@ def _voices(index, part):
     return [prefix] if len(ids) <= 1 else [f'{prefix}V{v}' for v in sorted(ids)]
 
 
+def _key(bar):
+    return bar.get('key'), bar.get('key_accidentals', {})
+
+
 def compare(labels: list, page: dict, parsed_abc: dict) -> tuple[Counter, list]:
     """Use the clef position to select a staff. Never use the expected key to select a measure."""
     counts = Counter(labels=len(labels), signs=sum(len(label['signs']) for label in labels))
@@ -36,13 +40,13 @@ def compare(labels: list, page: dict, parsed_abc: dict) -> tuple[Counter, list]:
             continue
         seen.add(staff)
         names = _voices(p, page['parts'][p])
-        actual = [voices[name]['bars'][bar]['key'] if name in voices and bar < len(voices[name]['bars']) else None
+        actual = [_key(voices[name]['bars'][bar]) if name in voices and bar < len(voices[name]['bars']) else None
                   for name in names]
-        exported = xml[p][bar]['key'] if p < len(xml) and bar < len(xml[p]) else None
-        expected = label['fifths']
+        exported = _key(xml[p][bar]) if p < len(xml) and bar < len(xml[p]) else None
+        expected = label['fifths'], label.get('key_accidentals', {})
         read = page['keys'][staff]
-        source = page['parts'][p][bar].get('key')
-        matched = dict(read=read == source == expected, xml=exported == expected,
+        source = _key(page['parts'][p][bar])
+        matched = dict(read=read == expected[0] and source == expected, xml=exported == expected,
                        abc=all(key == expected for key in actual))
         counts.update(matched)
         if all(matched.values()):

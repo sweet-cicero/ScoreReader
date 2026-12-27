@@ -11,9 +11,30 @@ import json
 from pathlib import Path
 
 from bench.accidental_reference import _anchors, _BOTTOM_LINE_CLEFS, _pitch, _staff_lines
-from bench.markings_reference import _visible_spans
+from bench.markings_reference import _ARROWS, _visible_spans
 
 _ORDER = {'sharp': 'FCGDAEB', 'flat': 'BEADGCF'}
+
+
+def _arrow_pitch(glyph, clefs, staves):
+    """Use the printed lines when a different font supplies an arrow."""
+    x, y, size, font = glyph
+    if font != 'EngraverFontExtras':
+        return None
+    choices = set()
+    for cx, cy, em, pitch, _ in clefs:
+        if not 0 < x - cx < 1.35 * size or not 0.8 < size / em < 1.3:
+            continue
+        line = 1 if pitch == 'F3' else 3
+        for left, right, rows in staves:
+            if not (left <= cx < x <= right) or abs(rows[line] - cy) > 0.06 * em or abs(rows[2] - y) > 0.75 * em:
+                continue
+            offset = 2 * (line - 2) + (rows[2] - y) * 8 / (rows[4] - rows[0])
+            if abs(offset - round(offset)) >= 0.49:
+                continue
+            octave, index = divmod('CDEFGAB'.index(pitch[0]) + round(offset), 7)
+            choices.add(('CDEFGAB'[index], int(pitch[1]) + octave, pitch, cy))
+    return choices.pop() if len(choices) == 1 else None
 
 
 def _signatures(signs, clefs, heads, skipped: Counter) -> list[dict]:
@@ -54,20 +75,27 @@ def _signatures(signs, clefs, heads, skipped: Counter) -> list[dict]:
         if not start:
             continue
         kind = start[0][0]
-        if kind not in _ORDER or any(s[0] != kind or s[4] is None for s in start):
+        single_arrow = kind in _ARROWS and len(start) == 1
+        if (kind not in _ORDER and not single_arrow) or any(s[0] != kind or s[4] is None for s in start):
             skipped['uncertain_sequence'] += len(start)
             continue
         letters = ''.join(s[4][0] for s in start)
-        if not _ORDER[kind].startswith(letters):
+        if not single_arrow and not _ORDER[kind].startswith(letters):
             skipped['unexpected_order'] += len(start)
             continue
         if any(left < x < start[-1][1] and abs(y - center) < 0.94 * height and 0.8 * height < size < 1.25 * height
                for x, y, size in heads):
             skipped['after_note'] += len(start)
             continue
-        fifths = len(start) if kind == 'sharp' else -len(start)
+        base = _ARROWS.get(kind, kind)
+        fifths = len(start) if base == 'sharp' else -len(start)
+        if single_arrow and not _ORDER[base].startswith(letters):
+            # An arrow on A alone does not specify the ordinary one-flat key.
+            fifths = 0
         labels.append(dict(x=round(left, 2), center=round(center, 2), height=round(height, 2), clef=clef,
                            fifths=fifths, signs=[[s[0], s[1], s[2]] for s in start]))
+        if single_arrow:
+            labels[-1]['key_accidentals'] = {letters: kind}
     return labels
 
 
@@ -81,6 +109,8 @@ def key_labels(signs, page) -> tuple[list, Counter]:
         key = sign['mark'], sign['x'], sign['y']
         glyph = glyphs.get(key)
         note = _pitch(glyph, clefs, staves) if glyph else None
+        if glyph and note is None and sign['mark'] in _ARROWS:
+            note = _arrow_pitch(glyph, clefs, staves)
         printed.append((*key, sign['size'], note))
     skipped = Counter()
     return _signatures(printed, clefs, heads, skipped), skipped
