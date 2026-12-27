@@ -115,7 +115,8 @@ ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
 # The arrow gives a tuning direction. Keep the base pitch if the score gives no interval.
 ACCIDENTAL_ALTERS['flat-up'] = -1
 ACCIDENTAL_ALTERS['sharp-down'] = 1
-NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'fermata', 'fermata_inverted', 'shared_fermata', 'accidental')
+NOTE_FIELDS = ('articulations', 'ornaments', 'mark_placement', 'mark_parentheses', 'fermata',
+               'fermata_inverted', 'shared_fermata', 'accidental')
 
 
 _ITALIAN_TEMPOS = frozenset({
@@ -832,6 +833,9 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 mark = 'breath-mark-upbow'
             event.setdefault(field, []).append(mark)
             event.setdefault('mark_placement', {})[mark] = side
+            if symbol.get('parentheses') and mark in ('breath-mark', 'breath-mark-upbow'):
+                record['parentheses'] = True
+                event.setdefault('mark_parentheses', []).append(mark)
         records.append(record)
     return sorted(records, key=lambda m: (m['staff'], m['bar'], m['onset']))
 

@@ -517,6 +517,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 arrows = Counter()
                 parentheses = set()
                 upbows = set()
+                enclosed_breaths = set()
                 symbol_sides = {}
                 side_overrides = {}
                 enclosed_levels = set()
@@ -568,6 +569,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         key = int(remark[1]) - 1, remark[2]
                         assert key not in side_overrides, f'Duplicate side remark in {b_content!r}.'
                         side_overrides[key] = remark[3]
+                        i += remark.end()
+                        continue
+                    if b_content.startswith('[r:paren', i):
+                        remark = re.match(r'\[r:paren ([1-9]\d*) (breath-mark(?:-upbow)?)\]', b_content[i:])
+                        assert remark and not events, f'Invalid parentheses remark in {b_content!r}.'
+                        key = int(remark[1]) - 1, remark[2]
+                        assert key not in enclosed_breaths, f'Duplicate parentheses remark in {b_content!r}.'
+                        enclosed_breaths.add(key)
                         i += remark.end()
                         continue
                     if b_content.startswith('[r:upbow', i):
@@ -1019,6 +1028,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     symbol_sides[index - 1, 'breath-mark-upbow'] = symbol_sides[index - 1, 'breath-mark']
                     if 'breath-mark' not in marks:
                         del symbol_sides[index - 1, 'breath-mark']
+                for index, mark in sorted(enclosed_breaths):
+                    assert index < len(events) and mark in events[index]['articulations'], (
+                        f'Unmatched parentheses remark in {b_content!r}.')
+                    events[index].setdefault('mark_parentheses', []).append(mark)
                 for (index, mark), side in symbol_sides.items():
                     if mark not in ('caesura', 'tremblement'):
                         side = side_overrides.pop((index, mark), side)
@@ -1235,6 +1248,9 @@ def _check_markings(bar: dict, parsed: dict, voice: int, label: str) -> None:
         want = sorted(repeated.elements())
         got = sorted((e['onset'], mark) for e in parsed['events'] for mark in e[key])
         assert got == want, f'{label} {key} {got} != {want}'
+    want = {(_frac(n['onset']), mark) for n in source for mark in n.get('mark_parentheses', ())}
+    got = {(e['onset'], mark) for e in parsed['events'] for mark in e.get('mark_parentheses', ())}
+    assert got == want, f'{label} breath parentheses {got} != {want}'
     for n in source:
         for mark, side in n.get('mark_placement', {}).items():
             if mark in n.get('articulations', ()) or mark in n.get('ornaments', ()):
@@ -1397,6 +1413,8 @@ def _xml_marks(bar: dict) -> Counter:
             for group in ('articulations', 'ornaments'):
                 for mark in n.get(group, ()):
                     marks[(mark, time, pitch, n.get('mark_placement', {}).get(mark))] += 1
+                    if mark in n.get('mark_parentheses', ()):
+                        marks[('parentheses', mark, time, pitch)] += 1
             if n.get('accidental'):
                 marks[(n['accidental'], time, pitch, bool(n.get('parentheses')))] += 1
             for item in n.get('accidental_marks', ()):
@@ -2135,6 +2153,13 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                             tags.append(mark)
                         if tags:
                             symbols[group] = tags
+                    for tag in el.findall('notations/other-notation'):
+                        if not (tag.text or '').startswith('parenthesized breath-mark'):
+                            continue
+                        mark = tag.text.split(' ', 1)[1]
+                        assert tag.get('type') == 'single' and tag.get('print-object') == 'no'
+                        assert mark in symbols.get('articulations', ()) and mark not in symbols.get('mark_parentheses', ())
+                        symbols.setdefault('mark_parentheses', []).append(mark)
                     if el.find('rest') is not None:
                         rests.append({'onset': onset, 'length': dur, 'voice': voice, **symbols})
                         continue

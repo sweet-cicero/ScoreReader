@@ -2492,6 +2492,11 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
                 else:
                     tags.append(f'<{name}{placement}/>')
             items.append(f'<{group}>' + ''.join(tags) + f'</{group}>')
+    # MusicXML has no parentheses attribute on a breath mark. Keep the shape on the visible sign.
+    for name in note.get('mark_parentheses', ()):
+        if name not in ('breath-mark', 'breath-mark-upbow') or name not in note.get('articulations', ()):
+            raise ValueError(f'Invalid parenthesized breath mark {name!r}.')
+        items.append(f'<other-notation type="single" print-object="no">parenthesized {name}</other-notation>')
     return '<notations>' + ''.join(items) + '</notations>' if items else ''
 
 
@@ -2949,7 +2954,8 @@ def _fill_bar_rests(bar: dict, target_dur: Fraction, src_rests: list[dict] | Non
     marked_rests: dict[tuple[int, Fraction], dict] = {}
     rest_cuts: dict[int, set[Fraction]] = {1: set()}
     for rest in src_rests or ():
-        tags = {k: rest[k] for k in ('fermata', 'fermata_inverted', 'ornaments', 'articulations', 'mark_placement')
+        tags = {k: rest[k] for k in ('fermata', 'fermata_inverted', 'ornaments', 'articulations',
+                                   'mark_placement', 'mark_parentheses')
                 if rest.get(k)}
         length = _exp_frac(rest.get('length', 0))
         if length <= 0:

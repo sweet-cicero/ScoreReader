@@ -222,6 +222,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                 'articulations': item.get('articulations', ()),
                 'ornaments': item.get('ornaments', ()),
                 'mark_placement': item.get('mark_placement', {}),
+                'mark_parentheses': item.get('mark_parentheses', ()),
                 'notes': [],
                 'graces': [],
             })
@@ -291,7 +292,7 @@ def _bar_voice_events(bar: dict, voice: int) -> list[dict]:
                     cn = {
                         k: v for k, v in n.items()
                         if is_first or k not in ('lyrics', 'lyric', 'syllabic', 'articulations', 'ornaments',
-                                                 'accidental', 'parentheses', 'accidental_marks')
+                                                 'accidental', 'parentheses', 'accidental_marks', 'mark_parentheses')
                     }
                     cn['onset'] = cur_on
                     cn['length'] = piece_len
@@ -782,6 +783,11 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
         notes = [event] if event['rest'] else event['notes']
         if any('breath-mark-upbow' in note.get('articulations', ()) for note in notes):
             prefix_fields.append(f'[r:upbow{i}]')
+        for name in sorted({mark for n in notes for mark in n.get('mark_parentheses', ())}):
+            if name not in ('breath-mark', 'breath-mark-upbow') or not any(
+                    name in n.get('articulations', ()) for n in notes):
+                raise ValueError(f'Invalid parenthesized breath mark {name!r}.')
+            prefix_fields.append(f'[r:paren {i} {name}]')
     tokens: list[str] = list(prefix_fields)
     bar_lyrics: dict[int, list[str]] = {v: [] for v in verse_nums}
     idx = 0

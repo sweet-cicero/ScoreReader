@@ -33,6 +33,24 @@ def _page(dynamics, markings=()):
 
 
 class MarkExports(unittest.TestCase):
+    def test_parentheses_must_match_the_breath_shape_in_each_export(self):
+        page, _ = _page([])
+        parts = page['parts']
+        note = parts[0][1]['notes'][0]
+        marks = ['breath-mark-upbow', 'breath-mark']
+        note.update(articulations=marks, mark_placement=dict.fromkeys(marks, 'above'),
+                    mark_parentheses=['breath-mark-upbow'])
+        page['musicxml'] = musicxml(parts)
+        abc = parse_abc(to_abc(parts), strict_meter=False)
+        label = dict(_label('breath-mark'), placement='above', parentheses=True, shape='upbow')
+        self.assertEqual(compare([label], page, abc)[1], [])
+        note['mark_parentheses'] = ['breath-mark']
+        other = parse_abc(to_abc(parts), strict_meter=False)
+        self.assertEqual(compare([label], page, other)[1][0]['missing'], ['abc'])
+        page['musicxml'] = musicxml(parts)
+        self.assertEqual(compare([label], page, abc)[1][0]['missing'], ['xml'])
+        self.assertEqual(compare([label], page, other)[1][0]['missing'], ['xml', 'abc'])
+
     def test_breath_comma_and_upbow_share_a_note(self):
         page, _ = _page([])
         parts = page['parts']

@@ -150,6 +150,31 @@ class MarkingsTest(unittest.TestCase):
         self.assertIn('!breath!!breath!C', to_abc([bars]))
         self.assertEqual(check_exports([bars], {}), {})
 
+    def test_parentheses_on_one_of_two_breath_marks(self):
+        from bench.audit_markings import check_exports, check_split
+        from bench.test_abc_roundtrip import _note
+        from scorereader.abc_export import to_abc
+        from scorereader.music import musicxml
+
+        for shape in ('breath-mark', 'breath-mark-upbow'):
+            with self.subTest(shape=shape):
+                note = _note(1, 1, 1, 'G', 4, x=85)
+                bars = [dict(notes=[_note(0, 1, 1, 'C', 4, x=55), note], clef='G', key=0)]
+                comma = dict(mark='breath-mark', staff=0, x=115, y=95, target_x=85)
+                vee = dict(comma, shape='upbow', x=132, y=88)
+                (comma if shape == 'breath-mark' else vee)['parentheses'] = True
+                records = attach(self.staves, {0: bars}, [vee, comma])
+                self.assertEqual([m.get('shape') for m in records if m.get('parentheses')],
+                                 [None] if shape == 'breath-mark' else ['upbow'])
+                self.assertEqual(note['mark_parentheses'], [shape])
+                xml, abc = musicxml([bars]), to_abc([bars])
+                self.assertEqual(xml.count('<breath-mark'), 2)
+                self.assertIn(f'print-object="no">parenthesized {shape}</other-notation>', xml)
+                self.assertEqual(abc.count('!breath!'), 2)
+                self.assertIn(f'[r:paren 2 {shape}]', abc)
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+
     def test_a_comma_and_a_v_on_the_same_note(self):
         from bench.audit_markings import check_exports
         from bench.test_abc_roundtrip import _note

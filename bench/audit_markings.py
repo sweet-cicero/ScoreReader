@@ -144,6 +144,8 @@ def _note_marks(parts: list) -> Counter:
                     for group in ('articulations', 'ornaments'):
                         for mark in n.get(group, ()):
                             result[key, mark, n.get('mark_placement', {}).get(mark)] += 1
+                            if mark in n.get('mark_parentheses', ()):
+                                result[key, mark, 'parentheses'] += 1
                     if n.get('accidental'):
                         result[key, n['accidental'], bool(n.get('parentheses'))] += 1
                     for item in n.get('accidental_marks', ()):

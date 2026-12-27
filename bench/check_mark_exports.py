@@ -61,6 +61,8 @@ def _note_marks(note, onset, grace=False, rest=False):
     for group in ('articulations', 'ornaments'):
         for mark in note.get(group, ()):
             item = dict(mark=mark, onset=onset, placement=note.get('mark_placement', {}).get(mark))
+            if mark in note.get('mark_parentheses', ()):
+                item['parentheses'] = True
             if mark == 'breath-mark-upbow':
                 item.update(mark='breath-mark', shape='upbow')
             yield item
