@@ -105,7 +105,8 @@ class ReferenceTest(unittest.TestCase):
         for text, mark in [('Sing Alleluia only at very end.', 'repeat'),
                            ('Continue to "Next hymn ..."', 'proceed'),
                            ('(Continue with "Next hymn," etc.)', 'proceed'),
-                           ('Proceed immediately with Evlogitaria', 'proceed')]:
+                           ('Proceed immediately with Evlogitaria', 'proceed'),
+                           ('Proceed to “The next verse...” in Tone 6.', 'proceed')]:
             with self.subTest(text=text):
                 cue, = _page([_run('Times-Italic', text, x=40, size=12)])['marks']
                 self.assertEqual((cue['mark'], cue['text']), (mark, text))

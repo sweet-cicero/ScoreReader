@@ -202,13 +202,35 @@ def _read(grey, box, space, psm='7'):
     x, y, right, bottom = box
     pad = round(space * 0.4)
     raw = grey[max(0, y - pad):bottom + pad, max(0, x - pad):right + pad]
-    image = cv2.resize(raw, None, fx=1.4, fy=1.4, interpolation=cv2.INTER_CUBIC)
-    try:
-        words = ocr._line(image, lang='eng', psm=psm)
-    except OSError:
-        return ''
-    text = ' '.join(w[0] for w in words)
-    return _quotes(re.sub(r'^Proceedto ', 'Proceed to ', text))
+
+    def read_line(crop, scale):
+        image = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        try:
+            words = ocr._line(image, lang='eng', psm=psm)
+        except OSError:
+            return ''
+        text = ' '.join(w[0] for w in words)
+        return _quotes(re.sub(r'^Proceedto ', 'Proceed to ', text))
+
+    text = read_line(raw, 1.4)
+    cue = re.fullmatch(r'(Proceed to “)([^”]+)(” in Tone [1-8]\.?)', text)
+    if not cue:
+        return text
+    # A small dot can disappear when OCR reads the closing quotation mark.
+    if re.search(r'(?<!\.)\.\.”', text):
+        retry = read_line(raw, 1.2)
+        return retry if retry == text.replace('..”', '...”') else text
+    # Widen gaps in italic text. Accept added spaces only if all letters and punctuation agree.
+    blank = (raw > 160).all(axis=0)
+    copies = np.ones(raw.shape[1], dtype=int)
+    for a, b in np.flatnonzero(np.diff(np.r_[False, blank, False])).reshape(-1, 2):
+        if b - a >= 0.15 * space:
+            copies[a:b] = 2
+    retry = read_line(np.repeat(raw, copies, axis=1), 1.2)
+    title = ' ?'.join(map(re.escape, cue[2]))
+    if len(retry) > len(text) and re.fullmatch(re.escape(cue[1]) + title + re.escape(cue[3]), retry):
+        return retry
+    return text
 
 
 def _direction(text, kind, box, staff, x):

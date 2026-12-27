@@ -422,6 +422,21 @@ class MarginalNavigationTest(unittest.TestCase):
         self.assertEqual(check_exports([bars], {}), {})
         self.assertEqual(check_split([bars], {}), {})
 
+    def test_quoted_direction_with_a_tone_number(self):
+        self.grey[202:220, 185:515:3] = 0
+        for first, second, expected in [
+            ('The next..', 'The next...', 'The next...'),
+            ('Thenext verse', 'The next verse', 'The next verse'),
+            ('The next verse', 'The last verse', 'The next verse'),
+            ('An old book', 'A no ld book', 'An old book'),
+        ]:
+            with self.subTest(first=first):
+                replies = [[(f'Proceedto "{title}" in Tone 6.', 6, 320, 90)] for title in (first, second)]
+                with patch('scorereader.ocr._line', side_effect=replies):
+                    cue, = scan_navigation.read(self.grey, [self.staff], 10, [])
+                self.assertEqual(cue['text'], f'Proceed to “{expected}” in Tone 6.')
+                self.assertEqual((cue['mark'], cue['target_x']), ('proceed', 520))
+
     def test_verse_repeat_across_a_page_crop(self):
         self.grey[205:225, 120:846:3] = 0
         self.grey[272:290, 190:776:3] = 0

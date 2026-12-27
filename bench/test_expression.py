@@ -1075,12 +1075,16 @@ class ExpressionTest(unittest.TestCase):
 
     def test_continue_with_a_title_or_an_immediate_entry(self):
         for text, y in [('(Continue with "Next hymn," etc.)', 168),
-                        ('Proceed immediately with Evlogitaria', 72)]:
+                        ('Proceed immediately with Evlogitaria', 72),
+                        ('Proceed to “The next hymn...” in Tone 8.', 168),
+                        ('Proceed to "The next verse" in Tone 4', 168)]:
             with self.subTest(text=text):
                 words = [_word(t, 500 - (len(text.split()) - i) * 24, y) for i, t in enumerate(text.split())]
                 cue, = expression.vector(words, _STAVES)
                 self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
         self.assertIsNone(expression.normalize('Proceed immediately with the meeting'))
+        self.assertIsNone(expression.normalize('Proceed to another hymn in Tone 1.'))
+        self.assertIsNone(expression.normalize('Proceed to “The next hymn” in Tone 9.'))
 
     def test_singing_instructions_at_a_verse_or_ending(self):
         for line in ('Sing the fourth time', 'Sung after each verse', '(Sung after each Psalm verse)',

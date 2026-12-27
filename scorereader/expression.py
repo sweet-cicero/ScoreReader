@@ -168,6 +168,7 @@ _RUBRIC = re.compile(
 
 _CONTINUE = re.compile(
     r'(?i:(\()?continue (?:to|with) (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)(?: etc)?[.]?(?(1)\)))'
+    r'|(?i:proceed to (?:"[^"]+"|“[^”]+”) in tone [1-8]\.?)'
     r'|(?i:proceed immediately (?:to|with)) [A-Z][\w-]+(?: [A-Z][\w-]+)*[.]?')
 _PAGE_TURN = re.compile(
     r'(\()?continue on (?:the )?next page(?: with (?:verse [1-9]\d*|the (?:kathisma|refrain|chorus)))?\.?(?(1)\))'
@@ -415,7 +416,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
     key = _key(first['text']).split(' ')[0]
     repeat = (key in _REPEAT_STARTS or key in _ENDING_STARTS or key in ('sing', 'sung')
               or _numeric_start(first['text'], row, start))
-    limit = 20 if repeat or key in ('continue', 'sung', 'optional') else 6
+    limit = 20 if repeat or key in ('continue', 'proceed', 'sung', 'optional') else 6
     for j in range(start, min(start + limit, len(row))):
         word = row[j]
         # A printer can leave a wider gap before the beat unit.
@@ -440,6 +441,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,)').isdigit())
                            and not (key == 'continue' and _TITLE_END.fullmatch(token))
+                           and not (key == 'proceed' and words[-1].lower() == 'tone' and re.fullmatch(r'[1-8]\.?', token))
                            and not (repeat and token == '×')
                            and not (words[-1].lower().rstrip('.') in ('mvt', 'movement') and token.isdigit())
                            and not (repeat and token in ('"', '“', '”', 'ʺ', '\x93', '\x94'))
