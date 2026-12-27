@@ -139,7 +139,7 @@ class EngravedMarkingsTest(unittest.TestCase):
         from tools.verovio_synth import SMUFL_FONTS, _render_svg_to_grey
 
         for font in SMUFL_FONTS:
-            for beats, level, onset in ((2, 'mf', 0), (3, 'sfz', 0), (4, 'sfz', 1)):
+            for beats, level, onset in ((1, 'p', 0), (2, 'mf', 0), (3, 'sfz', 0), (4, 'sfz', 1)):
                 with self.subTest(font=font, beats=beats, level=level, onset=onset):
                     score = _response(beats, level, onset)
                     source = musicxml_to_parts(io.StringIO(score))[0]

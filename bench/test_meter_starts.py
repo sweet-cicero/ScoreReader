@@ -44,6 +44,27 @@ def test_five_with_a_closed_lower_loop():
     assert not meter._flat_top_five(ink)
 
 
+def test_one_quarter_time():
+    staff = dict(space=20, rows=[10, 30, 50, 70, 90], thick=1)
+    sign = dict(x0=10, x1=55)
+    ink = np.zeros((105, 70), np.uint8)
+    cv2.putText(ink, '4', (16, 86), cv2.FONT_HERSHEY_TRIPLEX, 1.5, 1, 3)
+    cv2.line(ink, (24, 22), (35, 16), 1, 4)
+    cv2.line(ink, (35, 15), (35, 46), 1, 7)
+
+    def read(image):
+        layers = dict(ink=image, number_ink=image, lines=np.zeros_like(image))
+        return meter.read_meter(layers, staff, sign)[0]
+
+    assert read(ink) == (1, 4, None)
+    # A single stem lacks the upper stroke. A four has a crossbar below the middle.
+    stem = ink.copy()
+    stem[:50, :31] = 0
+    assert read(stem) != (1, 4, None)
+    cv2.line(ink, (24, 36), (42, 36), 1, 4)
+    assert read(ink) != (1, 4, None)
+
+
 def test_seven_quarter_and_eighth_signatures():
     staff = dict(space=20, rows=[10, 30, 50, 70, 90], thick=1)
     sign = dict(x0=10, x1=55)

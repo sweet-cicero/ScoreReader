@@ -1609,7 +1609,7 @@ _SMUFL_DIGITS = {
 }
 VALID_METERS = {
     (2, 2), (3, 2), (4, 2),
-    (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4),
+    (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4),
     (3, 8), (6, 8), (7, 8), (9, 8), (12, 8),
 }
 _DIGIT_HOLES = {'2': 0, '3': 0, '4': 1, '5': 0, '6': 1, '8': 2, '9': 1, '12': 0}
@@ -1705,6 +1705,25 @@ def _flat_top_five(crop: np.ndarray) -> bool:
             and crop[:h // 4, :w // 4].mean() > 0.55
             and crop[h // 4:h // 3, w // 2:].mean() < 0.25
             and crop[h // 2:, 4 * w // 5:].mean() > 0.4)
+
+
+def _one_above_four(upper: np.ndarray, lower: np.ndarray) -> bool:
+    """Check for a narrow one centered above a wider four."""
+    y, x = np.nonzero(upper)
+    ly, lx = np.nonzero(lower)
+    if not len(x) or not len(lx):
+        return False
+    digit = upper[y.min():y.max() + 1, x.min():x.max() + 1]
+    height, width = digit.shape
+    base = lx.max() - lx.min() + 1
+    if (height < 8 or not 0.3 * height <= width <= 0.75 * height or width > 0.8 * base
+            or abs(x.mean() - lx.mean()) > 0.2 * base):
+        return False
+    # The long vertical stroke distinguishes one from seven. A four has a crossbar to the left.
+    upright = (digit.mean(axis=0) >= 0.8).mean()
+    left = digit[:, :max(1, round(0.2 * width))]
+    return bool(upright >= 0.25 and left[:height // 2].any()
+                and not left[round(0.55 * height):round(0.8 * height)].any())
 
 
 def _seven(crop: np.ndarray) -> bool:
@@ -1914,6 +1933,9 @@ def read_meter(layers: dict, staff: dict, sign: dict) -> tuple[tuple[int, int, s
     l_scores = _digit_scores(lower, ('2', '4', '8'))
     if not u_scores or not l_scores:
         return None, 0.0
+    # TimeNet has no class for a single one. Check its shape only above a recognized four.
+    if max(l_scores, key=l_scores.get) == '4' and l_scores['4'] >= 0.5 and _one_above_four(upper, lower):
+        u_scores = {'1': 0.95}
     best_pair = None
     best_conf = -1.0
     for num, den in VALID_METERS:
