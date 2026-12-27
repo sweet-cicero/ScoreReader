@@ -530,6 +530,8 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 editorial = []
                 dynamics: list[dict] = []
                 markings: list[dict] = []
+                annotations = []
+                tempos = []
                 articulations: list[str] = []
                 ornaments: list[str] = []
                 events: list[dict] = []
@@ -635,6 +637,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             match = re.fullmatch(r'Q:([13])/(1|2|4|8|16)=([1-9][0-9]{0,2})'
                                                  r'(?: " \(([𝅝𝅗𝅥♩♪]\.? = (?:[1-9][0-9]{0,2}|[𝅝𝅗𝅥♩♪]\.?))\)")?', field)
                             assert match, f'Invalid tempo field {field!r}.'
+                            tempos.append((pos, Fraction(int(match[1]), int(match[2])), int(match[3])))
                             dotted = match[1] == '3'
                             denom = int(match[2])
                             if dotted:
@@ -656,6 +659,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         annotation = re.match(r'"([_^])([^"\\|]+)"', b_content[i:])
                         if not annotation:
                             raise AssertionError(f'Invalid annotation in {b_content!r}.')
+                        annotations.append((pos, annotation[2], 'above' if annotation[1] == '^' else 'below'))
                         # Restore the canonical semicolon in directions without changing accented syllables.
                         text = annotation[2].replace('\u037e', ';')
                         if quote_positions:
@@ -1066,7 +1070,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 bars_out.append({
                     'key': cur_key, 'clef': cur_clef, 'time': cur_time, 'key_accidentals': dict(key_arrows),
                     'duration': pos, 'events': events, 'pitched_events': pitched_evs, 'dynamics': dynamics,
-                    'markings': markings,
+                    'markings': markings, 'annotations': annotations, 'tempos': tempos,
                     'repeat_forward': bar_fwd, 'repeat_backward': bar_bwd, **ending,
                     'bar_style': 'light-light' if barline == '||' else None,
                     'w_lines': [],
@@ -1771,8 +1775,55 @@ def _run_verovio_load(tk, single_abc: str) -> tuple[bool, str, str]:
     return ok, mei, stderr_txt
 
 
+def check_unsupported_marks(voice: dict, messages: list[str], result: dict) -> None:
+    """Verify each unsupported mark with abcjs. Fail on any other warning or lost mark."""
+    expected = Counter()
+    warnings = Counter()
+    tempos = Counter()
+    durations = []
+    for j, bar in enumerate(voice['bars']):
+        durations.append(round(float(bar['duration']), 6))
+        for onset, beat, speed in bar['tempos']:
+            warnings['[Warning] ABC import: Tempo definitions are not fully supported yet'] += 1
+            tempos[j, round(float(onset), 6), beat, speed] += 1
+        for onset, text, side in bar['annotations']:
+            warnings['[Warning] ABC import: Annotations are not fully support yet'] += 1
+            expected[j, round(float(onset), 6), text, side] += 1
+        for event in bar['events']:
+            for symbol in event['articulations']:
+                if symbol not in ('breath-mark', 'breath-mark-upbow'):
+                    continue
+                warnings['[Warning] ABC import: Decoration breath not supported'] += 1
+                side = event.get('mark_placement', {}).get(symbol, '')
+                expected[j, round(float(event['onset']), 6), 'breath', side] += 1
+        for mark in bar['dynamics']:
+            name = mark['mark']
+            kind = name.removesuffix('-stop')
+            if kind not in ('crescendo', 'diminuendo'):
+                continue
+            token = kind + (')' if name.endswith('-stop') else '(')
+            warnings[f'[Warning] ABC import: Decoration {token} not supported'] += 1
+            # abcjs stores a final stop on the barline. Only notes carry its position.
+            side = '' if mark['onset'] == bar['duration'] else mark['placement']
+            expected[j, round(float(mark['onset']), 6), token, side] += 1
+    assert warnings and Counter(messages) == warnings, f'Unexpected Verovio warnings {messages}'
+    assert [round(t, 6) for t in result['durations']] == durations, 'abcjs changed the measure lengths.'
+    actual_tempos = Counter((j, round(t, 6), beat, speed) for j, t, beat, speed in result.get('tempos', ()))
+    assert actual_tempos == tempos, f'abcjs tempo mismatch {actual_tempos} != {tempos}.'
+    actual = Counter((j, round(t, 6), text, side) for j, t, text, side in result['marks'])
+    assert actual == expected, f'abcjs missed {expected - actual} and added {actual - expected}.'
+
+
+def _check_abcjs(single_abc: str, voice: dict, messages: list[str]) -> None:
+    """Run a second importer on the same voice without removing the unsupported signs."""
+    script = Path(__file__).with_name('abc_import.cjs')
+    result = subprocess.run(['node', str(script)], input=single_abc, capture_output=True, encoding='utf-8', timeout=30)
+    assert result.returncode == 0 and not result.stderr, f'abcjs failed to check the voice. {result.stderr}'
+    check_unsupported_marks(voice, messages, json.loads(result.stdout))
+
+
 def verify_with_verovio(abc_text: str, parsed_abc: dict) -> None:
-    """Cross-validates every voice in Verovio 6.4.1 with zero warnings/errors and MEI checks."""
+    """Check every voice in Verovio. Verify unsupported markings with abcjs."""
     tk = _get_verovio_tk()
     if tk is None:
         return
@@ -1805,7 +1856,11 @@ def verify_with_verovio(abc_text: str, parsed_abc: dict) -> None:
                 and has_slur
                 and all(slur_321_warn_re.fullmatch(ln) for ln in err_lines)
             )
-            assert allowed, f'Verovio emitted stderr warning/error on {vid}:\n{stderr_txt}\n{single_abc}'
+            if not allowed:
+                assert all(line.startswith('[Warning] ABC import: ') for line in err_lines), (
+                    f'Verovio emitted stderr warning/error on {vid}:\n{stderr_txt}\n{single_abc}')
+                _check_abcjs(single_abc, vdata, err_lines)
+                print(f'Verovio import limits for {vid}. abcjs verified {len(err_lines)} markings.', file=sys.stderr)
         root = ET.fromstring(mei)
         ns = {'m': 'http://www.music-encoding.org/ns/mei'}
         measures = root.findall('.//m:measure', ns)
@@ -2972,7 +3027,7 @@ def run_cli_smoke(use_external: bool = True) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description='Offline ABC 2.1 round-trip & Verovio/music21 verifier')
-    parser.add_argument('--no-external', action='store_true', help='Skip Verovio and music21 checks')
+    parser.add_argument('--no-external', action='store_true', help='Skip Verovio, abcjs, and music21 checks')
     parser.add_argument('--dev-dir', action='append', default=[], help='Specific cached dev dir(s) to check')
     parser.add_argument('--clean-pages', type=int, default=15, help='Number of live .clean.png pages to read')
     parser.add_argument('--verbose', action='store_true')

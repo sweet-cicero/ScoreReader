@@ -2728,7 +2728,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--dev-abc-dir', type=Path, default=None, help='Validate pre-generated live .abc outputs in this dir')
     parser.add_argument('--jobs', type=int, default=10, help='Parallel jobs for Tier 4 live PDF runs')
     parser.add_argument('--tier', choices=['1', '2', '3', '4', 'all'], default='all', help='Which tier(s) to run')
-    parser.add_argument('--no-external', action='store_true', help='Skip Verovio and music21 external checks')
+    parser.add_argument('--no-external', action='store_true', help='Skip Verovio, abcjs, and music21 external checks')
     parser.add_argument('--verbose', action='store_true', help='Print per-test results')
     args = parser.parse_args(argv)
 

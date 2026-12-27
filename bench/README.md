@@ -43,6 +43,24 @@ If no legacy file is present, the reader checks the installed classifiers.
 For LitChoir evaluation, use weights that exclude the test hymn or disable the models.
 Record all active weights and any training overlap. Keep fold weights outside Git.
 
+## Check ABC imports
+
+For external tests, install Verovio and music21 in the Python test environment.
+For tempo values, hairpins, breath marks, and text annotations, also install Node.js and abcjs in the test environment.
+
+```sh
+npm install --prefix out/abc-check --ignore-scripts abcjs@6.7.3
+export NODE_PATH="$PWD/out/abc-check/node_modules"
+python -m bench.test_abc_roundtrip
+python -m bench.test_abc_e2e
+```
+
+Verovio can load a voice and omit tempo values, hairpins, breath marks, or text.
+The test reports this limit. It requires one matching warning for each unsupported sign.
+The test sends the same voice to abcjs and checks each sign, measure, time, and measure length.
+It also checks placement where the importer supplies it. A barline stop inherits the side of the hairpin.
+Other import errors still fail the test. A successful second reading does not establish that Verovio displays the marks.
+
 ## Score markings
 
 Run the tests from the repository root. The first command uses generated images and needs no private scores.
