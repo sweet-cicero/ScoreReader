@@ -99,6 +99,27 @@ class DynamicsTest(unittest.TestCase):
         result = attach(staves, bars, marks)
         self.assertEqual([(m['onset'], m['end_bar'], m['end_onset']) for m in result], [(2, 0, 3)] * 3)
 
+    def test_level_after_a_parallel_diminuendo_during_a_held_note(self):
+        # The choir holds a dotted half. Two other staves print the same triplet.
+        staves = [dict(x0=10, x1=420, rows=[100 + i * 120 + n * 10 for n in range(5)],
+                       system=0, number=i, barlines=[10, 330, 420]) for i in range(7)]
+        for x, moving, beat in [(278, 2, Fraction(8, 3)), (278, 1, 2), (260, 2, 2)]:
+            bars = {i: [dict(notes=[dict(x=180, onset=0, length=3)],
+                             rests=[dict(x=302, onset=3, length=1)])] for i in range(6)}
+            for i in (0, 5, 6):
+                bars[i] = [dict(notes=[dict(x=180, onset=0, length=2), dict(x=255, onset=2, length=2)])]
+            for i in (0, 5)[:moving]:
+                bars[i][0] = dict(notes=[dict(x=180, onset=0, length=2),
+                                         dict(x=255, onset=2, length=Fraction(2, 3)),
+                                         dict(x=285, onset=Fraction(8, 3), length=Fraction(2, 3)),
+                                         dict(x=314, onset=Fraction(10, 3), length=Fraction(2, 3))])
+            marks = [m for i in range(1, 5) for m in (
+                dict(mark='diminuendo', x=154, x2=249, y=80 + 120 * i),
+                dict(mark='p', x=x, y=80 + 120 * i))]
+            result = attach(staves, bars, marks)
+            self.assertEqual([m['end_onset'] for m in result if m['mark'] == 'diminuendo'], [2] * 4)
+            self.assertEqual([m['onset'] for m in result if m['mark'] == 'p'], [float(beat)] * 4)
+
     def test_short_diminuendo_at_a_shared_entrance(self):
         staves = [dict(x0=10, x1=400, rows=[100 + i * 120 + 10 * n for n in range(5)], system=0, number=i)
                   for i in range(4)]

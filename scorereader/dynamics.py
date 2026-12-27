@@ -1782,12 +1782,25 @@ def _choir_releases(events: list, staves: list[dict], anchors: dict[int, list[_A
         if len(beats) != 1:
             continue
         beat = beats[0]
+        # The printed level can follow the tip during a held note. Check the next attack in the moving parts.
+        level_x = median(events[k][1]['x'] for _, k, _ in parts.values())
+        later = {}
+        if all(events[k][1]['x'] - events[j][1]['x2'] > 2 * gap
+               and abs(events[k][1]['x'] - level_x) < gap for j, k, _ in parts.values()):
+            for staff in support[beat]:
+                nearest = min((p for p in anchors[staff] if not p.rest and p.bar == stop[0]
+                               and beat <= p.onset < stop[1]), key=lambda p: abs(p.x - level_x))
+                if beat < nearest.onset and abs(nearest.x - level_x) < 1.5 * gap:
+                    later.setdefault(nearest.onset, set()).add(staff)
+        confirmed = [t for t, voices in later.items() if len(voices) >= 2]
         for i, (j, k, held) in parts.items():
             _, wedge, start, _, side, space = events[j]
             if start.time >= (stop[0], beat):
                 continue
             target = replace(held, x=tip, onset=beat, length=Fraction(0))
             events[j] = i, wedge, start, target, side, space
+            if len(confirmed) == 1:
+                target = replace(target, x=level_x, onset=confirmed[0])
             events[k] = i, events[k][1], target, None, side, space
 
 
