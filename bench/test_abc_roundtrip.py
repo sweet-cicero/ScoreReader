@@ -551,6 +551,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                 dynamics: list[dict] = []
                 markings: list[dict] = []
                 annotations = []
+                indexed_quotes = {}
                 tempos = []
                 articulations: list[str] = []
                 ornaments: list[str] = []
@@ -563,6 +564,14 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     ch = b_content[i]
                     if ch.isspace():
                         i += 1
+                        continue
+                    if b_content.startswith('[r:quotes@', i):
+                        remark = re.match(r'\[r:quotes@([1-9]\d*) ((?:\d+ )*\d+)\]', b_content[i:])
+                        assert remark and not annotations and not events, f'Invalid quote remark in {b_content!r}.'
+                        index = int(remark[1])
+                        assert index not in indexed_quotes, f'Duplicate quote remark in {b_content!r}.'
+                        indexed_quotes[index] = list(map(int, remark[2].split()))
+                        i += remark.end()
                         continue
                     quote_positions = []
                     if b_content.startswith('[r:quotes ', i):
@@ -683,6 +692,9 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         annotations.append((pos, annotation[2], 'above' if annotation[1] == '^' else 'below'))
                         # Restore the canonical semicolon in directions without changing accented syllables.
                         text = annotation[2].replace('\u037e', ';')
+                        if len(annotations) in indexed_quotes:
+                            assert not quote_positions, f'Duplicate quote remark in {b_content!r}.'
+                            quote_positions = indexed_quotes.pop(len(annotations))
                         if quote_positions:
                             chars = list(text)
                             for j, index in enumerate(quote_positions):
@@ -1052,6 +1064,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         if rest_after.startswith('(3:2:1'):
                             raise AssertionError(f'Adjacent (3:2:1 markers in {b_content!r}')
 
+                assert not indexed_quotes, f'Unmatched quote remark in {b_content!r}.'
                 assert not wedge_ids, f'Unmatched wedge remark in {b_content!r}.'
                 assert not enclosed_levels, f'Unmatched dynamic remark in {b_content!r}.'
                 for index in upbows:

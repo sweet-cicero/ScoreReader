@@ -562,6 +562,24 @@ def _editorial_abc(notes: list[dict]) -> str:
     return ''.join(labels)
 
 
+def _quote_remarks(body: str) -> str:
+    """Place quote positions before the first decoration in the measure."""
+    if '[r:"quotes ' not in body:
+        return body
+    # abcjs treats a field between two annotations as a chord. Count visible annotations in print order.
+    prefix = []
+
+    def move(match):
+        if not match.start():
+            return match[0]
+        index = 1 + len(re.findall(r'"[_^][^"]+"', body[:match.start()]))
+        prefix.append(_remark(f'quotes@{index} {match[1]}'))
+        return ''
+
+    music = re.sub(r'\[r:"quotes ([0-9 ]+)"\]', move, body)
+    return ''.join(prefix) + music
+
+
 def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
                       state: dict, verse_nums: list[int],
                       verse_state: dict[int, dict],
@@ -855,7 +873,7 @@ def _render_bar_voice(bar: dict, voice: int, fallback_dur: Fraction,
             raise ValueError('A courtesy key must have a printed sign.')
         tokens.append('"^Next key ' + ' '.join(signs) + '"')
     state['tied_alters'] = tied_in
-    return ' '.join(tokens), bar_lyrics
+    return _quote_remarks(' '.join(tokens)), bar_lyrics
 
 
 def _grace_group(graces: list[dict], bar_alters: dict, key_map: dict) -> str:

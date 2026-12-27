@@ -176,6 +176,46 @@ _REFRAIN_INSTRUCTION = re.compile(
 _VERSE_END = re.compile(r'End here after [Vv]erse [1-9][0-9]?\.?')
 
 
+_PITCH_INSTRUCTION = re.compile(
+    r'(?:tone \d+, (?:first|second|third|fourth) mode - )?'
+    r'(?:(?:may be |typically )?sung (?:(?:in|as) soft chromatic )?'
+    r'|soft chromatic(?:[,:]? | ?- ?)(?:(?:is )?sung )?)'
+    r'with (?:[A-G][- ]|"[A-G]" |“[A-G]” )(?:flat|sharp|natural)\.?', re.I)
+
+
+def _pitch_instruction(text: str) -> bool:
+    if text.startswith('(') and text.endswith(')'):
+        text = text[1:-1]
+    return bool(_PITCH_INSTRUCTION.fullmatch(text))
+
+
+def printed_instructions(page) -> list[dict]:
+    """Read printed score instructions from PDF text annotations."""
+    try:
+        annotations = getattr(page, 'annots', ())
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # A damaged annotation must not prevent recognition of the score.
+        return []
+    words = []
+    for item in annotations:
+        data = item.get('data', {})
+        text = item.get('contents')
+        # Require the print flag. Ignore invisible, hidden, and no-view annotations.
+        flags = data.get('F', 0)
+        if (getattr(data.get('Subtype'), 'name', '') != 'FreeText'
+                or not isinstance(flags, int) or not flags & 4 or flags & (1 | 2 | 32)
+                or data.get('CA') == 0 or not isinstance(text, str) or len(text) > 256):
+            continue
+        text = ' '.join(text.split())
+        if not _pitch_instruction(text):
+            continue
+        left, top, right, bottom = (item.get(k) for k in ('x0', 'top', 'x1', 'bottom'))
+        if (all(isinstance(v, (int, float)) for v in (left, top, right, bottom))
+                and left < right and top < bottom):
+            words.append(dict(text=text, x0=left, x1=right, top=top, bottom=bottom))
+    return words
+
+
 def repeat_rubric(text: str) -> bool:
     return bool(ending_label(text) or _MARGIN_REPEAT.fullmatch(text) or _NEXT_ENDING.fullmatch(text)
                 or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
@@ -190,7 +230,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     # A speed in beats per minute can omit the beat symbol.
     if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
         return 'tempo'
-    if direction and re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I):
+    if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
         return 'pitch-cue'
     if direction and text.lower() == 'keep going':
         return 'proceed'
@@ -1109,6 +1149,34 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
             mark.update(staff=index - 1, target_x=x)
 
 
+def _pitch_heading(row, i, staves):
+    """Apply a printed pitch instruction to the opening of the next staff."""
+    first = row[i]
+    if not re.match(r'\(?(?:soft|sung|tone|typically|may)\b', first['text'], re.I):
+        return None
+    height = first['bottom'] - first['top']
+    if i and first['x0'] - row[i - 1]['x1'] <= height:
+        return None
+    end = i + 1
+    while end < len(row) and row[end]['x0'] - row[end - 1]['x1'] <= height:
+        end += 1
+    group = row[i:end]
+    text = ' '.join(w['text'] for w in group)
+    if not _pitch_instruction(text):
+        return None
+    left, right = first['x0'], group[-1]['x1']
+    top, bottom = min(w['top'] for w in group), max(w['bottom'] for w in group)
+    x, y = (left + right) / 2, (top + bottom) / 2
+    for index, staff in enumerate(staves):
+        lines = staff.get('lines') or staff['rows']
+        space = (lines[4] - lines[0]) / 4
+        if (staff['x0'] <= x <= staff['x1'] and 0.5 * space < height < 4 * space
+                and 0.5 * space < lines[0] - y < 16 * space):
+            return end, dict(mark='pitch-cue', text=text, x=x, y=y, staff=index, target_x=staff['x0'],
+                             box=[left, top, right, bottom])
+    return None
+
+
 def _ensemble_heading(row, i, staves):
     """Locate an ensemble name above the first staff of its system."""
     word = row[i]
@@ -1206,7 +1274,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         for i, word in enumerate(row):
             if i < end:
                 continue
-            if heading := _ensemble_heading(row, i, staves):
+            if heading := _pitch_heading(row, i, staves) or _ensemble_heading(row, i, staves):
                 end, cue = heading
                 marks.append(cue)
                 continue

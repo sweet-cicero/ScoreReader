@@ -2053,6 +2053,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
                 page = visible
                 signs, plain, music_fonts = _signs(page)
         other_marks = vector_marks.detect(page, music_fonts, signs)
+        instructions = expression.printed_instructions(page)
         signs = [s for s in signs if not s['kind'].startswith('symbol ')]
         level, upright, shapes = _strokes(page)
         n_curves = len(getattr(page, 'curves', ()) or ())
@@ -2088,6 +2089,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         staves.sort(key=lambda staff: staff['lines'][0])
     tempos = metronome.vector(chars, music_fonts, staves)
     other_marks.extend(tempos)
+    other_marks.extend(expression.vector(instructions, staves))
     words = expression.without_markings(words, tempos)
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
                  unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges, other_marks=other_marks,
