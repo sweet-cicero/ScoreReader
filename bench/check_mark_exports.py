@@ -94,7 +94,10 @@ def _matches(item, label, onset, xml):
         return False
     mark = label['mark']
     if mark == 'fermata':
-        return all(key not in label or label[key] == item[key] for key in ('fermata_inverted', 'grace', 'rest'))
+        side = 'below' if item['fermata_inverted'] else 'above'
+        return label['placement'] == side and all(
+            key not in label or label[key] == item[key] for key in ('fermata_inverted', 'grace', 'rest')
+        )
     # An inline ABC tempo field has no side.
     if (xml or mark != 'metronome' or item.get('placement')) and item.get('placement') != label['placement']:
         return False

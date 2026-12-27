@@ -169,6 +169,19 @@ class MarkExports(unittest.TestCase):
             event['mark_placement']['accent'] = side
             self.assertEqual(compare([label], page, abc)[1][0]['missing'], ['abc'])
 
+    def test_fermata_placement_without_a_separate_shape_label(self):
+        page, below = _page([])
+        label = _label('fermata', 1)
+        self.assertEqual(compare([label], page, below)[0]['both'], 1)
+        parts = page['parts']
+        parts[0][1]['notes'][1]['fermata_inverted'] = False
+        above = parse_abc(to_abc(parts), strict_meter=False)
+        self.assertEqual(compare([label], page, above)[1][0]['missing'], ['abc'])
+        page['musicxml'] = musicxml(parts)
+        self.assertEqual(compare([label], page, below)[1][0]['missing'], ['xml'])
+        self.assertEqual(compare([label], page, above)[1][0]['missing'], ['xml', 'abc'])
+        self.assertEqual(compare([dict(label, placement='above')], page, above)[0]['both'], 1)
+
     def test_directions_and_note_symbols(self):
         change = _label('cresc.', text='poco a poco cresc.', suffix='al fine')
         word = dict(_label('ritardando', 1, text='rit.'), placement='above')
