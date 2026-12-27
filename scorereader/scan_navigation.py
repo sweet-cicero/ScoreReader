@@ -15,6 +15,56 @@ _INSTRUCTION = re.compile(
 )
 
 
+def margin_repeat(grey, staff):
+    """Read a vertical repeat instruction to the left of the first staff in a system."""
+    left, sp = int(staff['left']), staff['space']
+    if sp < 9 or left < 2.5 * sp or left > grey.shape[1]:
+        return
+    y = staff['lines'][0][0][1]
+    top = max(0, round(y - 9 * sp))
+    bottom = min(grey.shape[0], round(y + 21 * sp))
+    start = max(0, round(left - 10 * sp))
+    if bottom <= top:
+        return
+    margin = cv2.rotate(grey[top:bottom, start:left], cv2.ROTATE_90_CLOCKWISE)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((margin < 224).astype(np.uint8))
+    # Exclude the binding, the system bracket and the arrow that points to the staff.
+    letters = [(x, y, w, h, k) for k, (x, y, w, h, area) in enumerate(stats[1:].tolist(), 1)
+               if 1.15 * sp < h < 3.9 * sp and .25 * h < w < 4 * h and .07 * w * h < area < .7 * w * h
+               and y + h <= margin.shape[0] - .4 * sp]
+    if not 4 <= len(letters) <= 14 or not ocr.available():
+        return
+    a = min(x for x, _, _, _, _ in letters)
+    z = max(x + w for x, _, w, _, _ in letters)
+    height = np.median([h for _, _, _, h, _ in letters])
+    if not 5.5 * height < z - a < 12 * height:
+        return
+    # The center of the words must be near the system start.
+    cy = bottom - 1 - (a + z) / 2
+    if not -2 * sp < cy - y < 10 * sp:
+        return
+    centers = np.array([(x + w / 2, t + h / 2) for x, t, w, h, _ in letters])
+    if np.ptp(centers[:, 0]) < 3 * height:
+        return
+    slope, intercept = np.polyfit(centers[:, 0], centers[:, 1], 1)
+    if abs(slope) > .25 or max(abs(centers[:, 0] * slope + intercept - centers[:, 1])) > .43 * height:
+        return
+    cx = slope * (a + z) / 2 + intercept
+    mask = np.isin(labels, [k for *_, k in letters])
+    ink = np.where(mask, margin, 255).astype(np.uint8)
+    size = 48
+    scale = size / height
+    width = round((z - a) * scale) + 2 * size
+    # Remove the slant of connected capitals if the upright reading fails.
+    for slant in (0, .30, .50):
+        matrix = np.float32([[1, slant, size / scale - a - slant * cx],
+                             [-slope, 1, size / scale - intercept]]) * scale
+        crop = cv2.warpAffine(ink, matrix, (width, size * 2), borderValue=255)
+        text = ''.join(t for t, *_ in ocr._line(crop, lang='eng', psm='13')).upper()
+        if len(text) >= 9 and text.endswith('ATHERE') and ocr._edit_dist(text[:-4], 'REPEAT', 2) <= 2:
+            return dict(mark='repeat', text='REPEAT HERE', x=float(start + cx), y=cy, target_x=left)
+
+
 def _bands(grey, space, left, top, right, bottom):
     left, top = max(0, round(left)), max(0, round(top))
     crop = grey[top:round(bottom), left:round(right)]

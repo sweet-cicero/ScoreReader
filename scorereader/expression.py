@@ -165,6 +165,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     # A speed in beats per minute can omit the beat symbol.
     if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
         return 'tempo'
+    if direction and text.lower() == 'repeat here':
+        return 'repeat'
     if direction and text == 'NB':
         return 'no-breath'
     # A number in parentheses needs a confirmed direction. The lyrics can contain verse numbers.

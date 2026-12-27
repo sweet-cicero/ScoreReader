@@ -613,7 +613,10 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
                 dict(mark, x=mark['x'] + x - left, y=y + rows[0] - line_y(line, mark['x']) + mark['y'],
                      opening=True, staff=0, target_x=place['x'][0][0]) for mark in headings]
         staff = staves[system[0]]
-        for cue in _no_breaths(grey, staff):
+        directions = _no_breaths(grey, staff)
+        if repeat := scan_navigation.margin_repeat(grey, staff):
+            directions.append(repeat)
+        for cue in directions:
             height = line_y(staff['lines'][0], cue['x']) - cue['y']
             place.setdefault('system_directions', []).append(
                 dict(cue, x=cue['x'] + x - left, y=y + rows[0] - height, target_x=cue['target_x'] + x - left))

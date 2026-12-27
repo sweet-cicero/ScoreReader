@@ -13,6 +13,27 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    @patch.object(scan_navigation.ocr, 'available', return_value=True)
+    def test_vertical_repeat_here(self, _):
+        import cv2
+
+        strip = np.full((168, 600), 255, np.uint8)
+        cv2.putText(strip, 'REPEAT HERE', (83, 115), cv2.FONT_HERSHEY_SIMPLEX, 2, 0, 4)
+        grey = cv2.rotate(strip, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        staff = dict(left=168, space=24, lines=[[(168, 210)]])
+        with patch.object(scan_navigation.ocr, '_line') as line:
+            line.return_value = [('REPEAT', 0, 105, 93), ('HERE', 126, 196, 94)]
+            cue = scan_navigation.margin_repeat(grey, staff)
+            self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('repeat', 'REPEAT HERE', 168))
+            self.assertEqual(expression.normalize(cue['text'], direction=True), 'repeat')
+            for other in ('BREATH HERE', 'START HERE', 'REPEAT AFTER', 'HERE'):
+                with self.subTest(other=other):
+                    line.return_value = [(other, 0, 196, 95)]
+                    self.assertIsNone(scan_navigation.margin_repeat(grey, staff))
+            line.reset_mock()
+            self.assertIsNone(scan_navigation.margin_repeat(np.full_like(grey, 255), staff))
+            line.assert_not_called()
+
     def test_full_title_replaces_a_partial_repeat_on_the_same_line(self):
         part = dict(mark='repeat', text='Repeat First Sticheron.', staff=0, box=[50, 290, 200, 310])
         full = dict(part, text='Repeat First Sticheron: “Let us pray . . .”', section_repeat=True,
