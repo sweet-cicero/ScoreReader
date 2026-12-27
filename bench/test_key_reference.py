@@ -58,17 +58,17 @@ def test_flat_with_an_arrow_can_change_a_single_pitch():
 
 
 def test_use_the_printed_lines_for_a_sign_in_a_different_font():
-    from bench.key_reference import _arrow_pitch
+    from bench.key_reference import _line_pitch
 
     clefs = [(20, 115, 20, 'G4', 'Petrucci')]
     staff = [(13, 400, [100, 105, 110, 115, 120])]
-    assert _arrow_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('A', 4)
-    assert _arrow_pitch((34, 110, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('B', 4)
-    assert _arrow_pitch((34, 111.25, 22, 'EngraverFontExtras'), clefs, staff) is None
-    assert _arrow_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, []) is None
+    assert _line_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('A', 4)
+    assert _line_pitch((34, 110, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('B', 4)
+    assert _line_pitch((34, 111.25, 22, 'EngraverFontExtras'), clefs, staff) is None
+    assert _line_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, []) is None
     clefs.append((20, 215, 20, 'G4', 'Petrucci'))
     staff.append((13, 400, [200, 205, 210, 215, 220]))
-    assert _arrow_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('A', 4)
+    assert _line_pitch((34, 112.5, 22, 'EngraverFontExtras'), clefs, staff)[:2] == ('A', 4)
 
 
 def test_use_the_staff_height_for_a_clef_on_the_bottom_line():
@@ -106,3 +106,13 @@ def test_two_columns_can_start_at_the_same_height():
     joined = [(12, 400, [100, 105, 110, 115, 120])]
     labels = _signatures(signs, clefs, [], Counter(), joined)
     assert [label['fifths'] for label in labels] == [-1]
+
+
+def test_small_printing_offsets_on_a_rounded_staff():
+    from bench.key_reference import _line_pitch
+
+    clefs = [(20, 115, 20, 'G4', 'Maestro')]
+    lines = [(12, 400, [100, 105, 110, 115, 120])]
+    assert _line_pitch((34, 109.5, 19, 'Maestro'), clefs, lines)[:2] == ('B', 4)
+    assert _line_pitch((34, 109.0, 19, 'Maestro'), clefs, lines) is None
+    assert _line_pitch((34, 109.5, 19, 'Other'), clefs, lines) is None

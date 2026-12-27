@@ -16,13 +16,14 @@ from bench.markings_reference import _ARROWS, _visible_spans
 _ORDER = {'sharp': 'FCGDAEB', 'flat': 'BEADGCF'}
 
 
-def _arrow_pitch(glyph, clefs, staves):
-    """Use the printed lines when a different font supplies an arrow."""
+def _line_pitch(glyph, clefs, staves):
+    """Use the printed middle line to check a rounded glyph position or an arrow."""
     x, y, size, font = glyph
-    if font != 'EngraverFontExtras':
-        return None
+    arrow = font == 'EngraverFontExtras'
     choices = set()
-    for cx, cy, em, pitch, _ in clefs:
+    for cx, cy, em, pitch, face in clefs:
+        if not arrow and font != face:
+            continue
         if not 0 < x - cx < 1.35 * size or not 0.8 < size / em < 1.3:
             continue
         line = 1 if pitch == 'F3' else 3
@@ -30,7 +31,7 @@ def _arrow_pitch(glyph, clefs, staves):
             if not (left <= cx < x <= right) or abs(rows[line] - cy) > 0.06 * em or abs(rows[2] - y) > 0.75 * em:
                 continue
             offset = 2 * (line - 2) + (rows[2] - y) * 8 / (rows[4] - rows[0])
-            if abs(offset - round(offset)) >= 0.49:
+            if abs(offset - round(offset)) >= (0.49 if arrow else 0.25):
                 continue
             octave, index = divmod('CDEFGAB'.index(pitch[0]) + round(offset), 7)
             choices.add(('CDEFGAB'[index], int(pitch[1]) + octave, pitch, cy))
@@ -132,8 +133,8 @@ def key_labels(signs, page) -> tuple[list, Counter]:
         key = sign['mark'], sign['x'], sign['y']
         glyph = glyphs.get(key)
         note = _pitch(glyph, clefs, staves) if glyph else None
-        if glyph and note is None and sign['mark'] in _ARROWS:
-            note = _arrow_pitch(glyph, clefs, staves)
+        if glyph and note is None:
+            note = _line_pitch(glyph, clefs, staves)
         printed.append((*key, sign['size'], note))
     skipped = Counter()
     return _signatures(printed, clefs, heads, skipped, staves), skipped
