@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from .metronome import beat_tops
-from .tempo_heading import heading
+from .tempo_heading import heading, paired_headings
 from .scan_counts import keep_margin
 from . import scan_navigation
 from .staves import _line_ys, ink_mask, line_y
@@ -488,6 +488,7 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
     if tempo:
         distance = line_y(line, tempo['x']) - tempo['y']
         cuts[0] = max(cuts[0][0], round(distance + 3 * first_staff['space'])), cuts[0][1]
+    headings = paired_headings(grey, line[0][1], first_staff['space'])
     strips = []
     for system, (over, under) in zip(systems, cuts):
         group = [staves[index] for index in system]
@@ -539,6 +540,10 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
         if len(places) == 1 and tempo:
             place['tempo_heading'] = dict(tempo, x=tempo['x'] + x - left, y=y + rows[0] - distance,
                                           opening=True, staff=0, target_x=place['x'][0][0])
+        if len(places) == 1 and headings:
+            place['tempo_headings'] = [
+                dict(mark, x=mark['x'] + x - left, y=y + rows[0] - line_y(line, mark['x']) + mark['y'],
+                     opening=True, staff=0, target_x=place['x'][0][0]) for mark in headings]
         _keep_breath(grey, staves[system[0]], page, place, x + strip.shape[1])
         keep_margin(grey, staves[system[0]], page, place['x'][0][0], round(place['lines'][0][0]),
                     places[-2]['bottom'] if len(places) > 1 else 0)

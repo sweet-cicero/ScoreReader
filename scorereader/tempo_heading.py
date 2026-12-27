@@ -1,4 +1,6 @@
 """Read handwritten tempo words above the title of a score."""
+import re
+
 import cv2
 import numpy as np
 
@@ -69,6 +71,75 @@ def _slow(parts, ink, space):
                         for j, f, z, _ in parts)):
                 return a, min(b, d), k + r, l + t
     return None
+
+
+def paired_headings(grey, line, space):
+    """Check two lines of cursive tempo instructions in the upper right margin."""
+    from . import ocr
+
+    top = max(0, round(line - 24 * space))
+    bottom = round(line - 9 * space)
+    left = grey.shape[1] // 2
+    if space < 8 or bottom - top < 4 * space:
+        return []
+    ink = (grey[top:bottom, left:] < 205).astype(np.uint8)
+    if not ink.size:
+        return []
+    boxes = sorted((x, y, w, h) for x, y, w, h, area in cv2.connectedComponentsWithStats(ink)[2][1:].tolist()
+                   if .4 * space < h < 2.6 * space and area > .05 * space ** 2)
+
+    def tall_strokes(box, spans):
+        x, y, w, h = box
+        dark = ink[y:y+h, x:x+w].mean(axis=0) > .6
+        return all(dark[round(a*w):round(b*w)].any() for a, b in spans)
+
+    def word(box):
+        x, y, end, base = box
+        crop = np.pad(grey[top+y:top+base, left+x:left+end], 10, constant_values=255)
+        try:
+            return ''.join(part[0] for part in ocr._line(crop, lang='eng', psm='7')).lower()
+        except OSError:
+            return ''
+
+    for x, y, w, h in boxes:
+        # Look for the ascenders of f and t. The word before them starts with a crossed t.
+        if not (1.3 * space < h < 2.5 * space and 1.7 * h < w < 2.8 * h
+                and tall_strokes((x, y, w, h), ((.06, .31), (.57, .85)))):
+            continue
+        before = [(a, b, u, v) for a, b, u, v in boxes if x - 4.5 * space < a < x
+                  and 0 < x - a - u < 1.3 * space and abs(b + v - y - h) < .8 * space
+                  and .65 * h < v < 1.2 * h and 1.05 * v < u < 1.9 * v]
+        if len(before) != 1 or not tall_strokes(before[0], ((.12, .44),)):
+            continue
+        middle = before[0][0]
+        letters = [(a, b, u, v) for a, b, u, v in boxes if middle - 6 * space < a < middle
+                   and a + u < middle and abs(b + v - y - h) < 1.35 * space]
+        if len(letters) != 3:
+            continue
+        start = letters[0][0]
+        end = x + w
+        marks = [(a, b, u, v) for a, b, u, v in boxes if end < a < end + space
+                 and abs(b - y) < 1.3 * space and .6 * h < v < 1.3 * h and u < .45 * v]
+        if len(marks) != 1:
+            continue
+        a, b, u, v = marks[0]
+        if not any(abs(c - a) < 1.2 * space and d > b + v and d < b + v + 2 * space
+                   and p < .45 * space and q < space for c, d, p, q in boxes):
+            continue
+        # Keep the lower word separate from the exclamation point on the first line.
+        first = (start, min(j for _, j, _, _ in letters), letters[-1][0] + letters[-1][2],
+                 max(j + k for _, j, _, k in letters))
+        below = [(c, d, p, q) for c, d, p, q in boxes if start - .5 * space < c < x
+                 and first[3] <= d <= first[3] + 2 * space and c + p < x + .5 * space]
+        if not 4 <= len(below) <= 9:
+            continue
+        last = (below[0][0], min(d for _, d, _, _ in below),
+                max(c + p for c, _, p, _ in below), max(d + q for _, d, _, q in below))
+        if word(first) != 'not' or not re.fullmatch(r'slowe(?:r|[—-])?!', word(last)):
+            continue
+        return [dict(mark='not-too-fast', text='Not too fast!', x=left + (start + a + u) / 2, y=top + (b + first[3]) / 2),
+                dict(mark='slower', text='Slower!', x=left + (last[0] + last[2]) / 2, y=top + (last[1] + last[3]) / 2)]
+    return []
 
 
 def heading(grey, left, line, space):

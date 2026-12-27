@@ -8,6 +8,35 @@ from scorereader.tempo_heading import heading
 
 
 class HeadingTest(unittest.TestCase):
+    def test_two_handwritten_tempo_lines_in_the_upper_margin(self):
+        from unittest.mock import patch
+        from scorereader.tempo_heading import paired_headings
+
+        grey = np.full((620, 900), 255, np.uint8)
+        for x, y, w, h in ((500, 80, 31, 38), (535, 95, 15, 18), (554, 79, 25, 33),
+                           (750, 52, 7, 38), (738, 104, 5, 12), (515, 132, 22, 34),
+                           (541, 128, 8, 36), (554, 142, 76, 20), (636, 120, 8, 33),
+                           (633, 155, 5, 12)):
+            grey[y:y+h, x:x+w] = 0
+        grey[86:98, 596:646] = 0
+        grey[70:109, 606:612] = 0
+        grey[89:100, 657:744] = 0
+        grey[62:104, 670:676] = 0
+        grey[65:103, 715:722] = 0
+
+        def read(first, second):
+            with patch('scorereader.ocr._line', side_effect=[[(first, 0, 79, 90)], [(second, 0, 129, 90)]]):
+                return paired_headings(grey, 450, 20)
+
+        pair = read('Not', 'Slower!')
+        self.assertEqual([(m['mark'], m['text']) for m in pair],
+                         [('not-too-fast', 'Not too fast!'), ('slower', 'Slower!')])
+        self.assertLess(pair[0]['y'], pair[1]['y'])
+        self.assertEqual(read('Nor', 'Slower!'), [])
+        self.assertEqual(read('Not', 'Softer!'), [])
+        grey[65:88, 715:722] = 255
+        self.assertEqual(read('Not', 'Slower!'), [])
+
     def test_two_descenders_in_quickly(self):
         grey = np.full((540, 800), 255, np.uint8)
         cv2.ellipse(grey, (100, 80), (18, 10), 0, 0, 360, 0, 3)
