@@ -10,12 +10,18 @@ Then use the printed clefs to identify groups of sharps and flats at the start o
 
 ```sh
 python -m bench.key_reference out/pitch/marks.jsonl --output out/pitch/keys.jsonl
+python -m bench.audit_markings out/pitch/keys.jsonl --key-reference out/pitch/keys.jsonl --out out/pitch/check.jsonl
 ```
 
 The reference keeps the coordinates and pitch order of each complete group.
 It reports skipped signs separately.
 These include changes inside a staff and signs without a clear pitch.
 The absence of a label gives no information about the key.
+
+The audit checks the key on the staff and in its first measure.
+It compares the MusicXML measure and every ABC voice against the same reference.
+The totals count complete signatures and individual signs separately.
+A missing staff or measure causes a failure.
 
 ## PDF signs
 

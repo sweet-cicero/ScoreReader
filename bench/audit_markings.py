@@ -29,6 +29,7 @@ import numpy as np
 
 from bench.check_accidental_exports import compare as compare_pitches
 from bench.check_mark_exports import compare as compare_marks
+from bench.check_key_exports import compare as compare_keys
 from bench.test_abc_roundtrip import (
     _parts_strict_flags, _xml_marks, assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc,
 )
@@ -247,6 +248,7 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
     path, pages, mode, *reference = job
     pitch_pages = reference[0] if reference else {}
     mark_pages = reference[1] if len(reference) > 1 else {}
+    key_pages = reference[2] if len(reference) > 2 else {}
     report = {'pdf': str(path), 'pages': [], 'errors': {}}
     if split_voices:
         report['split_voices'] = True
@@ -297,7 +299,8 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
             row['marks'] = marks
             labels = pitch_pages.get(number) if row['mode'] in ('vector', 'scan') else None
             mark_labels = mark_pages.get(number)
-            parsed_abc = {} if labels or mark_labels else None
+            key_labels = key_pages.get(number)
+            parsed_abc = {} if labels or mark_labels or key_labels else None
             row['errors'] = check_exports(result['parts'], result.get('names', {}), result['musicxml'],
                                           parsed_abc=parsed_abc)
             if row['mode'] == 'scan':
@@ -316,6 +319,14 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
                         row['errors']['pitch_reference'] = failures
                 except Exception as exc:
                     row['errors']['pitch_reference'] = repr(exc)
+            if key_labels and row['mode'] == 'vector':
+                row['key_check'] = dict(labels=len(key_labels))
+                try:
+                    row['key_check'], failures = compare_keys(key_labels, result, parsed_abc)
+                    if failures:
+                        row['errors']['key_reference'] = failures
+                except Exception as exc:
+                    row['errors']['key_reference'] = repr(exc)
             if mark_labels:
                 row['mark_check'] = dict(labels=len(mark_labels))
                 try:
@@ -339,6 +350,10 @@ def _audit(job: tuple, *, split_voices: bool = False) -> dict:
                 count = len(pitch_pages[number])
                 row['pitch_check'] = dict(labels=count, skipped=count)
                 row['errors']['pitch_reference'] = f"Cannot check the printed pitches in mode {row['mode']}."
+            if key_pages.get(number) and 'key_check' not in row:
+                count = len(key_pages[number])
+                row['key_check'] = dict(labels=count, skipped=count)
+                row['errors']['key_reference'] = f"Cannot check key signatures in mode {row['mode']}."
             if mark_pages.get(number) and 'mark_check' not in row:
                 count = len(mark_pages[number])
                 row['mark_check'] = dict(labels=count, skipped=count)
@@ -392,7 +407,7 @@ def _reference_jobs(jobs: list, path: Path, kind: str) -> list:
                 continue
             if row['page'] in pages:
                 raise ValueError(f"Duplicate {kind} reference for {row['pdf']} page {row['page']}.")
-            if kind == 'pitch':
+            if kind in ('pitch', 'key'):
                 pages[row['page']] = row['labels']
             else:
                 pages[row['page']] = [m for m in row['marks'] if m['mark'] not in ACCIDENTAL_ALTERS]
@@ -411,18 +426,17 @@ def main() -> int:
                         help='Check dynamics, directions, and note symbols against page labels. Exclude accidentals.')
     parser.add_argument('--pitch-reference', type=Path,
                         help='Check vector and scan exports against PDF labels from bench.accidental_reference.')
+    parser.add_argument('--key-reference', type=Path,
+                        help='Check vector key signatures against PDF labels from bench.key_reference.')
     args = parser.parse_args()
     if not __debug__:
         parser.error('Enable Python assertions for the export checks.')
     jobs = _jobs(args.sources, args.mode, images=args.images)
     if not jobs:
         parser.error('No input scores found.')
-    if args.pitch_reference:
-        jobs = _reference_jobs(jobs, args.pitch_reference, 'pitch')
-    if args.mark_reference:
-        if not args.pitch_reference:
-            jobs = [(*job, {}) for job in jobs]
-        jobs = _reference_jobs(jobs, args.mark_reference, 'mark')
+    references = [('pitch', args.pitch_reference), ('mark', args.mark_reference), ('key', args.key_reference)]
+    for kind, path in references:
+        jobs = _reference_jobs(jobs, path, kind) if path else [(*job, {}) for job in jobs]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     logging.getLogger('pdfminer').setLevel(logging.ERROR)
     cv2.setNumThreads(1)
@@ -436,7 +450,7 @@ def main() -> int:
                 counts[page['mode']] += 1
                 counts['page_errors'] += bool(page['errors'])
                 counts['marks'] += len(page['marks'])
-                for kind in ('pitch', 'mark'):
+                for kind in ('pitch', 'mark', 'key'):
                     for key, value in page.get(kind + '_check', {}).items():
                         counts[f'{kind}_{key}'] += value
             if not i % 100 or i == len(jobs):
@@ -444,6 +458,7 @@ def main() -> int:
     return int(bool(counts['hymn_errors'] or counts['page_errors'] or counts['needs-fallback']
                     or counts['no-staff'] or counts['no-events']
                     or (args.mark_reference and not counts['mark_timed'])
+                    or (args.key_reference and not counts['key_labels'])
                     or (args.pitch_reference and not counts['pitch_labels'])))
 
 
