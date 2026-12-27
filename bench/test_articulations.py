@@ -142,6 +142,13 @@ class ArticulationTest(unittest.TestCase):
         cv2.polylines(self.bare, [np.int32([(201, 66), (239, 75), (201, 84)])], False, 1, 5)
         self.assertEqual(self.read(), [(220, 'accent')])
 
+    def test_accent_with_a_heavy_upper_arm(self):
+        cv2.line(self.bare, (206, 62), (235, 73), 1, 5)
+        cv2.line(self.bare, (205, 82), (235, 73), 1, 1)
+        self.assertEqual(self.read(), [(220, 'accent')])
+        cv2.line(self.bare, (206, 62), (205, 82), 1, 3)
+        self.assertEqual(self.read(), [])
+
     def test_shifted_accent(self):
         cv2.polylines(self.bare, [np.int32([(292, 70), (322, 80), (292, 90)])], False, 1, 2)
         self.assertEqual(self.read(), [(340, 'accent')])

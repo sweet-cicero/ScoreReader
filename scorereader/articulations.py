@@ -18,7 +18,9 @@ def _accent(piece: np.ndarray) -> bool:
     if np.mean((lower[-w // 5:] - upper[-w // 5:]) / h) > 0.34:
         return False
     gap = piece[round(0.40 * h):round(0.60 * h), :half]
-    if gap.mean() > 0.10:
+    # A heavy arm can reach the center. Check the entire right edge before accepting a smaller opening.
+    fill = gap.mean()
+    if fill > 0.10 and (fill > 0.16 or not _written_accent(piece)):
         return False
     t = np.arange(w) / w
     error = (abs(upper / h - t * 0.5) + abs((h - 1 - lower) / h - t * 0.5)) / 2
