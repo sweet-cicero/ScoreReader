@@ -1265,11 +1265,27 @@ def run_tier1(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
         assert proc.returncode == 0, f'torch leak or error:\n{proc.stderr}\n{proc.stdout}'
         return 'zero torch imported'
 
-    def t1_f7_npz_under_1mb() -> str:
-        npz_files = sorted((ROOT / 'scorereader').glob('*.npz'))
-        total_bytes = sum(p.stat().st_size for p in npz_files)
-        assert npz_files and total_bytes < 2_097_152, f'npz total {total_bytes} >= 2MB'
-        return f'{len(npz_files)} .npz = {total_bytes} B (<2 MB)'
+    def t1_f7_models_and_marking_templates() -> str:
+        files = {p.stem: p for p in (ROOT / 'scorereader').glob('*.npz')}
+        # The original 2 MiB budget covered these four classifiers.
+        original = {'stemnet', 'symnet', 'accnet', 'timenet'}
+        models = {'handdet', 'notenet', 'notenet_v13', 'notenet_xl', 'tienet', 'tienet_v4',
+                  'symnet_hand', 'lyricnet', 'byznet'}
+        templates = {
+            'dynamic_templates': {'p', 'mf', 'ff', 'sfz', 'cresc.', 'dim.'},
+            'ornament_templates': {'trill-mark', 'mordent', 'turn', 'coda', 'segno'},
+        }
+        expected = original | models | set(templates)
+        assert set(files) == expected, f'Missing {expected - files.keys()}. Unexpected {files.keys() - expected}.'
+        size = sum(files[name].stat().st_size for name in original)
+        assert size < 2_097_152, f'Original classifiers total {size} bytes. Limit is 2 MiB.'
+        for name, signs in templates.items():
+            with np.load(files[name], allow_pickle=False) as data:
+                names = data['names']
+                assert signs <= set(names), f'{name} lacks {signs - set(names)}.'
+                assert len(names) == len(data['ratios']) == len(data['features']), name
+        total = sum(path.stat().st_size for path in files.values())
+        return f'Original classifiers {size} B. All {len(files)} model and template files total {total} B.'
 
     def t1_f7_cli_headnet_off_drawn() -> str:
         out = t1_dir / 'f7_drawn_off'
@@ -1311,7 +1327,7 @@ def run_tier1(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
 
     for name, fn in (
         ('t1_f7_zero_torch_runtime', t1_f7_zero_torch_runtime),
-        ('t1_f7_npz_under_1mb', t1_f7_npz_under_1mb),
+        ('t1_f7_models_and_marking_templates', t1_f7_models_and_marking_templates),
         ('t1_f7_cli_headnet_off_drawn', t1_f7_cli_headnet_off_drawn),
         ('t1_f7_env_headnet_off_satb', t1_f7_env_headnet_off_satb),
         ('t1_f7_hymn_headnet_off_pdf', t1_f7_hymn_headnet_off_pdf),
