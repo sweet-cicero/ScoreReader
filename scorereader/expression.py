@@ -188,6 +188,8 @@ _PAGE_TURN = re.compile(
     r'|(?P<section>\(continue with the following (?:stichoi \(verses\)|verses) and '
     r'(?:troparia|katavasiae) of the (?:[\w&-]+ ){1,12}(?:odes?|canon)\.?\))'
     rf'|after (?:singing|chanting) {_QUOTED_CUE},? continue (?:to|on) (?:the )?next page\.?'
+    rf'|now (?:sing|chant) (?:the )?{_QUOTED_CUE}(?: and (?:the )?{_QUOTED_CUE})? in tone [1-8] '
+    r'as in (?:the )?(?:[\w-]+ ){1,5}book\.(?: conclude (?:the )?(?:[\w-]+ ){0,3}[\w-]+\.)?'
     r'|proceed to one of the (?:two|three) refrains on the (?:following|next) page\.?'
     r'|continue on to either page [1-9]\d* \(long version\) or page [1-9]\d* \(short version\)\.?', re.I)
 _REFRAIN_INSTRUCTION = re.compile(
@@ -979,7 +981,7 @@ def _page_turn(rows, index, staves):
     if not row:
         return None
     start = row[0]['text'].lower().lstrip('(').partition(' ')[0]
-    if start not in ('continue', 'then', 'after'):
+    if start not in ('continue', 'then', 'after', 'now'):
         return None
     # Descenders can put the words of a scanned instruction in two overlapping rows.
     if start == 'after' and index + 1 < len(rows) and rows[index + 1]:

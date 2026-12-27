@@ -755,12 +755,59 @@ def pass_headings(grey, staves, words):
         yield _direction('(3rd Time)', 'repeat', b, j, staves[j]['x0'])
 
 
+def service_destination(grey, staves, words):
+    """Read a service book instruction as full lines. A single digit can fall between the word boxes."""
+    from .expression import _page_turn
+
+    staff = staves[-1]
+    space = staff['space']
+    base = staff['rows'][-1]
+    for start in words:
+        if start['text'].lower() != 'now' or not 2 * space < start['top'] - base < 32 * space:
+            continue
+        y = (start['top'] + start['bottom']) / 2
+        first = sorted((w for w in words if w['top'] < y < w['bottom']), key=lambda w: w['x0'])
+        tokens = [w['text'].lower() for w in first]
+        if len(tokens) < 5 or first[0] is not start or tokens[1] not in ('sing', 'chant') or 'tone' not in tokens:
+            continue
+        lines = [first]
+        bottom = max(w['bottom'] for w in first)
+        tail = [w for w in words if bottom <= w['top'] < bottom + space
+                and w['x0'] < first[-1]['x1'] and w['x1'] > start['x0']]
+        if tail:
+            lines.append(sorted(tail, key=lambda w: w['x0']))
+        rows = []
+        for line in lines:
+            left, right = round(line[0]['x0']), round(line[-1]['x1'])
+            top = round(min(w['top'] for w in line))
+            bottom = round(max(w['bottom'] for w in line))
+            # Include a final period. Keep the text on adjacent lines out of the crop.
+            dx, dy = round(space), round(0.15 * space)
+            raw = grey[max(0, top - dy):bottom + dy, max(0, left - dx):right + dx]
+            try:
+                text = ' '.join(t[0] for t in ocr._line(raw, lang='eng'))
+            except OSError:
+                return None
+            # A speck in a capital O can look like the tail of Q in a printed section name.
+            def title(match):
+                name = match[0].replace('Q', 'O')
+                return name if name in ('TROPARION', 'KONTAKION', 'THEOTOKION', 'DOXASTIKON') else match[0]
+
+            text = re.sub(r'\b[A-Z]*Q[A-Z]+\b', title, text)
+            rows.append([dict(text=text, x0=left, x1=right, top=top, bottom=bottom)])
+        if cue := _page_turn(rows, 0, staves):
+            return cue
+    return None
+
+
 def read(grey, staves, space, words, captions=None):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize
 
     yield from endings(grey, staves) if captions is None else captions
     yield from pass_headings(grey, staves, words)
+    if staves and (cue := service_destination(grey, staves, words)):
+        yield cue
     for i in range(len(staves) - 1):
         if fine := _fine_after_bar(grey, staves, space, i):
             yield fine

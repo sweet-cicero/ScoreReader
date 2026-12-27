@@ -13,6 +13,39 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_named_hymn_and_service_after_the_last_staff(self):
+        from scorereader.music import direction_text
+
+        def line(text, y):
+            return [dict(text=w, x0=40 + 32 * i, x1=65 + 32 * i, top=y, bottom=y + 12)
+                    for i, w in enumerate(text.split())]
+
+        first = 'Now chant the "TRQPARION" in Tone 3 as in the'
+        second = 'Choir Book. Conclude the service.'
+        expected = 'Now chant the "TROPARION" in Tone 3 as in the ' + second
+        words = line(first.replace(' 3', ''), 190) + line(second, 208)
+        with patch.object(scan_navigation.ocr, '_line', side_effect=[[(first, 0, 300, 90)], [(second, 0, 220, 90)]]):
+            result = scan_navigation.service_destination(self.grey, [self.staff], words)
+        self.assertEqual(result['mark'], 'proceed')
+        self.assertEqual(direction_text(result), expected)
+        self.assertEqual((result['staff'], result['target_x'], result['box'][3]), (0, 520, 220))
+        for bad in (words[:3], line(first, 60), line('Now sing a song', 190)):
+            with patch.object(scan_navigation.ocr, '_line') as read:
+                self.assertIsNone(scan_navigation.service_destination(self.grey, [self.staff], bad))
+                read.assert_not_called()
+        with patch.object(scan_navigation.ocr, '_line', side_effect=OSError):
+            self.assertIsNone(scan_navigation.service_destination(self.grey, [self.staff], words))
+
+    def test_sung_titles_and_tone_in_a_footer(self):
+        text = 'Now sing “First verse” and the “Refrain” in Tone 2 as in the Choir Book.'
+        word = dict(text=text, x0=40, x1=426, top=185, bottom=200)
+        cue, = expression.vector([word], [self.staff])
+        self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 520))
+        for bad in (text.replace('2', '9'), text.replace('2', ''), text.removesuffix(' Book.'),
+                    text.replace('Refrain”', 'Refrain'), 'Now sing in Tone 1.'):
+            self.assertEqual(expression.vector([dict(word, text=bad)], [self.staff]), [])
+        self.assertEqual(expression.vector([dict(word, top=39, bottom=50)], [self.staff]), [])
+
     @patch.object(scan_navigation.ocr, 'available', return_value=True)
     def test_vertical_repeat_here(self, _):
         import cv2
