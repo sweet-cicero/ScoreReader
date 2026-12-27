@@ -456,6 +456,22 @@ def test_piano_descender() -> None:
         assert [m['mark'] for m in found] == expected, (text, found)
 
 
+def test_ignore_a_notehead_and_stem_inside_a_printed_level() -> None:
+    from scorereader.scan_dynamics import without_level_letters
+
+    staff = dict(rows=[100, 120, 140, 160, 180], x0=30, x1=440)
+    image = np.zeros((230, 500), np.uint8)
+    cv2.putText(image, 'sfz', (62, 70), FONT, 1.1, 255, 2, cv2.LINE_AA)
+    levels = detect(dict(ink=(image > 108).astype(np.uint8), space=20), [staff])
+    assert [m['mark'] for m in levels] == ['sfz']
+    head = dict(x0=80, y0=48, x1=92, y1=60, place=8, hollow=False, stems=[dict(x=81, end=69)])
+    keep = [dict(head, x0=60), dict(head, y1=79), dict(head, stems=[dict(x=81, end=96)]),
+            dict(head, stems=[dict(x=55, end=69)]), dict(head, hollow=True),
+            dict(head, place=4), dict(head, stems=[])]
+    assert without_level_letters([head, *keep], levels) == keep
+    assert without_level_letters([head], [dict(mark='sfz', x=88, y=58)]) == [head]
+
+
 def test_bold_forte_pair_does_not_add_a_half_note() -> None:
     from scorereader.symbols import without_f_marks
 

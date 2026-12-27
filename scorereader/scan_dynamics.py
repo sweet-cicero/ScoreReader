@@ -1638,6 +1638,23 @@ def _leading_tip(ink: np.ndarray, x: float, y: float, space: float) -> dict | No
     return None
 
 
+def without_level_letters(heads: list[dict], marks: list[dict]) -> list[dict]:
+    """Exclude a short stem and filled head if both fit inside a printed dynamic such as sfz."""
+    boxes = [m['level_box'] for m in marks if 'level_box' in m]
+    if not boxes:
+        return heads
+
+    def is_letter(head):
+        if abs(head['place']) < 6 or head['hollow'] or len(head['stems']) != 1:
+            return False
+        stem = head['stems'][0]
+        return any(left <= head['x0'] and head['x1'] <= right and top <= head['y0'] and head['y1'] <= bottom
+                   and left <= stem['x'] <= right and top <= stem['end'] <= bottom
+                   for left, top, right, bottom in boxes)
+
+    return [head for head in heads if not is_letter(head)]
+
+
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return each dynamic mark and its center in clean page coordinates."""
     if not staves:
@@ -1677,7 +1694,12 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
                     # Do not use a damaged pp as a template for other letters on the page.
                     found.append({'x': xs[i], 'y': ys[i], 'mark': 'pp'})
                     continue
-                found.append({'x': xs[i], 'y': ys[i], 'mark': str(names[j])})
+                level = {'x': xs[i], 'y': ys[i], 'mark': str(names[j])}
+                # Use only close matches to a complete group of letters to exclude possible notes.
+                if names[j] in LEVELS and len(names[j]) > 1 and scores[i, j] >= 0.95:
+                    dx, dy = widths[i] / 2, heights[i] / 2
+                    level['level_box'] = (xs[i] - dx, ys[i] - dy, xs[i] + dx, ys[i] + dy)
+                found.append(level)
                 printed.append((xs[i], ys[i], widths[i], heights[i], str(names[j]), scores[i, j]))
     for x, y, w in _double_f(boxes, space, staves[0]['rows'][0]):
         if not any(abs(m['x'] - x) < w / 2 and abs(m['y'] - y) < space for m in found):

@@ -1837,6 +1837,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _hd_cue_pts: list[tuple[int, float, float]] = []
     _hd_blocked_cols: list[tuple[int, float]] = []
     _pre_sem = list(heads)
+    # The crossbar of a printed f can resemble a short stem with a slashed grace note.
+    dynamic_marks = scan_dynamics.detect(dict(layers, grey=grey), staves)
+    heads = scan_dynamics.without_level_letters(heads, dynamic_marks)
     heads = without_f_marks(layers, heads)
     heads = without_p_bowls(layers, heads)
     # A letter of a row of words beside the staff (a heading, a short row right over the staff) is no whole note.
@@ -5004,6 +5007,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
 
     from . import metronome
     heads = metronome.without_beats(layers, heads)
+    # Check extra heads that the neural detector supplied after the first check.
+    heads = scan_dynamics.without_level_letters(heads, dynamic_marks)
 
     # Reject metronome tempo cue heads (e.g. '♩ = 120') printed above a staff with no ledger lines and an '=' sign.
     if (crisp_engraved_page or _printed_photocopy_page) and heads and layers.get('bare') is not None:
@@ -10880,7 +10885,6 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
         staff['rest_x'] = [r['x'] for r in all_rests if r['staff'] == index]
     # The binary layers can omit light pencil strokes.
     scan_layers = dict(layers, grey=grey)
-    dynamic_marks = scan_dynamics.detect(scan_layers, staves)
     dynamic_marks.extend(hairpins.detect(scan_layers, staves))
     directions = expression.scan(scan_layers, staves, dynamic_marks)
     markings.unison_voice(staves, staff_bars, directions)
