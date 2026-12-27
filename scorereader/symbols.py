@@ -2723,6 +2723,33 @@ def _pickup_stem(notes, strokes, edges, space):
         _add_upper_stem(head, candidates[0])
 
 
+def _opening_ledger_stem(notes, strokes, edges, space):
+    """Check the first ledger note for a stem that stops at the bottom staff line."""
+    if len(notes) < 3:
+        return
+    head = notes[0]
+    x, y = head['cx'], head['cy']
+    if (abs(head['place'] + 6) > .4 or head['hollow'] or head.get('dot') or any(head['tails'].values())
+            or len(head['stems']) != 1 or head['stems'][0]['direction'] != 'down'
+            or head['stems'][0]['length'] < 1.6 * space
+            or not 3 * space < notes[1]['cx'] - x < 7 * space
+            or any(x < edge <= notes[1]['cx'] + space for edge in edges)):
+        return
+    # The next chord must have a lower ledger note and an upper stem at the same height.
+    chord = [n for n in notes[1:4] if n['cx'] - notes[1]['cx'] < space]
+    if not any(abs(n['place'] + 6) < .4 and any(s['direction'] == 'down' for s in n['stems'])
+               for n in chord):
+        return
+    ends = [s['end'] for n in chord for s in n['stems']
+            if s['direction'] == 'up' and s['length'] >= 2 * space and not s.get('lost')]
+    candidates = [s for s in strokes if s['slim'] and .4 * space < s['x'] - x < 1.3 * space
+                  and .6 * space <= y - s['y1'] <= 1.3 * space
+                  and 1.8 * space <= s['y1'] - s['y0'] <= 3.5 * space
+                  and any(abs(s['y0'] - end) < .4 * space for end in ends)]
+    if len(candidates) == 1:
+        _add_upper_stem(head, candidates[0])
+
+
 def _held_stem(notes, strokes, edges, space):
     """Check the last dotted half note for a detached upper stem."""
     if len(notes) < 3:
@@ -2794,6 +2821,7 @@ def restore_unison_stems(layers: dict, heads: list[dict], bars: dict[int, list[f
         _opening_half(notes, layers['strokes'], bars[index], space)
         _opening_beams(notes, layers, bars[index], space)
         _pickup_stem(notes, layers['strokes'], bars[index], space)
+        _opening_ledger_stem(notes, layers['strokes'], bars[index], space)
         _held_stem(notes, layers['strokes'], bars[index], space)
         for i, head in enumerate(notes):
             if (head['hollow'] or head.get('dot') or any(head['tails'].values())

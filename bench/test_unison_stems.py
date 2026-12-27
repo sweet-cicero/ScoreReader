@@ -21,6 +21,26 @@ class UnisonStemTest(unittest.TestCase):
         self.heads = [quarter(100), quarter(190, unison=True)]
         self.bars = {0: []}
 
+    def test_detached_upper_stem_above_opening_ledger_line(self):
+        for case in ('both', 'wrong line', 'barline', 'different height', 'no upper voice', 'two strokes'):
+            with self.subTest(case=case):
+                first = dict(quarter(100), cy=210, place=-6 if case != 'wrong line' else -4)
+                low = dict(quarter(210), cy=210, place=-6)
+                high = dict(quarter(215), cy=200, place=-5, tails={'up': 0},
+                            stems=[dict(direction='up', x=225, end=142, length=58)])
+                heads = [first, low] if case == 'no upper voice' else [first, low, high]
+                stroke = dict(self.stroke, y0=122 if case == 'different height' else 145, y1=190)
+                strokes = [stroke, dict(stroke, x=116)] if case == 'two strokes' else [stroke]
+                layers = dict(self.layers, strokes=strokes)
+                edges = [152] if case == 'barline' else []
+                restore_unison_stems(layers, heads, {0: edges})
+                if case == 'both':
+                    bar, = staff_columns(layers['staves'][0], heads, [], 20)
+                    self.assertEqual(sorted((n['voice'], n['length']) for n in bar[0]), [(1, 1), (2, 1)])
+                    self.assertEqual(first['stems'][1]['end'], 145)
+                else:
+                    self.assertEqual(first['tails'], {'down': 0})
+
     def test_shared_accidental_after_a_breve_ison(self):
         first = dict(quarter(60, True), dot=True)
         first['stems'] = [first['stems'][1]]
