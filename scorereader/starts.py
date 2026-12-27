@@ -949,6 +949,32 @@ def read_start(layers: dict, index: int) -> dict:
     return _read_start(layers, index, shape)
 
 
+def _joined_key_sharp(layers: dict, staff: dict, sign: dict, time: dict) -> bool:
+    """Check for two upright strokes and two thick crossbars before the meter."""
+    bare = layers.get('bare')
+    space = staff['space']
+    x = round((sign['x0'] + sign['x1']) / 2)
+    y = round(staff['rows'][2] - sign['place'] * space / 2)
+    w, h = round(space), round(1.55 * space)
+    if (bare is None or space < 8 or x < w or y < h or x + w > time['x0']
+            or y + h > bare.shape[0] or x + w > bare.shape[1]):
+        return False
+    mask = bare[y-h:y+h, x-w:x+w]
+    columns = np.flatnonzero(np.count_nonzero(mask, axis=0) >= 2.1 * space)
+    strokes = np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1)
+    if (len(strokes) != 2 or not 0.27 * space <= strokes[1].mean() - strokes[0].mean() <= 0.75 * space
+            or not strokes[0][-1] < w < strokes[1][0]):
+        return False
+    # Level the crossbars. Their ends can extend past the upright strokes into the first note search area.
+    rows, cols = np.nonzero(mask)
+    levels = rows + np.rint(0.22 * (cols - w)).astype(int)
+    peaks = np.flatnonzero(np.bincount(levels + w) >= 1.2 * space) - w - h
+    bars = np.split(peaks, np.flatnonzero(np.diff(peaks) > 1) + 1)
+    return (len(bars) == 2 and min(map(len, bars)) >= 0.16 * space
+            and -0.8 * space <= bars[0].mean() <= -0.25 * space
+            and 0.25 * space <= bars[1].mean() <= 0.8 * space)
+
+
 def _read_start(layers: dict, index: int, shape: dict) -> dict:
     staff = layers['staves'][index]
     space = staff['space']
@@ -1049,7 +1075,11 @@ def _read_start(layers: dict, index: int, shape: dict) -> dict:
     (clef, kind), (found, miss) = max(chains.items(), key=rank)
     # A lone flat/sharp sitting far after the clef (>= 1.25*sp) and immediately hugging a notehead body
     # (within <= 0.72*sp on bare ink) is an accidental on the first note, not a key signature.
-    if len(found) == 1 and shape['clef'] is not None and found[0]['x0'] - shape['x1'] >= 1.25 * space:
+    confirmed = (len(found) == 1 and kind == 'sharp' and clef == shape['clef'] and miss <= 0.3
+                 and found[0].get('joined') and found[0]['x0'] > shape['x1'] and time is not None
+                 and _joined_key_sharp(layers, staff, found[0], time))
+    if (not confirmed and len(found) == 1 and shape['clef'] is not None
+            and found[0]['x0'] - shape['x1'] >= 1.25 * space):
         sg0 = found[0]
         bare = layers.get('bare')
         if bare is not None:
@@ -1062,8 +1092,8 @@ def _read_start(layers: dict, index: int, shape: dict) -> dict:
                 return out
     # One mark alone that is no clear sign (two strokes that ran together), or that stands inside the clef or at a
     # staff whose clef was not found, is a weak witness: a part of the clef looks like that too.
-    weak = len(found) == 1 and (bool(found[0].get('joined')) or shape['clef'] is None
-                                or found[0]['x0'] < shape['x1'] - 0.25 * space)
+    weak = (len(found) == 1 and not confirmed and (bool(found[0].get('joined')) or shape['clef'] is None
+                                                   or found[0]['x0'] < shape['x1'] - 0.25 * space))
     out.update(key=len(found) if kind == 'sharp' else -len(found), key_clef=clef, miss=miss, end=max(shape['x1'], found[-1]['x1']),
                weak=weak, gaps=sum(1 for sign in found if sign.get('gap')))
     return out
