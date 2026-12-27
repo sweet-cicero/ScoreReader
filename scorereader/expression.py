@@ -48,6 +48,7 @@ _PASS_CONDITION = re.compile(
 _NAMED_SECTION = re.compile(
     r'(\()?repeat (?:sticheron|prosomion|idiomelon|hymn|verse|refrain) '
     r'(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]\d?): (?:"[^"]+"|“[^”]+”)(?(1)\))', re.I)
+_RETURN_WORDS = re.compile(r"[A-Z][a-z’'-]* [A-Z][a-z’'-]+(?:\.{3}|…)")
 _RETURN_TITLE = re.compile(r'repeat (?:"[^"]+(?:\.\.\.|…)"|“[^”]+(?:\.\.\.|…)”)', re.I)
 _VERSE_RETURN = re.compile(
     r'\(repeat the [\w -]+ after (?:chanting|singing) each of the following verses, '
@@ -285,7 +286,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
                       or _PASS_CONDITION.fullmatch(text) or _PASS_SINGER.fullmatch(text)
                       or _NAMED_SECTION.fullmatch(text) or _SUNG_SEQUENCE.fullmatch(text)
                       or _REPEAT_AND_CONTINUE.fullmatch(text)
-                      or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)):
+                      or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)
+                      or _RETURN_WORDS.fullmatch(text)):
         return 'repeat'
     if direction and text == 'NB':
         return 'no-breath'

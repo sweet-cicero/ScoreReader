@@ -125,6 +125,57 @@ def _bands(grey, space, left, top, right, bottom):
                 yield left + int(run[0]), top + a, left + int(run[-1]), top + b
 
 
+def _opening_return(grey, staves, words):
+    """Find opening words with three dots at the end of a repeated hymn."""
+    from .expression import _RETURN_WORDS
+
+    if len(staves) < 2 or not words:
+        return None
+    edges = [(i, x, kind) for i, staff in enumerate(staves[:-1])
+             for x, kind in sorted(staff.get('repeat_edges', ()))]
+    if [kind for _, _, kind in edges] != ['repeat_forward', 'repeat_backward']:
+        return None
+    staff = staves[-1]
+    edge, top, space = staff['x1'], staff['rows'][0], staff['space']
+    line = sorted((w for w in words if 0 < top - w['bottom'] < 2.5 * space
+                   and edge - 18 * space < w['x0'] < edge), key=lambda w: w['x0'])
+    if len(line) != 2 or abs(line[-1]['x1'] - edge) > 3 * space:
+        return None
+    phrase = ' '.join(w['text'] for w in line).rstrip('.…')
+    if not _RETURN_WORDS.fullmatch(phrase + '...'):
+        return None
+    i, start, _ = edges[0]
+    end = edges[1][1] if edges[1][0] == i else staves[i]['x1']
+    # The first word can have syllable breaks. Check both words against the opening lyrics.
+    base = staves[i]['rows'][-1]
+    lyrics = sorted((w['x0'], w['text'].rstrip('.,!?:;-')) for w in words
+                    if start < w['x0'] < end and 0 < w['top'] - base < 6 * space)
+    first, last = phrase.split()
+    if not any(first.startswith(word) and len(word) >= min(2, len(first)) and x < start + 10 * space
+               and any(later == last for _, later in lyrics[j + 1:j + 5]) for j, (x, word) in enumerate(lyrics)):
+        return None
+    # The word crop can omit the last two dots. Confirm all three in the original scan.
+    left = round(line[-1]['x1'] - 2 * space)
+    y = round(min(w['top'] for w in line))
+    bottom = round(max(w['bottom'] for w in line))
+    if left < 0 or y < 0 or not space < bottom - y < 3 * space:
+        return None
+    strip = grey[y:bottom, left:round(edge + space)]
+    if not strip.size:
+        return None
+    shapes = cv2.connectedComponentsWithStats((strip < 160).astype(np.uint8))[2]
+    dots = sorted((x, t, w) for x, t, w, h, area in shapes[1:].tolist()
+                  if 0.14 * space < min(w, h) and max(w, h) < 0.4 * space
+                  and t >= 0.5 * (bottom - y) and area >= 0.5 * w * h)
+    if len(dots) != 3 or max(t for _, t, _ in dots) - min(t for _, t, _ in dots) > 0.15 * space:
+        return None
+    if not all(0.4 * space < b[0] - a[0] < space for a, b in zip(dots, dots[1:])):
+        return None
+    right = left + dots[-1][0] + dots[-1][2]
+    box = line[0]['x0'], y, right, bottom
+    return dict(_direction(phrase + '...', 'repeat', box, len(staves) - 1, edge), after_note=True)
+
+
 def _refrain(grey, staff, space):
     """Read a short repeat instruction below the last staff."""
     end = staff['x1']
@@ -806,6 +857,8 @@ def read(grey, staves, space, words, captions=None):
 
     yield from endings(grey, staves) if captions is None else captions
     yield from pass_headings(grey, staves, words)
+    if opening := _opening_return(grey, staves, words):
+        yield opening
     if staves and (cue := service_destination(grey, staves, words)):
         yield cue
     for i in range(len(staves) - 1):

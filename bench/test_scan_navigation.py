@@ -13,6 +13,53 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_return_to_opening_words_at_final_bar(self):
+        from scorereader.music import direction_text
+
+        staff = dict(self.staff, rows=[300, 310, 320, 330, 340])
+        prior = dict(self.staff, repeat_edges=[(95, 'repeat_forward'), (432, 'repeat_backward')])
+        words = [dict(text='O', top=136, bottom=151, x0=111, x1=122),
+                 dict(text='Lord,', top=135, bottom=151, x0=166, x1=214),
+                 dict(text='O', top=270, bottom=289, x0=444, x1=457),
+                 dict(text='Lord.', top=270, bottom=289, x0=465, x1=501)]
+        for x in (499, 505, 511):
+            self.grey[284:287, x:x + 3] = 0
+        cue, = scan_navigation.read(self.grey, [prior, staff], 10, words)
+        self.assertEqual((cue['mark'], cue['staff'], cue['target_x'], cue['after_note']), ('repeat', 1, 520, True))
+        self.assertEqual(direction_text(cue), 'O Lord...')
+        self.assertEqual(cue['box'], [444, 270, 514, 289])
+        self.assertIsNone(expression.normalize('O Lord...'))
+        self.assertEqual(expression.normalize('O Lord...', direction=True), 'repeat')
+        self.assertEqual(expression.normalize('O Lord…', direction=True), 'repeat')
+        self.assertIsNone(expression.normalize('O Lord.', direction=True))
+
+    def test_return_needs_a_prior_repeat_a_matching_word_and_three_dots(self):
+        prior = dict(self.staff, repeat_edges=[(105, 'repeat_forward'), (415, 'repeat_backward')])
+        staff = dict(self.staff, rows=[300, 310, 320, 330, 340])
+        start = dict(text='Ma', top=136, bottom=151, x0=111, x1=132)
+        earlier = dict(text='Years!', top=135, bottom=149, x0=197, x1=243)
+        cue = [dict(text='Many', top=270, bottom=289, x0=417, x1=452),
+               dict(text='Years.', top=270, bottom=289, x0=458, x1=503)]
+        for x in (501, 507, 513):
+            self.grey[283:286, x:x + 3] = 0
+
+        def check(head=prior, last=staff, opening=earlier, label=cue):
+            return list(scan_navigation.read(self.grey, [head, last], 10, [start, opening, *label]))
+
+        self.assertEqual(check()[0]['text'], 'Many Years...')
+        self.assertFalse(check(head=self.staff))
+        self.assertFalse(check(head=dict(prior, repeat_edges=[(105, 'repeat_forward')])))
+        self.assertFalse(check(last=dict(staff, x1=700)))
+        self.assertFalse(check(opening=dict(earlier, text='Mercy')))
+        self.assertFalse(check(opening=dict(earlier, x0=10, x1=60)))
+        self.assertFalse(check(label=[dict(w, top=345, bottom=364) for w in cue]))
+        self.assertFalse(check(label=[cue[0], dict(cue[1], text='years.')]))
+        self.assertFalse(check(label=[dict(cue[0], text='Long'), cue[1]]))
+        self.grey[283:286, 513:516] = 255
+        self.assertFalse(check())
+        self.grey[266:269, 513:516] = 0
+        self.assertFalse(check())
+
     def test_named_hymn_and_service_after_the_last_staff(self):
         from scorereader.music import direction_text
 
