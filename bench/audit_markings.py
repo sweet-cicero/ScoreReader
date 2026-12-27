@@ -4,6 +4,7 @@ Run with python -m bench.audit_markings out/oca-music out/antiochian-music --out
 The standard export checks compare each output with the reader.
 Use --mark-reference to check dynamics, directions, and note symbols against independent page labels.
 Use --pitch-reference to check printed pitches and local accidentals against independent PDF labels.
+Use --key-reference to check key signatures, changes, and courtesy signatures against the printed signs.
 """
 from __future__ import annotations
 

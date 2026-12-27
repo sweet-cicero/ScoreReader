@@ -5,26 +5,36 @@ The commands require the local PDF collection and the scan models.
 
 ## Key signatures
 
-First, produce the PDF marking file as specified below.
-Then use the printed clefs to identify groups of sharps and flats at the start of each staff.
+First, run the PDF marking command in the next section.
+The key reference uses the printed clefs, staff lines, notes, barlines, and signs.
+It checks signatures at staff openings, changes within a staff, and courtesy signatures at the end of a system.
 
 ```sh
 python -m bench.key_reference out/pitch/marks.jsonl --output out/pitch/keys.jsonl
-python -m bench.audit_markings out/pitch/keys.jsonl --key-reference out/pitch/keys.jsonl --out out/pitch/check.jsonl
+python -m bench.audit_markings out/pitch/keys.jsonl --key-reference out/pitch/keys.jsonl \
+    --mode auto --split-voices --jobs 2 --out out/pitch/check.jsonl
 ```
 
-The reference keeps the coordinates and pitch order of each complete group.
-It counts a sign once if the PDF prints it twice at the same position.
-It reports the second print and other skipped signs separately.
-These include changes inside a staff and signs without a clear pitch.
-The absence of a label gives no information about the key.
+For each page, inspect `skipped` in the reference. Check each overprint and unresolved sign against the page.
+The reference counts two prints at the same position as one sign.
+A missing label gives no information about the key.
 
-The audit checks the key on the staff and in its first measure.
-It compares the MusicXML measure and every ABC voice against the same reference.
-The totals count complete signatures and individual signs separately.
-For an arrow accidental, the audit also checks the pitch letter and arrow direction.
-For example, a flat with an up arrow on A does not give the same key as a B flat.
-A missing staff or measure causes a failure.
+The audit locates the staff and measure before it compares the keys.
+It checks the reader, the MusicXML measure, and each ABC voice against the same reference.
+A change requires a new key declaration, even when the new signature repeats the previous key.
+The split test also checks that both exports preserve the directions and marked notes after the split.
+
+| Printed sign | Export check |
+|---|---|
+| Sharp or flat | Check the key in the measure where it takes effect. |
+| Natural | Check the canceled pitch and octave. MusicXML uses cancellation data. ABC shows the natural as text beside the new key. |
+| Flat with an up arrow or sharp with a down arrow | Check the pitch letter and arrow direction. The sign does not specify an exact tuning adjustment. |
+| Courtesy signature | Check the preview after the last event. MusicXML uses a key change at the end of the measure. ABC displays the next key as text. |
+
+Check all page errors. For each `key_check`, compare `read`, `xml`, `abc`, and `both` with `labels`.
+These counts refer to complete signatures. Compare `matched_signs` with `signs` for the individual signs.
+A sign counts as a match only if the complete signature passes all three checks.
+Keep these counts separate from the local accidental totals.
 
 ## PDF signs
 
