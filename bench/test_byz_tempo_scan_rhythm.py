@@ -29,6 +29,22 @@ class ScannedTempoRhythmTest(unittest.TestCase):
         byz_scan._split_dotted_pair(row)
         self.assertEqual(row['cols'], [(8, 116)])
 
+    def test_wide_pair_requires_a_duration_dot_below_the_first_sign(self):
+        mask = np.zeros((145, 185), dtype=np.uint8)
+        for x in (25, 105):
+            mask[77:83, x:x + 48] = 1
+            mask[83:107, x + 34:x + 39] = 1
+        mask[111:116, 10:101] = 1
+        mask[116:134, 90:98] = 1
+        mask[51:56, 115:142] = 1
+        mask[56:68, 115:121] = 1
+        row = dict(neume_scale=1, row_mask=mask, cols=[(10, 101), (105, 153)])
+        byz_scan._split_dotted_pair(row)
+        self.assertNotIn('dotted_pair', row)
+        mask[119:129, 52:63] = 1
+        byz_scan._split_dotted_pair(row)
+        self.assertEqual(row['dotted_pair'], {10: 'none', 105: 'gorgon_dot_l'})
+
     def test_dot_next_to_gorgon_above_kentemata(self):
         mask = np.zeros((110, 94), dtype=np.uint8)
         mask[74:88, :91] = 1

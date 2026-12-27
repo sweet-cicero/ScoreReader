@@ -1859,8 +1859,12 @@ def _split_dotted_pair(row: dict) -> None:
                    and 1.6 * w < c < 2 * w and 0.6 * h < d < h and 1.4 * area < s < 2.2 * area
                    for a, b, c, d, s in pieces):
             continue
+        # For a wider pair, require a separate duration dot inside the lower curve.
+        dot = any(0.4 * w < a - x < 0.8 * w and 0.2 * h < b - y - h < 0.6 * h
+                  and 0.15 * w < c < 0.32 * w and 0.2 * h < d < 0.5 * h and s > 0.5 * c * d
+                  for a, b, c, d, s in pieces)
         for u, v, cw, ch, ink in pieces:
-            if not (1.1 * w < u - x < 1.5 * w and abs(y - v) < 0.2 * h
+            if not (1.1 * w < u - x < (1.75 if dot else 1.5) * w and abs(y - v) < 0.2 * h
                     and abs(cw - w) < 0.15 * w and abs(ch - h) < 0.15 * h
                     and abs(ink - area) < 0.2 * area):
                 continue
