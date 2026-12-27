@@ -1288,6 +1288,39 @@ def _propagate_chord_ties(found: list[tuple[dict, dict]], heads: list[dict], spa
     found.extend(extra)
 
 
+def _barline_dot_arc(layers: dict, one: dict, two: dict, space: float) -> bool:
+    """Find a short tie when a staff line breaks its tip into a possible dot."""
+    if (not one.get('dot') or one.get('dot_sure') or space < 8 or round(one['place']) % 2 == 0
+            or abs(one['cy'] - two['cy']) > 0.2 * space or len(one['stems']) != 1 or len(two['stems']) != 1
+            or one['stems'][0]['direction'] != two['stems'][0]['direction']):
+        return False
+    left, right = int(one['x1']) + 1, int(two['x0'])
+    if not 2.5 * space <= right - left <= 5.5 * space:
+        return False
+    bars = [x for x in (layers.get('tie_bars') or {}).get(one['staff'], ()) if left < x < right]
+    if len(bars) != 1:
+        return False
+    bare = layers['bare']
+    y = round(one['cy'])
+    pad = round(0.12 * space)
+    if y < 1.5 * space or y + 1.5 * space >= bare.shape[0]:
+        return False
+    # A real dot in the same space as the note has ink at the height of the note center.
+    if bare[y-pad:y+pad+1, left+pad:left+round(1.25 * space)].any():
+        return False
+    side = 1 if one['stems'][0]['direction'] == 'up' else -1
+    strip = bare[y+side:y+side*round(1.45 * space):side, left:right]
+    # Follow the outer edge where the arc and the staff line meet. Omit the vertical bar.
+    rows = np.max((strip != 0) * np.arange(1, len(strip) + 1)[:, None], axis=0)
+    shown = (rows > 0.1 * space) & (rows < 1.27 * space) & (abs(np.arange(left, right) - bars[0]) > 0.22 * space)
+    if shown.mean() < 0.55 or any(section.mean() < 0.2 for section in np.array_split(shown, 5)):
+        return False
+    middle = rows[len(rows) // 3:2 * len(rows) // 3]
+    if np.median(middle) < 0.65 * space:
+        return False
+    return _is_bow(dict(rows=rows, shown=shown, seen=int(shown.sum())), space)
+
+
 def read_ties(layers: dict, heads: list[dict], before: list | None = None,
               graces: list[dict] | None = None) -> list[tuple[dict, dict]]:
     """The ties of a page: (first head, second head). Each first head gets 'tie_start' and each second head
@@ -1302,6 +1335,7 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
     bold = _thin(bare, int(round(TIE_BOLD * space)) + 2)[1] if TIE_BOLD else None
     swell = _thin(bare, int(round(TIE_SWELL[0] * space)) + 2)[1] if TIE_SWELL else None
     found = []
+    arc_tips: set[tuple[int, int]] = set()
     cand_pairs: list[tuple[dict, dict, bool]] = []
     blocked_pairs: list[tuple[dict, dict]] = []
     for staff in sorted({head['staff'] for head in heads}):
@@ -1407,6 +1441,9 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
                 or (not inter_graces and bool(TIE_LINE and _in_line(layers, one, two, space))) \
                 or (not inter_graces and bold is not None and _way(bold, lines, one, two, space, False, TIE_BOLD))
             if not _explicit_sign_conflict(one, two):
+                if not inter_graces and _barline_dot_arc(layers, one, two, space):
+                    arc_tips.add((id(one), id(two)))
+                    tied = True
                 cand_pairs.append((one, two, bool(tied)))
             if tied and not _explicit_sign_conflict(one, two):
                 one['tie_start'] = True
@@ -1533,6 +1570,10 @@ def read_ties(layers: dict, heads: list[dict], before: list | None = None,
     _propagate_chord_ties(found, heads, space, thin=thin, lines=lines, layers=layers)
     if TIE_PAGE:
         _over_page(layers, heads, thin, {id(head): {stem['direction'] for stem in head['stems']} for head in heads}, before)
+    for one, two in found:
+        if (id(one), id(two)) in arc_tips:
+            one['dot'] = False
+            one['dot_near'] = False
     return found
 
 
