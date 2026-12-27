@@ -90,3 +90,19 @@ def test_one_key_can_have_two_prints_of_the_same_sign():
     assert counts == {'overprint': 1}
     row[-1] = _sign('sharp', 39, 'C', y=107.5)
     assert not _read(row)
+
+
+def test_two_columns_can_start_at_the_same_height():
+    clefs = [(x, 115, 20, 'G4', 'Maestro') for x in (20, 230)]
+    signs = [_sign('flat', 34, 'B', y=110), _sign('sharp', 244, 'F')]
+    lines = [(12, 210, [100, 105, 110, 115, 120]), (222, 400, [100, 105, 110, 115, 120])]
+    labels = _signatures(signs, clefs, [], Counter(), lines)
+    assert [label['fifths'] for label in labels] == [-1, 1]
+    higher = [clefs[0], (230, 108, 20, 'G4', 'Maestro')]
+    offset = [lines[0], (222, 400, [93, 98, 103, 108, 113])]
+    aligned = [signs[0], _sign('sharp', 244, 'F', y=93, anchor=108)]
+    assert len(_signatures(aligned, higher, [], Counter(), offset)) == 2
+    # Two clefs on a continuous line do not start separate columns.
+    joined = [(12, 400, [100, 105, 110, 115, 120])]
+    labels = _signatures(signs, clefs, [], Counter(), joined)
+    assert [label['fifths'] for label in labels] == [-1]

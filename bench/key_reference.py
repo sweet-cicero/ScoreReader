@@ -37,6 +37,15 @@ def _arrow_pitch(glyph, clefs, staves):
     return choices.pop() if len(choices) == 1 else None
 
 
+def _separate_columns(staff, x, center, height, lines):
+    def limits(cx, cy):
+        return [(a, b) for a, b, rows in lines if a <= cx <= b and abs(rows[2] - cy) < 0.1 * height]
+
+    left = limits(staff[0], staff[2])
+    right = limits(x, center)
+    return bool(left and right) and max(b for _, b in left) < min(a for a, _ in right)
+
+
 def _signatures(signs, clefs, heads, skipped: Counter, lines=()) -> list[dict]:
     staves = []
     for x, y, size, pitch, font in sorted(clefs):
@@ -49,7 +58,8 @@ def _signatures(signs, clefs, heads, skipped: Counter, lines=()) -> list[dict]:
             y -= size * (0.75 if pitch == 'F3' else 0.25)
         center = y + (0.25 if pitch == 'F3' else -0.25) * size
         # A PDF can print one clef per voice. Only the first clef starts the staff.
-        if not any(abs(staff[2] - center) < 0.45 * size for staff in staves):
+        if not any(abs(staff[2] - center) < 0.45 * size and not _separate_columns(staff, x, center, size, lines)
+                   for staff in staves):
             staves.append((x, y, center, size, pitch))
 
     groups = defaultdict(list)
