@@ -8,6 +8,38 @@ from scorereader.tempo_heading import heading
 
 
 class HeadingTest(unittest.TestCase):
+    def test_underlined_speed_without_a_beat_symbol(self):
+        from unittest.mock import patch
+        from bench.audit_markings import check_exports
+        from bench.test_abc_roundtrip import _note
+        from scorereader.abc_export import to_abc
+        from scorereader.expression import normalize
+        from scorereader.music import musicxml
+        from scorereader.tempo_heading import speeds
+
+        grey = np.full((420, 850), 255, np.uint8)
+        for x, y, w, h in ((45, 119, 20, 34), (68, 114, 25, 32), (110, 100, 20, 38),
+                           (136, 123, 15, 25), (154, 116, 35, 18)):
+            grey[y:y+h, x:x+w] = 0
+        with patch('scorereader.ocr._line', return_value=[('84', 0, 46, 88), ('bpm', 54, 134, 89)]) as words:
+            self.assertEqual(speeds(grey, 190, 282, 20), [])
+            words.assert_not_called()
+            cv2.line(grey, (39, 175), (100, 152), 0, 3)
+            mark, = speeds(grey, 190, 282, 20)
+            self.assertEqual((mark['mark'], mark['text']), ('tempo', '84 bpm'))
+            for text in ('84', '3 bpm', '72 bpn', '104 bpm extra', '67 bpm?'):
+                words.return_value = [(text, 0, 100, 88)]
+                self.assertEqual(speeds(grey, 190, 282, 20), [])
+            words.side_effect = [[(rate, 0, 100, 88)] for rate in ('84 bpm', '94 bpm', '84 bpm')]
+            self.assertEqual(speeds(grey, 190, 282, 20), [])
+        for text in ('67 bpm', '120 BPM'):
+            self.assertEqual(normalize(text), 'tempo')
+            tempo = dict(mark='tempo', text=text, onset=0, placement='above', voice=1)
+            parts = [[dict(notes=[_note(0, 1, 1, 'B', 4)], markings=[tempo], clef='G', key=0)]]
+            self.assertIn(text, musicxml(parts))
+            self.assertIn(text, to_abc(parts))
+            self.assertEqual(check_exports(parts, {}), {})
+
     def test_two_handwritten_tempo_lines_in_the_upper_margin(self):
         from unittest.mock import patch
         from scorereader.tempo_heading import paired_headings

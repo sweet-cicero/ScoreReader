@@ -162,6 +162,9 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
     if not text or len(text) > 256:
         return None
+    # A speed in beats per minute can omit the beat symbol.
+    if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
+        return 'tempo'
     # A number in parentheses needs a confirmed direction. The lyrics can contain verse numbers.
     if direction and re.fullmatch(r'\([2-9]\)', text):
         return 'repeat'

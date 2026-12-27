@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from .metronome import beat_tops
-from .tempo_heading import heading, paired_headings
+from .tempo_heading import heading, paired_headings, speeds
 from .scan_counts import keep_margin
 from . import scan_navigation
 from .staves import _line_ys, ink_mask, line_y
@@ -489,6 +489,7 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
         distance = line_y(line, tempo['x']) - tempo['y']
         cuts[0] = max(cuts[0][0], round(distance + 3 * first_staff['space'])), cuts[0][1]
     headings = paired_headings(grey, line[0][1], first_staff['space'])
+    headings.extend(speeds(grey, first_staff['left'], line[0][1], first_staff['space']))
     strips = []
     for system, (over, under) in zip(systems, cuts):
         group = [staves[index] for index in system]

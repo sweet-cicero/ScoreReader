@@ -73,6 +73,65 @@ def _slow(parts, ink, space):
     return None
 
 
+def speeds(grey, left, line, space):
+    """Read an underlined speed and its bpm suffix in the upper left margin."""
+    from . import ocr
+
+    top = max(0, round(line - 17 * space))
+    bottom = round(line - space)
+    if space < 8 or bottom - top < 3 * space:
+        return []
+    strip = grey[top:bottom, :round(left + 13 * space)]
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((strip < 185).astype(np.uint8))
+    boxes = [(x, y, w, h) for x, y, w, h, n in stats[1:].tolist()
+             if .55 * space < h < 2.6 * space and n > .1 * space ** 2]
+    for k, (x, y, w, h, n) in enumerate(stats[1:].tolist(), 1):
+        if not (2 * space < w < 5.5 * space and h < .65 * w and .07 * space < n / w < .35 * space):
+            continue
+        # An underline can slope more than the letters above it.
+        yy, xx = np.nonzero(labels[y:y+h, x:x+w] == k)
+        if np.std(yy - np.polyval(np.polyfit(xx, yy, 1), xx)) > .13 * space:
+            continue
+        digits = sorted((a, b, u, v) for a, b, u, v in boxes if x <= a and a + u <= x + w
+                        and space < v < 2.45 * space and .15 * v < u <= 1.1 * v
+                        and y - space < b + v < y + h)
+        if len(digits) not in (2, 3):
+            continue
+        units = sorted((a, b, u, v) for a, b, u, v in boxes if x + w <= a < x + w + 3 * space
+                       and y - 1.5 * space < b + v < y + .6 * space and u < 3 * space)
+        if len(units) not in (2, 3) or units[0][0] > x + w + space or units[0][3] < space:
+            continue
+        a, b, u, v = units[0]
+        f, g, p, q = digits[0]
+        angle = np.degrees(np.arctan2(b + v - g - q, a + u / 2 - f - p / 2))
+        if abs(angle) > 30:
+            continue
+        words = digits + units
+        x1 = max(i + j for i, _, j, _ in words)
+        y0 = min(i for _, i, _, _ in words)
+        y1 = max(i + j for _, i, _, j in words)
+        crop = strip[max(0, y0 - round(.4 * space)):y1 + round(.13 * space), x:x1 + round(.23 * space)]
+        rows, cols = crop.shape
+        matrix = cv2.getRotationMatrix2D((cols / 2, rows / 2), round(angle / 3) * 3, 1)
+        flat = cv2.warpAffine(crop, matrix, (cols, rows), borderValue=255)
+        # Read two letter sizes. Reject conflicting values or a missing unit.
+        ink = np.where(flat < 185, 0, 255).astype(np.uint8)
+        rates = set()
+        for height, border in ((48, 12), (48, 8), (72, 8)):
+            scale = height / rows
+            image = cv2.resize(ink, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            crop = np.pad(image, border, constant_values=255)
+            try:
+                text = ' '.join(word[0] for word in ocr._line(crop, lang='eng', psm='7'))
+            except OSError:
+                return []
+            if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I) and len(text.split()[0]) == len(digits):
+                rates.add(text)
+        if len(rates) == 1:
+            return [dict(mark='tempo', text=rates.pop(), x=(f + x1) / 2, y=top + (y0 + y1) / 2)]
+    return []
+
+
 def paired_headings(grey, line, space):
     """Check two lines of cursive tempo instructions in the upper right margin."""
     from . import ocr
