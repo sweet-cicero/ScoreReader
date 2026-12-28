@@ -16,6 +16,39 @@ def _head(x, place, stem=None, sign=None):
 
 
 class ScanChordTest(unittest.TestCase):
+    def test_final_whole_between_staff_lines_with_a_gap_in_the_rim(self):
+        staff = dict(space=32, x0=12, x1=348, rows=[50, 82, 114, 146, 178], end_bar=True)
+        for case in ('whole', 'gap', 'stem', 'stems only', 'solid', 'two', 'occupied', 'open end'):
+            with self.subTest(case=case):
+                ink = np.zeros((250, 370), np.uint8)
+                for y in staff['rows']:
+                    ink[y - 2:y + 3, 12:349] = 1
+                ink[50:179, 144:149] = 1
+                ink[50:179, 334:346] = 1
+                if case == 'stems only':
+                    for x in (221, 267):
+                        ink[146:179, x:x + 4] = 1
+                else:
+                    for y in ([66, 162] if case == 'two' else [162]):
+                        cv2.ellipse(ink, (244, y), (36, 18), -7, 0, 360, 1, -1)
+                        if case != 'solid':
+                            cv2.ellipse(ink, (244, y), (23, 11), -7, 0, 360, 0, -1)
+                if case == 'gap':
+                    ink[162:166, 200:228] = 0
+                if case == 'stem':
+                    ink[69:163, 274:278] = 1
+                heads = [_head(90, 1, 'up')]
+                if case == 'occupied':
+                    heads.append(_head(173, 2, 'down'))
+                note = scan_chords._ending_whole(ink, dict(staff, end_bar=case != 'open end'),
+                                                 0, heads, [146, 339])
+                if case in ('whole', 'gap'):
+                    self.assertIsNotNone(note)
+                    self.assertEqual((note['place'], note['hollow'], note['stems']), (-3, True, []))
+                    self.assertAlmostEqual(note['cx'], 244, delta=4)
+                else:
+                    self.assertIsNone(note)
+
     def test_two_ledger_heads_with_an_independent_stem(self):
         for case in ('separate', 'no stem', 'too short', 'too far', 'same chord'):
             with self.subTest(case=case):

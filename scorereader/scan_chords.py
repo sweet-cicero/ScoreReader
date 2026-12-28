@@ -216,15 +216,49 @@ def _sharp_gap(ink: np.ndarray, space: float, note: dict, chord: list[dict]) -> 
                for x, y, w, h, fill in holes)
 
 
+def _space_wholes(ink, staff, i, left, right):
+    """Find a wide whole note between two lines in an empty final measure."""
+    space = staff['space']
+    top = max(0, round(staff['rows'][0] - space))
+    crop = ink[top:round(staff['rows'][-1] + space), left:right]
+    if not crop.size:
+        return
+    # A small break in the side of the note can connect the opening to the paper.
+    kernel = np.ones((round(0.18 * space) | 1, 1), np.uint8)
+    filled = cv2.morphologyEx(crop.astype(np.uint8), cv2.MORPH_CLOSE, kernel)
+    boxes = cv2.connectedComponentsWithStats((filled == 0).astype(np.uint8))[2]
+    for x, y, w, h, area in boxes[1:].tolist():
+        if (min(x, crop.shape[1] - x - w) < round(0.48 * space)
+                or not 1.05 * space < w < 1.75 * space or not 0.48 * space < h < 0.85 * space
+                or not 0.54 < area / (w * h) < 0.93):
+            continue
+        cx, cy = left + x + w / 2, top + y + h / 2
+        for row, (upper, lower) in enumerate(pairwise(staff['rows'])):
+            center = (upper + lower) / 2
+            if abs(center - cy) > 0.14 * space:
+                continue
+            # Require two thick rims. Thin bars and stems can also enclose white paper.
+            pad = round(0.48 * space)
+            band = crop[round(y + 0.2 * h):round(y + 0.8 * h)]
+            rims = band[:, x - pad:x], band[:, x + w:x + w + pad]
+            density = [rim.sum() / space ** 2 for rim in rims]
+            if min(density) < 0.06 or sum(density) < 0.22:
+                continue
+            column = ink[max(0, round(center - 1.6 * space)):round(center + 1.6 * space),
+                         round(cx - 1.25 * space):round(cx + 1.25 * space)]
+            if column.size and column.sum(axis=0).max() < 1.72 * space:
+                yield _whole(staff, i, cx, center, 3 - 2 * row, area / (1.6 * space ** 2))
+
+
 def _ending_whole(ink, staff, i, notes, edges):
-    """Check an empty final measure for a wide whole note on a staff line."""
+    """Check an empty final measure for one wide whole note."""
     space, end = staff['space'], staff['x1']
     start = max((x for x in edges if x < end - space), default=staff['x0'])
     if (space < 10 or not staff.get('end_bar') or not 5 * space <= end - start <= 14 * space
             or any(n['cx'] > start for n in notes)):
         return None
     left, right = round(start + space), round(end - space)
-    matches = []
+    matches = list(_space_wholes(ink, staff, i, left, right))
     for row, y in enumerate(staff['rows']):
         top = round(y - 0.85 * space)
         crop = ink[max(0, top):round(y + 0.85 * space), left:right]
