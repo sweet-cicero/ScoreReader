@@ -13,6 +13,47 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_read_aloud_before_the_first_measure(self):
+        from scorereader.music import direction_text
+
+        def line(text, x, y):
+            return [dict(text=t, x0=x + 36 * i, x1=x + 32 + 36 * i, top=y, bottom=y + 12)
+                    for i, t in enumerate(text.split())]
+
+        opening = line('READ: First response and', 38, 21)
+        rest = line('the next response.', 74, 36)
+        item, = expression.vector(opening + rest, [self.staff])
+        self.assertEqual((item['mark'], item['staff'], item['target_x']), ('read-aloud', 0, 20))
+        self.assertEqual(direction_text(item), 'READ: First response and the next response.')
+        quoted = 'Read: "First response..."'
+        item, = expression.vector(line(quoted, 122, 44), [self.staff])
+        self.assertEqual(direction_text(item), quoted)
+        self.assertEqual(expression.normalize(quoted, direction=True), 'read-aloud')
+        self.assertIsNone(expression.normalize(quoted))
+        for bad in (opening, opening + line('the next response.', 140, 36), line(quoted, 120, 142),
+                    line('Read first response.', 32, 44), line('Read: "First response.', 32, 44),
+                    line('Read: pages 1-3.', 32, 44)):
+            self.assertEqual(expression.vector(bad, [self.staff]), [])
+
+    def test_recover_a_spoken_heading_above_a_clef(self):
+        words = [dict(text=t, x0=89 + 35 * i, x1=119 + 35 * i, top=38, bottom=54)
+                 for i, t in enumerate('First and second response etc'.split())]
+        text = 'READ: First and second response etc.'
+        with patch.object(scan_navigation.ocr, '_line', return_value=[(text, 5, 238, 84)]) as line:
+            item = scan_navigation.spoken_start(self.grey, [self.staff], words)
+            self.assertEqual((item['mark'], item['text'], item['target_x']), ('read-aloud', text, 20))
+            self.assertEqual(item['box'], [25, 38, 258, 54])
+            line.reset_mock()
+            self.assertIsNone(scan_navigation.spoken_start(self.grey, [self.staff], words[:-1]))
+            self.assertIsNone(scan_navigation.spoken_start(self.grey, [self.staff],
+                                                           [dict(w, top=128, bottom=144) for w in words]))
+            line.assert_not_called()
+        for invalid in (text.replace('READ:', 'SING:'), text.replace('second', 'third'), text[:-1]):
+            with patch.object(scan_navigation.ocr, '_line', return_value=[(invalid, 4, 238, 84)]):
+                self.assertIsNone(scan_navigation.spoken_start(self.grey, [self.staff], words))
+        with patch.object(scan_navigation.ocr, '_line', side_effect=OSError):
+            self.assertIsNone(scan_navigation.spoken_start(self.grey, [self.staff], words))
+
     def test_return_to_opening_words_at_final_bar(self):
         from scorereader.music import direction_text
 

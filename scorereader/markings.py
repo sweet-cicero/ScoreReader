@@ -90,7 +90,7 @@ SINGER_CUES = {
     'divisi': 'Divisi', 'may-be-hummed': 'May be hummed', 'stagger-breathing': 'Stagger breathing',
 }
 DIRECTIONS = {
-    'pitch-options': 'Pitch options', 'suggested-tempo': 'suggested tempo',
+    'read-aloud': 'Read aloud', 'pitch-options': 'Pitch options', 'suggested-tempo': 'suggested tempo',
     **SINGER_CUES, **ENSEMBLE_CUES,
     **BYZANTINE_DIRECTIONS,
     **ENGLISH_DIRECTIONS,

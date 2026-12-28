@@ -48,6 +48,8 @@ _PASS_CONDITION = re.compile(
 _NAMED_SECTION = re.compile(
     r'(\()?repeat (?:sticheron|prosomion|idiomelon|hymn|verse|refrain) '
     r'(?:one|two|three|four|five|six|seven|eight|nine|ten|[1-9]\d?): (?:"[^"]+"|“[^”]+”)(?(1)\))', re.I)
+_READ_ALOUD = re.compile(
+    r'(?:READ|Read): (?:"[A-Z][\w .,;!’-]+[.!?…]"|“[A-Z][\w .,;!’-]+[.!?…]”|[A-Z][\w .,;!’-]+[.!?…])')
 _RETURN_WORDS = re.compile(r"[A-Z][a-z’'-]* [A-Z][a-z’'-]+(?:\.{3}|…)")
 _RETURN_TITLE = re.compile(r'repeat (?:"[^"]+(?:\.\.\.|…)"|“[^”]+(?:\.\.\.|…)”)', re.I)
 _VERSE_RETURN = re.compile(
@@ -277,6 +279,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     # A speed in beats per minute can omit the beat symbol.
     if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
         return 'tempo'
+    if direction and _READ_ALOUD.fullmatch(text):
+        return 'read-aloud'
     if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
         return 'pitch-cue'
     if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text) or _VERSE_DESTINATION.fullmatch(text)):
@@ -1332,6 +1336,36 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
             mark.update(staff=index - 1, target_x=x)
 
 
+def _spoken_heading(rows, index, staff):
+    """Keep a reading instruction above the score with the initial note or rest."""
+    row = rows[index]
+    if len(row) < 3 or row[0]['text'] not in ('Read:', 'READ:'):
+        return None
+    lines = staff.get('lines') or staff['rows']
+    space = (lines[-1] - lines[0]) / 4
+    first = row[0]
+    height = first['bottom'] - first['top']
+    if not (0.7 * space < height < 3.5 * space and 0 < lines[0] - first['bottom'] < 12 * space):
+        return None
+    text = ' '.join(w['text'] for w in row)
+    if not _READ_ALOUD.fullmatch(text) and index + 1 < len(rows):
+        tail = sorted(rows[index + 1], key=lambda w: w['x0'])
+        if (abs(tail[0]['x0'] - row[1]['x0']) > height or tail[0]['bottom'] - first['bottom'] > 1.6 * height
+                or tail[0]['bottom'] >= lines[0]):
+            return None
+        row = row + tail
+        text += ' ' + ' '.join(w['text'] for w in tail)
+        index += 1
+    if normalize(text, direction=True) != 'read-aloud':
+        return None
+    left, right = first['x0'], max(w['x1'] for w in row)
+    if left < staff['x0'] - space or right > staff['x1'] + space:
+        return None
+    top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
+    return dict(mark='read-aloud', text=text, staff=0, x=(left + right) / 2, y=(top + bottom) / 2,
+                target_x=staff['x0'], box=[left, top, right, bottom]), index
+
+
 def _performance_heading(row, i, staves):
     """Attach an entry instruction above the staff or a return below it."""
     first = row[i]
@@ -1450,6 +1484,10 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         if row_num == skip_row:
             continue
         row.sort(key=lambda w: w['x0'])
+        if reading := _spoken_heading(rows, row_num, staves[0]):
+            cue, skip_row = reading
+            marks.append(cue)
+            continue
         if sequence := _sung_sequence(rows, row_num, staves):
             cue, skip_row = sequence
             marks.append(cue)

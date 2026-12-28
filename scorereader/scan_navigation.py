@@ -806,6 +806,41 @@ def pass_headings(grey, staves, words):
         yield _direction('(3rd Time)', 'repeat', b, j, staves[j]['x0'])
 
 
+def spoken_start(grey, staves, words):
+    """Check for a reading instruction if the clef touches the first word."""
+    from .expression import normalize
+
+    staff = staves[0]
+    space, left = staff['space'], staff['x0']
+    for last in words:
+        if last['text'].lower().rstrip('.') != 'etc' or not 0 < staff['rows'][0] - last['bottom'] < 6 * space:
+            continue
+        middle = (last['top'] + last['bottom']) / 2
+        line = sorted((w for w in words if w['top'] < middle < w['bottom'] and left <= w['x0'] <= last['x0']),
+                      key=lambda w: w['x0'])
+        if len(line) < 4 or not 4 * space < line[0]['x0'] - left < 14 * space:
+            continue
+        top = round(min(w['top'] for w in line))
+        bottom = round(max(w['bottom'] for w in line))
+        pad, right = round(0.15 * space), round(last['x1'] + space)
+        offset = max(0, round(left))
+        crop = grey[max(0, top - pad):bottom + pad, offset:right]
+        if not crop.size:
+            continue
+        try:
+            tokens = ocr._line(crop, lang='eng')
+        except OSError:
+            return None
+        text = ' '.join(t[0] for t in tokens)
+        if normalize(text, direction=True) != 'read-aloud':
+            continue
+        # The line must confirm every visible word. The last period can fall outside the word box.
+        if text.split(' ', 1)[1].rstrip('.') == ' '.join(w['text'] for w in line).rstrip('.'):
+            box = offset + tokens[0][1], top, offset + tokens[-1][2], bottom
+            return _direction(text, 'read-aloud', box, 0, left)
+    return None
+
+
 def service_destination(grey, staves, words):
     """Read a service book instruction as full lines. A single digit can fall between the word boxes."""
     from .expression import _page_turn
@@ -859,6 +894,8 @@ def read(grey, staves, space, words, captions=None):
     yield from pass_headings(grey, staves, words)
     if opening := _opening_return(grey, staves, words):
         yield opening
+    if staves and (prompt := spoken_start(grey, staves, words)):
+        yield prompt
     if staves and (cue := service_destination(grey, staves, words)):
         yield cue
     for i in range(len(staves) - 1):
