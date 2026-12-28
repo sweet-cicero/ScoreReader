@@ -279,6 +279,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     # A speed in beats per minute can omit the beat symbol.
     if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
         return 'tempo'
+    if text.lower() == '(optional)':
+        return 'optional' if direction else None
     if direction and _READ_ALOUD.fullmatch(text):
         return 'read-aloud'
     if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
@@ -1336,6 +1338,24 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
             mark.update(staff=index - 1, target_x=x)
 
 
+def _optional_note(word, staves):
+    """Check the position of a separate label below a lower part."""
+    left, right = word['x0'], word['x1']
+    top, bottom = word['top'], word['bottom']
+    x, y = (left + right) / 2, word.get('ink_y', (top + bottom) / 2)
+    for i, staff in enumerate(staves):
+        if not i or not staff.get('number') or staff.get('system') != staves[i - 1].get('system'):
+            continue
+        lines = staff.get('lines') or staff['rows']
+        space = (lines[-1] - lines[0]) / 4
+        if not 0.7 * space < bottom - top < 3 * space:
+            continue
+        if (staff['x0'] + 2 * space < left < right <= staff['x1'] and 0.5 * space < y - lines[-1] < 4 * space
+                and 4 * space < right - left < 16 * space):
+            return dict(mark='optional', staff=i, text=word['text'], x=x, y=y, box=[left, top, right, bottom])
+    return None
+
+
 def _spoken_heading(rows, index, staff):
     """Keep a reading instruction above the score with the initial note or rest."""
     row = rows[index]
@@ -1484,6 +1504,10 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         if row_num == skip_row:
             continue
         row.sort(key=lambda w: w['x0'])
+        if len(row) == 1 and row[0]['text'].lower() == '(optional)':
+            if cue := _optional_note(row[0], staves):
+                marks.append(cue)
+            continue
         if reading := _spoken_heading(rows, row_num, staves[0]):
             cue, skip_row = reading
             marks.append(cue)

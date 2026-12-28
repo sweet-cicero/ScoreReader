@@ -18,6 +18,26 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 class ExpressionTest(unittest.TestCase):
 
+    def test_optional_note_below_a_lower_staff(self):
+        from scorereader.music import direction_text
+
+        for key in ('lines', 'rows'):
+            staff = [dict(x0=20, x1=510, number=i, system=0, **{key: list(range(y, y + 41, 10))})
+                     for i, y in enumerate((100, 200))]
+            word = _word('(optional)', 370, 263, width=96)
+            cue, = expression.vector([word], staff)
+            self.assertEqual((cue['mark'], cue['staff'], cue['x']), ('optional', 1, 418))
+            self.assertEqual(direction_text(cue), '(optional)')
+            self.assertEqual(expression.normalize('(optional)', direction=True), 'optional')
+            self.assertIsNone(expression.normalize('(optional)'))
+            for other in (dict(word, text='optional'), dict(word, text='(option)'), dict(word, x0=490, x1=586),
+                          _word('(optional)', 366, 213), _word('(optional)', 375, 350),
+                          _word('(optional)', 300, 165, width=88)):
+                with self.subTest(heading=other):
+                    self.assertFalse(expression.vector([other], staff))
+            self.assertFalse(expression.vector([word, _word('part', 469, 263)], staff))
+            self.assertFalse(expression.vector([word], staff[:1]))
+
     def test_page_turn_after_a_sung_cue(self):
         from scorereader.music import direction_text
 
