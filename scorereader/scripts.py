@@ -1032,6 +1032,12 @@ def normalize_lyric(text: str, fontname: str = '') -> str:
     if '\u00b5' in s:
         s = s.replace('\u00b5', '\u03bc')
     if fontname:
+        # EZOmega prints a blank at the WinAnsi code for ƒ and a short extender at the code for Ì.
+        if fontname.rsplit('+', 1)[-1] == 'EZOmega':
+            s = s.replace('Ì', '_')
+            if 'ƒ' in s:
+                s = re.sub(r'ƒ+', ' ', s).strip()
+                s = re.sub(r' *([-–—_]) *', r'\1', s)
         if is_legacy_greek_font(fontname):
             s = decode_sgreek(s) if _is_sgreek_font(fontname) else decode_symbol_greek(s)
         elif is_legacy_slavonic_font(fontname):

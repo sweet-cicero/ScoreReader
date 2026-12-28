@@ -1637,8 +1637,10 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         top_hi = min(ry + max_dy, next_top - 2.0)
         cands = [dict(w, text=_clean_byz_lyric_word(w['text'], w.get('fontname', '')))
                  for w in words if top_lo <= w['top'] <= top_hi and w['bottom'] >= ry - 2.0]
-        # Strip pure standalone hyphens / punctuation / URLs / page numbers
-        cands = [w for w in cands if has_lyric_letters(w['text'])
+        # A lyric extender helps locate a short line of text above the next verse heading.
+        # The syllable check below excludes the extender from the notes.
+        cands = [w for w in cands if (has_lyric_letters(w['text'])
+                 or (w.get('fontname', '').rsplit('+', 1)[-1] == 'EZOmega' and w['text'].startswith('_')))
                  and 'www.' not in w['text'].lower() and 'http' not in w['text'].lower()]
         if not cands:
             continue
@@ -1661,6 +1663,13 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         # Merge illuminated Neanes drop-cap initial (large single letter aligned at baseline to rwords[0])
         if row_idx == 0 and rwords:
             first_w = rwords[0]
+            # A hyphen after a large initial can carry the first syllable on its own note.
+            dash = max((w for w in words if w['x1'] <= first_w['x0']
+                        and abs(w['bottom'] - first_w['bottom']) <= 3.0
+                        and w.get('fontname', '').rsplit('+', 1)[-1] == 'EZOmega'
+                        and normalize_lyric(w['text'], w['fontname']) == '-'), key=lambda w: w['x1'], default=None)
+            if dash:
+                first_w = dict(dash, text='-')
             drop_cands = [
                 w for w in words
                 if len(w['text'].strip()) == 1 and w['text'].strip().isalpha()
@@ -1670,6 +1679,10 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
             ]
             if drop_cands:
                 dc = min(drop_cands, key=lambda w: abs(first_w['x0'] - w['x1']))
+                if dash:
+                    # The initial starts at the left of the first note. The hyphen can lie over the next note.
+                    first_w = dict(first_w, x0=dc['x1'])
+                    rwords.insert(0, first_w)
                 rwords[0] = dict(first_w, text=dc['text'].strip() + first_w['text'])
 
         # Assign each syllable to the nearest primary note in the row (monotonically preferred)

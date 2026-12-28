@@ -23,6 +23,48 @@ class ByzantineRepeatTest(unittest.TestCase):
         rows = [dict(y=50, items=items)]
         return byzantine._attach_modifiers_and_emit(rows, 'Neanes', 32, 'diatonic_di')[0]
 
+    def test_ezomega_spacing_is_not_a_syllable(self):
+        from scorereader.scripts import normalize_lyric
+
+        font = 'ABCDEF+EZOmega'
+        words = [dict(_word(text, x, 83), fontname=font)
+                 for text, x in [('ƒƒ-', 50), ('ƒa-', 75), ('ƒƒmen', 105)]]
+        events = [dict(row=0, x0=x, cx=x + 10) for x in (60, 104)]
+        byzantine._attach_lyrics(events, [dict(y=50)], words)
+        self.assertEqual([e.get('lyric') for e in events], ['a', 'men'])
+        self.assertEqual(normalize_lyric('ƒƒ', 'EZOmega'), '')
+        self.assertEqual(normalize_lyric('ƒaƒ', font), 'a')
+        self.assertEqual(normalize_lyric('aÌ', font), 'a_')
+        self.assertEqual(normalize_lyric('ƒofƒƒthe', font), 'of the')
+        self.assertEqual(normalize_lyric('ƒtwoƒ-ƒpart', font), 'two-part')
+        self.assertEqual(normalize_lyric('Ì', 'Times'), 'Ì')
+        for name in ('', 'Times', 'Music', 'OtherEZOmega'):
+            self.assertEqual(normalize_lyric('ƒ', name), 'ƒ')
+
+    def test_spacing_before_a_hyphen_keeps_the_initial_on_its_note(self):
+        font = 'ABCDEF+EZOmega'
+        initial = dict(text='A', fontname='XYZ+ATHONITE', x0=20, x1=65, top=31, bottom=90)
+        words = [initial, dict(_word('ƒƒ-', 73, 83), fontname=font),
+                 dict(_word('gain', 108, 83), fontname=font)]
+        notes = [dict(row=0, x0=x, cx=x + 10) for x in (74, 106)]
+        byzantine._attach_lyrics(notes, [dict(y=50)], words)
+        self.assertEqual(notes[0].get('lyrics_all'), [(1, 'A', 'begin')])
+        self.assertEqual(notes[1].get('lyric'), 'gain')
+        words[1]['text'] = 'ƒƒÌ'
+        notes = [dict(row=0, x0=x, cx=x + 10) for x in (74, 106)]
+        byzantine._attach_lyrics(notes, [dict(y=50)], words[1:])
+        self.assertNotIn('lyric', notes[0])
+        self.assertEqual(notes[1].get('lyric'), 'gain')
+
+    def test_lyric_extender_precedes_the_next_heading(self):
+        font = 'ABCDEF+EZOmega'
+        words = [dict(_word(t, x, y), fontname=font) for t, x, y in
+                 [('___Ì', 76, 71), ('a', 113, 71), ('line', 150, 71),
+                  ('A', 103, 113), ('new', 126, 113), ('verse', 156, 113)]]
+        notes = [dict(row=0, x0=x, cx=x + 10) for x in (74, 111, 151)]
+        byzantine._attach_lyrics(notes, [dict(y=65)], words)
+        self.assertEqual([e.get('lyric') for e in notes], [None, 'a', 'line'])
+
     def test_apostrophos_on_petasti_descends_one_step(self):
         events = self._neanes([(20, 0xE060), (50, 0xE021)])
         self.assertEqual([(e['dia'], e['length']) for e in events], [(31, 1), (30, 1)])
