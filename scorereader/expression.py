@@ -132,6 +132,10 @@ def ending_label(text: str) -> bool:
 
 
 _QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
+_SECTION_CHOICE = re.compile(
+    rf'[12]\. {_QUOTED_CUE}(?: alone\.?)?'
+    rf'|3\. {_QUOTED_CUE} (?:and|&) {_QUOTED_CUE} together'
+    r'(?:\.{1,2}|(?P<sequence>\.?: sing #1 (?:followed by|plus) #2\.))', re.I)
 _REPEAT_AND_CONTINUE = re.compile(
     r'(?:now )?repeat (?:the (?:first|second|third|previous|preceding) (?:idiomelon|sticheron|troparion|hymn)'
     r'(?: on page [1-9]\d*)?|(?:prosomion|prosomia|stichera) [1-9]\d*), (?:and )?then continue with '
@@ -293,6 +297,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'tempo'
     if text.lower() == '(optional)':
         return 'optional' if direction else None
+    if direction and (choice := _SECTION_CHOICE.fullmatch(text)):
+        return 'repeat' if choice['sequence'] else 'section-choice'
     if direction and _READ_ALOUD.fullmatch(text):
         return 'read-aloud'
     if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
@@ -1568,6 +1574,50 @@ def _ensemble_heading(row, i, staves):
     return None
 
 
+def _section_choices(rows, staves):
+    """Require two numbered entries and a third instruction that combines them."""
+    choices = []
+    numbers = {'1', '2', '3', '1.', '2.', '3.'}
+    for row in rows:
+        if not any(w['text'].split(' ', 1)[0] in numbers for w in row):
+            continue
+        ordered = sorted(row, key=lambda w: w['x0'])
+        for j, word in enumerate(ordered):
+            if word['text'].split(' ', 1)[0] not in numbers:
+                continue
+            height = word['bottom'] - word['top']
+            phrase = [word]
+            for w in ordered[j + 1:]:
+                if w['x0'] - phrase[-1]['x1'] > height:
+                    break
+                phrase.append(w)
+            text = ' '.join(w['text'] for w in phrase).replace(' .', '.')
+            match = _SECTION_CHOICE.fullmatch(text)
+            if not match:
+                continue
+            left, right = word['x0'], phrase[-1]['x1']
+            top, bottom = min(w['top'] for w in phrase), max(w['bottom'] for w in phrase)
+            y = (top + bottom) / 2
+            cue = dict(text=text, x=(left + right) / 2, y=y, box=[left, top, right, bottom])
+            if match['sequence']:
+                # The third instruction can refer back to both entries without a third staff.
+                last = staves[-1]
+                if ('lines' in last and last['lines'][4] < y < last['lines'][4] + 5 * height
+                        and abs(left - last['x0']) < height):
+                    choices.append(dict(cue, mark='repeat', staff=len(staves) - 1, target_x=last['x1'], after_note=True))
+                continue
+            for i, staff in enumerate(staves):
+                lines = staff.get('lines')
+                if not lines or not 0 < lines[0] - y < 3 * height:
+                    continue
+                if staff['x0'] - 3 * height <= left <= staff['x1'] and right > staff['x0']:
+                    # A second entry can start at a barline within a system.
+                    start = staff['x0'] if left < staff['x0'] + height else cue['x']
+                    choices.append(dict(cue, mark='section-choice', staff=i, target_x=start))
+                    break
+    return choices if [c['text'][0] for c in choices] == ['1', '2', '3'] else []
+
+
 def _no_breaths(rows, staves):
     """Keep an isolated N.B. over the same beat in adjacent parts. A prose note can also start with N.B."""
     candidates = []
@@ -1609,7 +1659,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         if not rows or w['bottom'] - rows[-1][0]['bottom'] > 0.32 * height:
             rows.append([])
         rows[-1].append(w)
-    marks = _no_breaths(rows, staves)
+    marks = _no_breaths(rows, staves) + _section_choices(rows, staves)
     staff = staves[-1]
     if turn := day_destination(words, len(staves) - 1, (staff.get('lines') or staff['rows'])[4], staff['x1']):
         marks.append(dict(turn, target_x=staff['x1'], page_turn=True))

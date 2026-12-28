@@ -17,6 +17,48 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_numbered_section_choices(self):
+        from bench.audit_markings import check_exports, check_split
+
+        def line(text, x, y):
+            return [_word(t, x + i * 31, y, 27) for i, t in enumerate(text.split())]
+
+        staves = [dict(x0=20, x1=500, lines=list(range(y, y + 41, 10)), system=i)
+                  for i, y in enumerate((100, 230, 360))]
+        for closing in (False, True):
+            with self.subTest(closing=closing):
+                texts = ['1. “Sky…” alone.', '2. “Sea…” alone.', '3. “Sky…” and “Sea…” together']
+                texts[2] += ': Sing #1 followed by #2.' if closing else '.'
+                rows = [line(t, 20, y) for t, y in zip(texts, (75, 205, 325))]
+                words = sum(rows, []) + [_word('Composer', 410, 75)]
+                group = staves[:2] if closing else staves
+                cues = expression.vector(words, group)
+                self.assertEqual([c['text'] for c in cues], texts)
+                kinds = ['section-choice', 'section-choice', 'repeat' if closing else 'section-choice']
+                self.assertEqual([c['mark'] for c in cues], kinds)
+                self.assertEqual([expression.normalize(t, direction=True) for t in texts], kinds)
+                self.assertEqual(expression.without_markings(words, cues), words[-1:])
+                bars = [dict(notes=[dict(step='D', octave=4, alter=0, midi=62, onset=0, length=2,
+                                         voice=1, x=84)], key=0, clef='G', system=i) for i in range(len(group))]
+                marks = markings.attach(group, {i: [b] for i, b in enumerate(bars)}, cues)
+                self.assertEqual([(m['staff'], m['onset'], m['placement']) for m in marks],
+                                 [(0, 0, 'above'), (1, 0, 'above'), (1, 2, 'below') if closing else (2, 0, 'above')])
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+                for bad in (words[1:], rows[0] + rows[2], rows[0] + rows[1] + rows[2][:-1],
+                            rows[0] + line('2. A lyric alone.', 20, 205) + rows[2]):
+                    self.assertFalse(expression.vector(bad, group))
+
+        pair = line('1. "Sky..."', 20, 80) + line('2. "Sea..."', 380, 80)
+        third = line('3. "Sky..." & "Sea..." together.', 20, 209)
+        self.assertFalse(expression.vector(pair, staves))
+        cues = expression.vector(pair + third, staves)
+        self.assertEqual([c['staff'] for c in cues], [0, 0, 1])
+        self.assertTrue(380 < cues[1]['target_x'] < 450)
+        split = line('1 . "Sky..." alone .', -15, 80)
+        found = expression.vector(split + pair[2:] + third, staves)
+        self.assertEqual((found[0]['text'], found[0]['target_x']), ('1. "Sky..." alone.', 20))
+
 
     def test_return_to_a_numbered_section_on_the_previous_page(self):
         from bench.audit_markings import check_exports, check_split
