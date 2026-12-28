@@ -28,6 +28,7 @@ os.environ.setdefault('OPENBLAS_NUM_THREADS', '1')
 import cv2
 import numpy as np
 
+from bench import reserved_pages
 from bench.check_accidental_exports import compare as compare_pitches
 from bench.check_mark_exports import compare as compare_marks
 from bench.check_key_exports import compare as compare_keys
@@ -394,7 +395,21 @@ def _jobs(inputs: list[Path], mode: str, *, images: bool = False) -> list:
             scores[source] = None
         else:
             raise FileNotFoundError(source)
-    return sorted(((p, sorted(nums or ()), mode) for p, nums in scores.items()), key=lambda j: -j[0].stat().st_size)
+    protected = reserved_pages.index()
+    jobs = []
+    skipped = 0
+    for path, requested in scores.items():
+        excluded = protected.get(path.resolve()) if protected else None
+        if excluded:
+            numbers = requested if requested is not None else set(cli.page_numbers(path, None))
+            skipped += len(numbers & excluded)
+            requested = numbers - excluded
+            # An empty list means all pages to _audit. Omit a fully reserved score instead.
+            if not requested:
+                continue
+        jobs.append((path, sorted(requested or ()), mode))
+    reserved_pages.omit(skipped)
+    return sorted(jobs, key=lambda j: -j[0].stat().st_size)
 
 
 def _reference_jobs(jobs: list, path: Path, kind: str) -> list:

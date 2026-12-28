@@ -69,6 +69,24 @@ The round-trip test restores U+002C in directions. The exporter keeps pitch comm
 
 ## Score markings
 
+### Exclude reserved pages during development
+
+The marking audit and PDF reference tools check the local clean, thick, and handwritten holdout manifests in `out/eval`.
+They use the PDF path and page number to exclude reserved pages before recognition or label extraction.
+The tools report the exclusions. A file can contain both development and reserved pages.
+The same PDF at a different path can require a separate entry. Check the input list for copies before each run.
+
+If you use an older reference file, make a separate copy for the eligible pages.
+
+```sh
+python -m bench.reserved_pages out/all-labels.jsonl --out out/development-labels.jsonl
+```
+
+Use the filtered copy for the audit and comparison. The comparator continues to count missing labels in the supplied file.
+Without local manifests, the audit cannot identify reserved pages. Check the manifests before a broad audit.
+
+### Compare recognition and exports
+
 Run the tests from the repository root. The first command uses generated images and needs no private scores.
 
 ```sh

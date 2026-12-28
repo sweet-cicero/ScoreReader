@@ -5,6 +5,22 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 28, 2026. Reserved pages in marking checks
+
+Two previous directory audits included 162 reserved pages from 63 files.
+Those runs provide historical measurements. They cannot establish accuracy on unseen pages.
+The new selection checks the split manifests before it reads the scores.
+The development list and the separate comparison set have no reserved pages.
+
+| Scope | Files | Pages |
+|---|---:|---:|
+| Previous directory audit | 11,548 | 40,473 |
+| Development audit after exclusions | 11,501 | 40,311 |
+
+The selection kept the eligible pages of 16 mixed documents. It excluded 47 complete files.
+The reference and page selection checks passed 253 tests and 43 subtests.
+Keep the original labels. Use the [filtered copy](../bench/README.md#exclude-reserved-pages-during-development) for development.
+
 ## December 28, 2026. Offline desktop application
 
 The desktop reader uses the same hymn conversion as the command line.

@@ -19,6 +19,8 @@ from itertools import combinations
 from multiprocessing import Pool
 from pathlib import Path
 
+from bench import reserved_pages
+
 # Each entry represents a verified glyph, including compound dynamics that use one character.
 _LEGACY = {'Maestro', 'Petrucci', 'Anastasia', 'EngraverFontSet'}
 _SMUFL = {'Bravura', 'FinaleMaestro', 'FinaleLegacy', 'Leland'}
@@ -214,10 +216,14 @@ def reference(page) -> dict:
 def _pages(path: Path) -> list[dict]:
     import pymupdf
 
+    reserved = reserved_pages.index().get(Path(path).resolve(), ())
     records = []
     try:
         with pymupdf.open(path) as pdf:
+            reserved_pages.omit(sum(n <= len(pdf) for n in reserved))
             for number in range(1, len(pdf) + 1):
+                if number in reserved:
+                    continue
                 try:
                     row = reference(pdf[number - 1])
                 except Exception as exc:

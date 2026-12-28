@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
+from bench import reserved_pages
 from bench.markings_reference import _ARROWS, _FONTS, _ISON_SIGNS, _bar_lines, _glyph, _subset_fonts, _visible_spans
 
 _ALTERS = {'flat': -1, 'sharp': 1, 'natural': 0}
@@ -482,8 +483,7 @@ def main():
     counts = Counter()
     current = doc = None
     with args.reference.open() as src, args.out.open('x') as dst:
-        for line in src:
-            row = json.loads(line)
+        for row in reserved_pages.eligible(map(json.loads, src)):
             path = row['pdf']
             marks = [m for m in row['marks'] if m['mark'] in _ALTERS]
             if not marks:

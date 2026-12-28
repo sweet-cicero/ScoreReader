@@ -15,6 +15,7 @@ from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 
+from bench import reserved_pages
 from bench.compare_markings import EVENT_FIELDS
 
 
@@ -57,7 +58,7 @@ def main() -> int:
     args = parser.parse_args()
     count = 0
     with args.reference.open() as stream:
-        for item in conflicts(map(json.loads, stream)):
+        for item in conflicts(reserved_pages.eligible(map(json.loads, stream))):
             print(json.dumps(item))
             count += 1
     print(f'{count} conflicting label pairs on identical PDF pages', file=sys.stderr)

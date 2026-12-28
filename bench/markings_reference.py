@@ -14,6 +14,7 @@ import multiprocessing as mp
 from pathlib import Path
 import re
 
+from bench import reserved_pages
 from bench.metronome_reference import tempo_marks
 
 # SMuFL 1.4, tables for articulation, holds, common ornaments, repeats and accidentals.
@@ -1488,10 +1489,14 @@ def _visible_spans(page) -> list[dict]:
 def _document(path: str) -> list[dict]:
     import pymupdf
 
+    reserved = reserved_pages.index().get(Path(path).resolve(), ())
     rows = []
     try:
         with pymupdf.open(path) as doc:
+            reserved_pages.omit(sum(n <= len(doc) for n in reserved))
             for number in range(1, len(doc) + 1):
+                if number in reserved:
+                    continue
                 try:
                     page = doc[number - 1]
                     result = _page(_visible_spans(page), page)

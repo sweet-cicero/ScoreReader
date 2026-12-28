@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 
+from bench import reserved_pages
 from bench.accidental_reference import _anchors, _BOTTOM_LINE_CLEFS, _pitch, _staff_lines
 from bench.markings_reference import _ARROWS, _bar_lines, _visible_spans
 
@@ -271,8 +272,7 @@ def main() -> int:
     doc = None
     try:
         with args.reference.open(encoding='utf-8') as src, args.output.open('x', encoding='utf-8') as dst:
-            for line in src:
-                row = json.loads(line)
+            for row in reserved_pages.eligible(map(json.loads, src)):
                 if 'error' in row:
                     counts['errors'] += 1
                     continue
