@@ -18,6 +18,33 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 class ExpressionTest(unittest.TestCase):
 
+    def test_return_to_previous_page_above_the_last_staff(self):
+        from bench.audit_markings import check_exports, check_split
+
+        staves = [dict(x0=20, x1=500, number=i, system=0, rows=list(range(y, y + 41, 10)))
+                  for i, y in enumerate((100, 225))]
+        words = [_word(t, x, 207, w) for t, x, w in [('go', 331, 18), ('to', 354, 15),
+                                                     ('previous', 374, 68), ('page', 447, 42)]]
+        for line in (words, words + [_word('|', 498, 207, 2)],
+                     [_word('Go to the previous page.', 326, 207, 163)]):
+            with self.subTest(line=line):
+                item, = expression.vector(line, staves)
+                text = 'Go to the previous page.' if len(line) == 1 else 'go to previous page'
+                self.assertEqual((item['mark'], item['text'], item['staff'], item['target_x']),
+                                 ('proceed', text, 1, 500))
+                self.assertEqual(expression.normalize(text, direction=True), 'proceed')
+                note = dict(step='C', octave=3, alter=0, midi=48, onset=0, length=2, voice=1, x=392)
+                bars = [dict(notes=[note], key=0, clef='F', system=0)]
+                mark, = markings.attach(staves, {1: bars}, [item])
+                self.assertEqual((mark['onset'], mark['placement']), (2, 'above'))
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+        for line in (words[:-1], words + [_word('now', 492, 207)],
+                     [dict(w, top=135, bottom=150) for w in words],
+                     [dict(w, x0=w['x0'] - 180, x1=w['x1'] - 180) for w in words],
+                     [_word('Notation on previous page', 326, 207, 164)]):
+            self.assertEqual(expression.vector(line, staves), [])
+
     def test_optional_ison_beside_the_clef(self):
         staff = [dict(x0=120, x1=520, number=i, system=0, lines=list(range(y, y + 41, 10)))
                  for i, y in enumerate((100, 210))]

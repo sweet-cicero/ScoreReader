@@ -150,6 +150,7 @@ _CLOSING_REPEAT = re.compile(
     r'|\((?:twice|thrice), without a verse in between\.?\)|sing (?:twice|thrice)', re.I)
 _MARGIN_REPEAT = re.compile(
     r'repeat, except last time move on|repeat twice, then the third time with the 3rd ending:', re.I)
+_PREVIOUS_PAGE = re.compile(r'go to (?:the )?previous page\.?', re.I)
 _NEXT_ENDING = re.compile(r'[*]?alternat(?:e|ive) ending (?:on )?next page', re.I)
 _RUBRIC = re.compile(
     r'\[repeat (?:the above|[\w .,…’\'-]+ with the refrain|\w+ times for a total of \w+\.)\]'
@@ -285,7 +286,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'read-aloud'
     if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
         return 'pitch-cue'
-    if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text) or _VERSE_DESTINATION.fullmatch(text)):
+    if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)
+                      or _VERSE_DESTINATION.fullmatch(text) or _PREVIOUS_PAGE.fullmatch(text)):
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
@@ -989,6 +991,25 @@ def _page_turn(rows, index, staves):
     if not row:
         return None
     start = row[0]['text'].lower().lstrip('(').partition(' ')[0]
+    if start == 'go' and len(staves) > 1:
+        # A short instruction can sit just above the final bass staff. OCR can include the closing bar.
+        last, upper = staves[-1], staves[-2]
+        if last.get('system') != upper.get('system') or not last.get('number'):
+            return None
+        lines = last.get('lines') or last['rows']
+        space = (lines[4] - lines[0]) / 4
+        if row[-1]['text'] == '|' and abs(row[-1]['x0'] - last['x1']) < space:
+            row = row[:-1]
+        text = ' '.join(w['text'] for w in row)
+        if not _PREVIOUS_PAGE.fullmatch(text):
+            return None
+        top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
+        left, right = row[0]['x0'], row[-1]['x1']
+        if (not (upper.get('lines') or upper['rows'])[4] < top < bottom < lines[0]
+                or lines[0] - bottom > 3 * space or not -space < last['x1'] - right < 4 * space):
+            return None
+        return dict(mark='proceed', text=text, x=(left + right) / 2, y=(top + bottom) / 2,
+                    box=[left, top, right, bottom], staff=len(staves) - 1, target_x=last['x1'], page_turn=True)
     if start not in ('continue', 'then', 'after', 'now'):
         return None
     # Descenders can put the words of a scanned instruction in two overlapping rows.
