@@ -39,7 +39,7 @@ ENGLISH_DIRECTIONS = {
     'thoughtfully': 'Thoughtfully', 'flowingly': 'Flowingly', 'very-quietly': 'Very quietly',
     'with-expression': 'With expression', 'freely-and-boldly': 'Freely and boldly',
     'slowly': 'Slowly', 'not-too-slowly': 'Not too slowly', 'not-fast': 'Not fast',
-    'not-too-slow': 'Not too slow', 'broader': 'Broader',
+    'not-too-slow': 'Not too slow', 'broader': 'Broader', 'slow-on-last': 'Slow on last',
     'quicker': 'Quicker', 'a-little-faster': 'A little faster', 'a-bit-faster': 'A bit faster',
     'stay-fast': 'Stay fast',
     'fast': 'Fast', 'very-fast': 'Very fast', 'faster': 'Faster', 'not-too-fast': 'Not too fast',
@@ -366,6 +366,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                         and 'x' in rest and abs(rest['x'] - x) < 0.5 * space):
                     return bi, rest
         if (mark in ('metronome', 'repeat', 'fine', 'to-coda', 'performance-note')
+                or scanned and mark == 'stagger-breathing'
                 or mark in ENGLISH_DIRECTIONS or mark in ENSEMBLE_CUES
                 or mark.startswith(('da-capo', 'dal-segno'))
                 or mark in _ITALIAN_TEMPOS and (not scanned or side == 'above')
@@ -435,7 +436,7 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
 
 
 _TEMPO_CHANGES = frozenset({
-    'allargando', 'broaden', 'ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo',
+    'allargando', 'broaden', 'ritardando', 'rallentando', 'ritenuto', 'accelerando', 'a-tempo', 'slow-on-last',
 })
 
 
