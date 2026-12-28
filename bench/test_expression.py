@@ -17,6 +17,38 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_destination_arrows_after_the_last_release(self):
+        from bench.audit_markings import check_exports, check_split
+
+        for text in ('To page ---» 17', 'To pg. 29 --»', 'To the Refrain -->>', 'To Verse →',
+                     'To "Final Verse" --» pg. 12', 'Continue with "Sunrise ..." --»'):
+            with self.subTest(text=text):
+                y = 675 if text.startswith('Continue') else 210
+                words = [_word(t, 211 + 31 * j, y) for j, t in enumerate(text.split())]
+                cue, = expression.vector(words, _STAVES)
+                self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 500))
+                short = [dict(_STAVES[0], x1=175)]
+                credit = _word('Publisher', 31, y, 60)
+                footer, = expression.vector([credit] + words, short)
+                self.assertEqual((footer['text'], footer['target_x']), (text, 175))
+                self.assertEqual(expression.without_markings([credit] + words, [footer]), [credit])
+                self.assertEqual(expression.normalize(text, direction=True), 'proceed')
+                note = dict(step='D', octave=4, alter=0, midi=62, onset=0, length=2, voice=1, x=185)
+                bars = [dict(notes=[note], key=0, clef='G', system=0)]
+                mark, = markings.attach(_STAVES, {0: bars}, [cue])
+                self.assertEqual((mark['onset'], mark['placement']), (2, 'below'))
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+                above = expression.vector([dict(w, top=54, bottom=68) for w in words], _STAVES)
+                if text.startswith('Continue'):
+                    self.assertEqual([cue['text'] for cue in above], [text])
+                    self.assertFalse(above[0].get('after_note'))
+                else:
+                    self.assertFalse(above)
+        for invalid in ('To all the people', 'To page ---»', 'To --»', 'To the end --', 'To page 4 --» see index'):
+            words = [_word(t, 190 + i * 29, 210) for i, t in enumerate(invalid.split())]
+            self.assertFalse(expression.vector(words, _STAVES))
+
     def test_next_verse_after_a_sung_section(self):
         from bench.audit_markings import check_exports, check_split
 

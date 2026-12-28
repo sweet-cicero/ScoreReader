@@ -139,6 +139,11 @@ _SECTION_CHOICE = re.compile(
     rf'[12]\. {_QUOTED_CUE}(?: alone\.?)?'
     rf'|3\. {_QUOTED_CUE} (?:and|&) {_QUOTED_CUE} together'
     r'(?:\.{1,2}|(?P<sequence>\.?: sing #1 (?:followed by|plus) #2\.))', re.I)
+_ARROW = r'(?:-{1,3}(?:»|>>?)|[→⇒])'
+_DESTINATION_ARROW = re.compile(
+    rf'to (?:page|pg\.) (?:{_ARROW} [1-9]\d*|[1-9]\d* {_ARROW})'
+    rf'|(?:to (?!page\b|pg\.)(?:[\w.’\'-]+(?: [\w.’\'-]+){{0,7}}|{_QUOTED_CUE})'
+    rf'|continue with {_QUOTED_CUE}) {_ARROW}(?: (?:pg\.|page) [1-9]\d*)?', re.I)
 _NEXT_VERSE = re.compile(
     r'now sing the (?:first|second|third|fourth) (?:sticheron|troparion|hymn) for the saint, then '
     rf'(?:verse [1-9]\d*\.|{_QUOTED_CUE}\.?)', re.I)
@@ -198,7 +203,8 @@ _RUBRIC = re.compile(
 
 
 _CONTINUE = re.compile(
-    r'(?i:(\()?continue (?:to|with) (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)(?: etc)?[.]?(?(1)\)))'
+    rf'(?i:continue with {_QUOTED_CUE} {_ARROW})'
+    r'|(?i:(\()?continue (?:to|with) (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)(?: etc)?[.]?(?(1)\)))'
     r'|(?i:proceed to (?:"[^"]+"|“[^”]+”) in tone [1-8]\.?)'
     r'|(?i:proceed immediately (?:to|with)) [A-Z][\w-]+(?: [A-Z][\w-]+)*[.]?')
 _DAY_DESTINATION = re.compile(
@@ -311,7 +317,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'pitch-cue'
     if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)
                       or _VERSE_DESTINATION.fullmatch(text) or _PREVIOUS_PAGE.fullmatch(text)
-                      or _DAY_DESTINATION.fullmatch(text) or _NEXT_VERSE.fullmatch(text)):
+                      or _DAY_DESTINATION.fullmatch(text) or _NEXT_VERSE.fullmatch(text)
+                      or _DESTINATION_ARROW.fullmatch(text)):
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
@@ -494,7 +501,7 @@ def _phrase(row: list[dict], start: int) -> tuple[int, str, str] | None:
             words[-1] += token
         elif not token or (j > start and not any(c.isalpha() for c in token)
                            and not (repeat and token.rstrip('.,)').isdigit())
-                           and not (key == 'continue' and _TITLE_END.fullmatch(token))
+                           and not (key == 'continue' and (_TITLE_END.fullmatch(token) or re.fullmatch(_ARROW, token)))
                            and not (key == 'proceed' and words[-1].lower() == 'tone' and re.fullmatch(r'[1-8]\.?', token))
                            and not (repeat and token == '×')
                            and not (words[-1].lower().rstrip('.') in ('mvt', 'movement') and token.isdigit())
@@ -1048,6 +1055,13 @@ def _page_turn(rows, index, staves):
     row = rows[index]
     if not row:
         return None
+    # Publisher credits can share the baseline of a destination arrow.
+    if any(w['text'].endswith(('»', '>', '→', '⇒')) for w in row):
+        for j, word in enumerate(row[1:], 1):
+            if (word['text'].lower() in ('to', 'continue')
+                    and word['x0'] - row[j - 1]['x1'] > 2 * (word['bottom'] - word['top'])):
+                row = row[j:]
+                break
     start = row[0]['text'].lower().lstrip('(').partition(' ')[0]
     if start == 'go' and len(staves) > 1:
         # A short instruction can sit just above the final bass staff. OCR can include the closing bar.
@@ -1068,7 +1082,7 @@ def _page_turn(rows, index, staves):
             return None
         return dict(mark='proceed', text=text, x=(left + right) / 2, y=(top + bottom) / 2,
                     box=[left, top, right, bottom], staff=len(staves) - 1, target_x=last['x1'], page_turn=True)
-    if start not in ('continue', 'then', 'after', 'now', 'pause'):
+    if start not in ('continue', 'then', 'after', 'now', 'pause', 'to'):
         return None
     # Descenders can put the words of a scanned instruction in two overlapping rows.
     if start == 'after' and index + 1 < len(rows) and rows[index + 1]:
@@ -1080,6 +1094,15 @@ def _page_turn(rows, index, staves):
     space = (lines[4] - lines[0]) / 4
     top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
     y = (top + bottom) / 2
+    if start in ('to', 'continue') and y > lines[4] + 2 * space:
+        text = ' '.join(w['text'] for w in row)
+        left, right = row[0]['x0'], row[-1]['x1']
+        if right > staff['x0'] and _DESTINATION_ARROW.fullmatch(text):
+            return dict(mark='proceed', text=text, x=(left + right) / 2, y=y, box=[left, top, right, bottom],
+                        staff=len(staves) - 1, target_x=staff['x1'], page_turn=True, after_note=True,
+                        destination_arrow=True)
+    if start == 'to':
+        return None
     # The verse block can extend below the final staff. Keep the closing instruction at the release.
     if start == 'then':
         text = ' '.join(w['text'] for w in row)
