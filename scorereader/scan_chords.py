@@ -927,6 +927,41 @@ def _half_below_eighths(strokes, row, space):
     last['paired_attack'] = middle['paired_attack'] = last['cx']
 
 
+def _held_halves(ink, group, space):
+    """Reject the edge of a quarter note as a downstem over a sustained half note."""
+    if len(group) != 6 or any(h.get('dot') or h.get('paired_attack') is not None for h in group):
+        return
+    upper = sorted((h for h in group if not h['hollow']), key=lambda h: h['cx'])
+    lower = sorted((h for h in group if h['hollow']), key=lambda h: h['cx'])
+    if (len(upper) != 4 or any(h.get('tails') != {'down': 0} for h in lower)
+            or any(b['cx'] - a['cx'] < 1.5 * space for a, b in pairwise(upper))):
+        return
+    for low, high in zip(lower, upper[::2]):
+        if abs(low['cx'] - high['cx']) > 0.4 * space or high['place'] - low['place'] < 1.5:
+            return
+    # The two half notes account for the entire lower voice.
+    other = [j for j, h in enumerate(upper) if h.get('tails') != {'up': 0}]
+    if other not in ([1], [3]):
+        return
+    head = upper[other[0]]
+    if head.get('tails') != {'up': 0, 'down': 0}:
+        return
+    stems = {s['direction']: s for s in head['stems']}
+    if len(head['stems']) != 2 or set(stems) != {'down', 'up'}:
+        return
+    down = stems['down']
+    if (down.get('end') is None or down.get('x') is None or 'y1' not in head
+            or down['end'] > head['y1'] + 0.12 * space or down['end'] - head['cy'] > 0.7 * space):
+        return
+    # Keep a real stem if it continues in the image beyond the measured end.
+    x, y = round(down['x']), round(head['y1'] + 0.12 * space)
+    pad = round(0.2 * space)
+    strip = ink[y:y + round(0.8 * space), max(0, x - pad):x + pad + 1]
+    if strip.size and strip.shape[0] >= 0.7 * space and strip.any(axis=1).mean() < 0.5:
+        head['stems'] = [stems['up']]
+        head['tails'] = {'up': 0}
+
+
 def _offset_dotted_half(group, space):
     """Align a dotted half with the quarter and half in the upper voice between two unisons."""
     notes = sorted(group, key=lambda n: n['cx'])
@@ -1088,7 +1123,9 @@ def recover(layers: dict, heads: list[dict], bars: dict) -> None:
             if size != 1:
                 continue
             for left, right in pairwise([-np.inf, *sorted(bars.get(i, ())), np.inf]):
-                _offset_dotted_half([n for n in row if left < n['cx'] < right], staff['space'])
+                group = [n for n in row if left < n['cx'] < right]
+                _offset_dotted_half(group, staff['space'])
+                _held_halves(layers['ink'], group, staff['space'])
             if note := _ending_whole(layers['ink'], staff, i, row, bars.get(i, ())):
                 heads.append(note)
     if not layers.get('_printed_photocopy') or layers.get('ink') is None:

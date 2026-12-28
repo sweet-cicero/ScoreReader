@@ -49,6 +49,34 @@ class ScanChordTest(unittest.TestCase):
                 else:
                     self.assertIsNone(note)
 
+    def test_quarter_over_a_held_half_with_a_false_downstem(self):
+        for case in ('edge', 'long stem', 'ink below', 'dot', 'offset', 'eighth', 'no lower voice'):
+            with self.subTest(case=case):
+                ink = np.zeros((230, 470), np.uint8)
+                row = [_head(x, 0, 'up') for x in (80, 160, 240, 320)]
+                for h in row:
+                    h.update(hollow=False, tails={'up': 0}, y1=110)
+                for x in (80, 240):
+                    row.append(dict(_head(x, -2, 'down'), hollow=True, tails={'down': 0}))
+                note = row[1]
+                note['stems'].append(dict(direction='down', x=149, end=143 if case == 'long stem' else 111))
+                note['tails']['down'] = 0
+                ink[92:111, 149:152] = 1
+                if case == 'ink below':
+                    ink[111:165, 149:152] = 1
+                elif case == 'dot':
+                    row[-2]['dot'] = True
+                elif case == 'offset':
+                    row[-2]['cx'] += 18
+                elif case == 'eighth':
+                    row[0]['tails']['up'] = 1
+                elif case == 'no lower voice':
+                    row = row[:4]
+                scan_chords._held_halves(ink, row, 20)
+                expected = ['up'] if case == 'edge' else ['up', 'down']
+                self.assertEqual([s['direction'] for s in note['stems']], expected)
+                self.assertEqual(list(note['tails']), expected)
+
     def test_two_ledger_heads_with_an_independent_stem(self):
         for case in ('separate', 'no stem', 'too short', 'too far', 'same chord'):
             with self.subTest(case=case):
