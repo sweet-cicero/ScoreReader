@@ -17,6 +17,34 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_doxology_directions_include_the_following_instructions(self):
+        from bench.audit_markings import check_exports, check_split
+
+        first = 'Now sing the Great Doxology in Tone 2.'
+        lines = [first, 'Then sing the hymn on page 12,', 'and repeat the refrain.']
+        words = [_word(row, 74, y, 295) for row, y in zip(lines, (310, 338, 352))]
+        credit = _word('Music edition, 2019', 76, 367, 180)
+        cue, = expression.vector(words + [credit], _STAVES)
+        self.assertEqual((cue['mark'], cue['text']), ('proceed', ' '.join(lines)))
+        self.assertEqual(expression.normalize(cue['text'], direction=True), 'proceed')
+        self.assertEqual(expression.without_markings(words + [credit], [cue]), [credit])
+        note = dict(step='E', octave=4, alter=0, midi=64, onset=0, length=3, voice=1, x=125)
+        pause = dict(onset=3, length=1, voice=1, x=230)
+        bars = [dict(notes=[note], rests=[pause], key=0, clef='G', system=0)]
+        mark, = markings.attach(_STAVES, {0: bars}, [cue])
+        self.assertEqual((mark['onset'], mark['placement']), (4, 'below'))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
+    def test_opening_doxology_precedes_the_first_staff(self):
+        lines = ['Now sing the Great Doxology in Tone 4', 'from the service book, on page 16.']
+        words = [_word(t, 93, 30 + i * 14, 240) for i, t in enumerate(lines)]
+        cue, = expression.vector(words, _STAVES)
+        self.assertEqual((cue['text'], cue['staff'], cue['target_x']), (' '.join(lines), 0, 20))
+        self.assertFalse(cue.get('after_note'))
+        self.assertFalse(expression.vector([_word('Now sing the Great Doxology in Tone 9.', 83, 210)], _STAVES))
+        self.assertFalse(expression.vector([_word('Now sing the Great Doxology in Tone 5,', 83, 210)], _STAVES))
+
     def test_destination_arrows_after_the_last_release(self):
         from bench.audit_markings import check_exports, check_split
 

@@ -144,6 +144,8 @@ _DESTINATION_ARROW = re.compile(
     rf'to (?:page|pg\.) (?:{_ARROW} [1-9]\d*|[1-9]\d* {_ARROW})'
     rf'|(?:to (?!page\b|pg\.)(?:[\w.’\'-]+(?: [\w.’\'-]+){{0,7}}|{_QUOTED_CUE})'
     rf'|continue with {_QUOTED_CUE}) {_ARROW}(?: (?:pg\.|page) [1-9]\d*)?', re.I)
+_DOXOLOGY_START = re.compile(r'Now sing the (?:Great )?Doxology in tone [1-8]\b', re.I)
+_DOXOLOGY = re.compile(_DOXOLOGY_START.pattern + r'.{0,218}\.["”]?', re.I)
 _NEXT_VERSE = re.compile(
     r'now sing the (?:first|second|third|fourth) (?:sticheron|troparion|hymn) for the saint, then '
     rf'(?:verse [1-9]\d*\.|{_QUOTED_CUE}\.?)', re.I)
@@ -318,7 +320,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)
                       or _VERSE_DESTINATION.fullmatch(text) or _PREVIOUS_PAGE.fullmatch(text)
                       or _DAY_DESTINATION.fullmatch(text) or _NEXT_VERSE.fullmatch(text)
-                      or _DESTINATION_ARROW.fullmatch(text)):
+                      or _DOXOLOGY.fullmatch(text) or _DESTINATION_ARROW.fullmatch(text)):
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
@@ -1184,6 +1186,46 @@ def _sung_sequence(rows, index, staves):
     return None
 
 
+def _doxology(rows, index, staves):
+    """Read the destination and the instructions for the hymn that follows it."""
+    row = rows[index]
+    if not row or not row[0]['text'].lower().startswith('now'):
+        return None
+    text = ' '.join(w['text'] for w in row)
+    if not _DOXOLOGY_START.match(text):
+        return None
+    left, right = row[0]['x0'], row[-1]['x1']
+    top, bottom = row[0]['top'], row[0]['bottom']
+    height = bottom - top
+    for tail in rows[index + 1:index + 3]:
+        tail = sorted(tail, key=lambda w: w['x0'])
+        if (not tail or not 0 < tail[0]['bottom'] - bottom <= 2.5 * height
+                or tail[0]['x0'] > right or tail[-1]['x1'] < left):
+            break
+        line = ' '.join(w['text'] for w in tail)
+        if _DOXOLOGY.fullmatch(text) and not re.match(r'(?:Then|After|Instead)\b', line, re.I):
+            break
+        text += ' ' + line
+        left, right = min(left, tail[0]['x0']), max(right, tail[-1]['x1'])
+        bottom = tail[0]['bottom']
+        index += 1
+    if not _DOXOLOGY.fullmatch(text):
+        return None
+    # The destination can start a page. Otherwise it follows the preceding staff.
+    before = top < staves[0].get('lines', [top])[0]
+    owner = max((i for i, s in enumerate(staves) if 'lines' in s and s['lines'][4] < top), default=0)
+    staff = staves[owner]
+    if 'lines' not in staff or left > staff['x1'] or right < staff['x0']:
+        return None
+    y0, y1 = staff['lines'][0], staff['lines'][4]
+    distance = y0 - bottom if before else top - y1
+    if not 0 < distance < 6 * (y1 - y0):
+        return None
+    return dict(mark='proceed', text=text, box=[left, top, right, bottom], x=(left + right) / 2,
+                y=(top + bottom) / 2, staff=owner, target_x=staff['x0'] if before else staff['x1'],
+                before_note=before, after_note=not before, page_turn=not before and owner == len(staves) - 1), index
+
+
 def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> dict | None:
     """Place a return instruction under the preceding system. Preserve the printed quotation marks."""
     row = rows[index]
@@ -1707,7 +1749,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     skip_row = -1
     for row_num, row in enumerate(rows):
-        if row_num == skip_row:
+        if row_num <= skip_row:
             continue
         row.sort(key=lambda w: w['x0'])
         if len(row) == 1 and row[0]['text'].lower() == '(optional)':
@@ -1718,7 +1760,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             cue, skip_row = reading
             marks.append(cue)
             continue
-        if sequence := _sung_sequence(rows, row_num, staves):
+        if sequence := _doxology(rows, row_num, staves) or _sung_sequence(rows, row_num, staves):
             cue, skip_row = sequence
             marks.append(cue)
             continue
