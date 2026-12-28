@@ -1048,6 +1048,44 @@ def small_isons(layers: dict, heads: list[dict], bars: dict) -> tuple[list[dict]
     return [h for h in heads if id(h) not in removed], cues
 
 
+def _single_staff_isons(line, marks, bars, space):
+    """Check a single scanned staff for small whole notes next to full-size notes."""
+    def small(h):
+        return 1.05 * space < h['x1'] - h['x0'] < 1.45 * space
+
+    def whole(h):
+        return (h['hollow'] and not h.get('stems') and not h.get('dot')
+                and 1.5 * space < h['x1'] - h['x0'] < 2 * space)
+
+    def separated(left, right):
+        return any(left['cx'] < x < right['cx'] for x in bars)
+
+    if len(marks) <= 1:
+        # Two opposing stems on successive notes lead to a pair of whole notes at the bar end.
+        for i in range(3, len(line)):
+            first, last, cue, note = line[i - 3:i + 1]
+            if (not whole(note) or not cue['hollow'] or cue.get('stems') or cue.get('dot') or not small(cue)
+                    or cue['cx'] - last['cx'] <= 0.6 * space
+                    or not 1.3 * space < note['cx'] - cue['cx'] < 2.1 * space
+                    or round(cue['place']) != round(note['place']) or separated(first, note)
+                    or (i + 1 < len(line) and not separated(note, line[i + 1]))
+                    or not (_ison_unison(first, space) and _ison_unison(last, space))):
+                continue
+            if marks:
+                return marks[0]['head'] is cue
+            marks.append(dict(x=cue['cx'], place=round(cue['place']), voice=1, length=Fraction(4),
+                              stem_x=None, head=cue))
+            return True
+    if len(marks) != 2 or not whole(line[-1]):
+        return False
+    # A beam can make a small lower note look like a half note on the shared stem.
+    ledger, lower = (m['head'] for m in marks)
+    return (small(ledger) and small(lower) and not ledger.get('stems') and round(ledger['place']) == -6
+            and lower.get('tails', {}).get('up', 0) > 0 and separated(ledger, lower) and separated(lower, line[-1])
+            and any(n.get('stems') and not n['hollow'] and abs(n['cx'] - ledger['cx']) < 0.25 * space
+                    and round(n['place']) > -5 for n in line))
+
+
 def stemless_isons(staves: list[dict], heads: list[dict],
                    bars: dict[int, list[float]], rests: list[dict] | None = None) -> tuple[list[dict], dict[int, list[dict]]]:
     """Read ison changes on a chant page with repeated stemless cues."""
@@ -1113,8 +1151,9 @@ def stemless_isons(staves: list[dict], heads: list[dict],
         if sum(c['cx'] - a['cx'] < 0.7 * sp and id(a) not in partners and id(c) not in partners
                for a, c in zip(melody, melody[1:])) > 1:
             return heads, {}
-    # A single whole note can end a phrase. Require displaced unisons on separate staves.
-    if len(beside) < 2:
+    # On a single staff, require a separate size and rhythm check.
+    if len(beside) < 2 and (len(staves) != 1 or not _single_staff_isons(
+            ordered, marks[0], bars.get(0, ()), staves[0]['space'])):
         return heads, {}
     cues = {id(m['head']) for row in marks.values() for m in row}
     # A pair of stems on each head can tell the ison singers to follow the melody.

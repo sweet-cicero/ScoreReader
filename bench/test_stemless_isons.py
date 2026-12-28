@@ -50,6 +50,40 @@ class StemlessIsonTest(unittest.TestCase):
         ink[staves[0]['rows'][4]:staves[1]['rows'][0]] = 0
         self.assertEqual(small_isons(layers, heads, {}), (heads, {}))
 
+    def test_single_staff_unison_ends_on_a_small_and_a_full_whole_note(self):
+        notes = [head(0, 70, -5), head(0, 110), head(0, 150, -3),
+                 head(0, 184, -3, False), head(0, 218, -3, False), head(0, 340)]
+        self.heads = notes
+        for j in range(3):
+            self.double_stem(j)
+        notes[4].update(x0=201, x1=235)
+        melody, cues = stemless_isons(self.staves[:1], notes, {0: [280]})
+        self.assertEqual([m['x'] for m in cues[0]], [70, 184])
+        self.assertTrue(cues[0][0]['unison'])
+        self.assertEqual([n['cx'] for n in melody], [70, 110, 150, 218, 340])
+        _, final = stemless_isons(self.staves[:1], notes[:-1], {})
+        self.assertEqual([m['x'] for m in final[0]], [70, 184])
+        self.assertTrue(all(len(n['stems']) == 1 for n in melody[:3]))
+        for boundary in (130, 200, 370):
+            self.assertEqual(stemless_isons(self.staves[:1], notes, {0: [boundary]}), (notes, {}))
+        notes[4].update(x0=206, x1=230)
+        self.assertEqual(stemless_isons(self.staves[:1], notes, {0: [280]}), (notes, {}))
+
+    def test_two_small_whole_notes_below_a_single_staff(self):
+        ledger = head(0, 110, -6, False)
+        lower = head(0, 260, -3, False)
+        lower.update(stems=[dict(x=270, direction='up')], tails={'up': 1})
+        ending = dict(head(0, 410, -3, False), x0=393, x1=427)
+        notes = [head(0, 70), ledger, head(0, 111, -2), head(0, 260, -1), lower, head(0, 300), ending]
+        bars = {0: [200, 360]}
+        melody, cues = stemless_isons(self.staves[:1], notes, bars)
+        self.assertEqual([m['x'] for m in cues[0]], [110, 260])
+        self.assertEqual([n['cx'] for n in melody], [70, 111, 260, 300, 410])
+        self.assertEqual(stemless_isons(self.staves[:1], notes, {0: [360]}), (notes, {}))
+        self.assertEqual(stemless_isons(self.staves[:1], notes[:-1], bars), (notes[:-1], {}))
+        ledger['place'] = -5
+        self.assertEqual(stemless_isons(self.staves[:1], notes, bars), (notes, {}))
+
     def test_the_melody_and_ison_start_together(self):
         melody, cues = stemless_isons(self.staves, self.heads, {})
         self.assertEqual([[m['x'] for m in row] for row in cues.values()], [[70, 350], [70]])
