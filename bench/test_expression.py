@@ -18,6 +18,31 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 class ExpressionTest(unittest.TestCase):
 
+    def test_return_to_a_numbered_section_on_the_previous_page(self):
+        from bench.audit_markings import check_exports, check_split
+
+        staves = [dict(_STAVES[0], x1=277), dict(_STAVES[0], lines=list(range(240, 281, 10)))]
+        line = [_word(t, 300 + i * 26, 114) for i, t in enumerate('(Repeat Troparion B on previous page :'.split())]
+        title = [_word(t, 310 + i * 19, 130, 16) for i, t in enumerate('"Open sky . . . .)'.split())]
+        instruction = 'Now repeat Stichera 3 on the previous page, and then sing Verse 5 below.'
+        command = [_word(t, 70 + i * 24, 187) for i, t in enumerate(instruction.split())]
+        for words, text, side in ((line + title, '(Repeat Troparion B on previous page: "Open sky . . . .)', 'above'),
+                                  (command, instruction, 'below')):
+            with self.subTest(text=text):
+                cue, = expression.vector(words, staves)
+                self.assertEqual((cue['mark'], cue['text'], cue['staff'], cue['target_x']), ('repeat', text, 0, 277))
+                self.assertEqual(cue['y'], (cue['box'][1] + cue['box'][3]) / 2)
+                self.assertEqual(expression.normalize(text, direction=True), 'repeat')
+                note = dict(step='D', octave=4, alter=0, midi=62, onset=0, length=2, voice=1, x=158)
+                bars = [dict(notes=[note], key=0, clef='G', system=0)]
+                mark, = markings.attach(staves, {0: bars}, [cue])
+                self.assertEqual((mark['placement'], mark['onset']), (side, 2))
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+        for incomplete in (line, line + title[:-1], command[:-1], line + [_word('See the index.', 314, 130)],
+                           [dict(w, x0=w['x0'] - 185, x1=w['x1'] - 185) for w in line + title]):
+            self.assertFalse(expression.vector(incomplete, staves))
+
     def test_page_choices_by_day_at_the_final_release(self):
         from bench.audit_markings import check_exports, check_split
         from scorereader import byz_repeats

@@ -90,7 +90,8 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
     opening = symbol.get('opening') and symbol.get('staff') == 0
     repeat = 'staff' in symbol and (symbol['mark'] == 'repeat' or symbol.get('repeat'))
     x = symbol.get('target_x', symbol['x']) if opening or repeat or symbol.get('before_staff') else symbol['x']
-    y = symbol['y']
+    # A direction beside a short staff can start above the center line and extend below it.
+    y = symbol.get('target_y', symbol['y'])
     choices = []
     for i, staff in enumerate(staves):
         if symbol.get('staff', i) != i:

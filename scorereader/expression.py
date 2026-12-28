@@ -135,7 +135,12 @@ _QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
 _REPEAT_AND_CONTINUE = re.compile(
     r'(?:now )?repeat (?:the (?:first|second|third|previous|preceding) (?:idiomelon|sticheron|troparion|hymn)'
     r'(?: on page [1-9]\d*)?|(?:prosomion|prosomia|stichera) [1-9]\d*), (?:and )?then continue with '
-    rf'(?:the )?(?:(?:following|glory(?:/both now)?)[.:]|{_QUOTED_CUE}\.?)', re.I)
+    rf'(?:the )?(?:(?:following|glory(?:/both now)?)[.:]|{_QUOTED_CUE}\.?)'
+    r'|(?:now )?repeat (?:stichera|troparion|verse) [1-9]\d* on (?:the )?previous page, (?:and )?then '
+    r'(?:sing|chant) verse [1-9]\d* below\.', re.I)
+_PREVIOUS_TITLE = re.compile(
+    r'\(repeat (?:troparion|sticheron|verse) (?:[a-z]|[1-9]\d*) on (?:the )?previous page: '
+    r'["“][^"”]{1,96}?(?:…|(?: ?\.){3,4})["”]?\)', re.I)
 _VERSE_DESTINATION = re.compile(rf'\(then continue with {_QUOTED_CUE}\)?', re.I)
 _SUNG_SEQUENCE = re.compile(
     rf'sing twice, then {_QUOTED_CUE},? and (?:repeat again|sing a third time); then {_QUOTED_CUE}'
@@ -301,7 +306,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
                       or _PASS_CONDITION.fullmatch(text) or _PASS_SINGER.fullmatch(text)
                       or _NAMED_SECTION.fullmatch(text) or _SUNG_SEQUENCE.fullmatch(text)
                       or _REPEAT_AND_CONTINUE.fullmatch(text)
-                      or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)
+                      or _RETURN_TITLE.fullmatch(text) or _PREVIOUS_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)
                       or _RETURN_WORDS.fullmatch(text)):
         return 'repeat'
     if direction and text in ('NB', 'N.B.'):
@@ -1160,8 +1165,22 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
         if index + 1 == len(rows) or not rows[index + 1]:
             return None
         tail = sorted(rows[index + 1], key=lambda w: w['x0'])
-        text += ' ' + ' '.join(w['text'] for w in tail)
-        if not _VERSE_RETURN.fullmatch(text) or tail[0]['bottom'] - bottom > 1.8 * (bottom - first['top']):
+        if not 0 < tail[0]['bottom'] - bottom <= 1.8 * (bottom - first['top']):
+            return None
+        text = line.replace(' :', ':') + ' ' + ' '.join(w['text'] for w in tail)
+        if _PREVIOUS_TITLE.fullmatch(text):
+            # The title can lack a closing quotation mark. Keep both lines beside the short staff.
+            box = [min(box[0], tail[0]['x0']), box[1], max(box[2], tail[-1]['x1']), tail[0]['bottom']]
+            y = (first['top'] + bottom) / 2
+            for i, staff in enumerate(staves):
+                if not (lines := staff.get('lines')):
+                    continue
+                space = (lines[4] - lines[0]) / 4
+                if lines[0] - space < y < lines[4] + space and 0 < box[0] - staff['x1'] < 8 * space:
+                    return dict(mark='repeat', text=text, x=(box[0] + box[2]) / 2, y=(box[1] + box[3]) / 2,
+                                box=box, staff=i, target_x=staff['x1'], target_y=y)
+            return None
+        if not _VERSE_RETURN.fullmatch(text):
             return None
         box = [min(box[0], tail[0]['x0']), box[1], max(box[2], tail[-1]['x1']), tail[0]['bottom']]
     x, y = (first['x0'] + row[-1]['x1']) / 2, (first['top'] + bottom) / 2
