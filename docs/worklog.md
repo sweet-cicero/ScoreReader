@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 28, 2026. Offline desktop application
+
+The desktop reader uses the same hymn conversion as the command line.
+The initial Linux package included all 15 model and template files, the word list, PDF tools and English OCR.
+The application started on a separate test display.
+The network isolation test removed the GPU and system tool paths.
+The packaged reader read all 48 notes of a generated image and a two-page PDF.
+Both review reports included a picture for each page and copies of the ABC and MusicXML files.
+The two-worker batch check passed on the same inputs with the models off.
+See [the standalone guide](standalone.md) for the build requirements and limits.
+
 ## December 28, 2026. Memory use for scanned hymns
 
 The hymn reader checks the key across the whole score before it reads the notes.

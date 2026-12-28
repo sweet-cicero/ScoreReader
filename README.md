@@ -16,6 +16,8 @@ ScoreReader is still under active development. See [How well it works today](#ho
 
 ## Quick start
 
+For a desktop window and a self-contained Linux folder, see [Run ScoreReader offline](docs/standalone.md).
+
 You need **Python 3.10+** (`opencv-python`, `numpy`, and `pdfplumber` are installed automatically by `pip`). To read PDFs, install `pdftoppm` (included in `poppler`). For the best lyric reading on scanned pages, install **Tesseract** (`tesseract-ocr`).
 
 Install ScoreReader from the repository root to make the `scoreread` CLI command available anywhere on your machine (or run directly from the repo with `python -m scorereader`):

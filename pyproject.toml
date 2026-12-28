@@ -18,6 +18,9 @@ dependencies = [
 scoreread = "scorereader.cli:main"
 scorereader = "scorereader.cli:main"
 
+[project.gui-scripts]
+scorereader-desktop = "scorereader.desktop:main"
+
 [tool.setuptools.packages.find]
 include = ["scorereader*"]
 exclude = ["bench*", "tools*", "experiments*", "out*", "scoreread", "scoreread.*"]
