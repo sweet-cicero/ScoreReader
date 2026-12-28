@@ -1086,31 +1086,42 @@ def set_words(read: list[dict], lex, shapes: str | None = None, name: str = '',
 
     `keep` (for --review): a dict that receives, for id() of each page's result, the syllables that were read on it
     (with Tesseract's confidence), so the review page can show the uncertain ones. It changes nothing that is set."""
-    from .letters import page_glyphs  # noqa: PLC0415
-    from .lyrics import load_shapes, read_words, save_shapes, set_under  # noqa: PLC0415
-    from .music import musicxml  # noqa: PLC0415
-    images = [(number, result) for number, result in enumerate(read) if result.get('layers') and not result.get('pdf_lyrics')]
+    from .letters import page_glyphs
+    images = [(i, result) for i, result in enumerate(read) if result.get('layers') and not result.get('pdf_lyrics')]
     if not images:
         return 0
     if ocr:
-        # Tesseract reads each row of words as a line of text (scorereader.ocr); it needs no list of words, and with
-        # one it mends the words that the list does not hold.
-        from .expression import without_markings  # noqa: PLC0415
-        from .ocr import read_rows  # noqa: PLC0415
-        count = 0
-        opened: dict = {}      # what a page leaves open at its end goes on in the first rows of the next page
-        for number, result in images:
-            rows = read_rows(result['layers'], number, lex, opened, language_spec=language)
-            instructions = result.get('markings', []) + result.get('dynamics', [])
-            rows = without_markings(rows, instructions, result['layers'].get('words'))
-            if result['layers'].get('detected_language'):
-                result['detected_language'] = result['layers']['detected_language']
-            if keep is not None:
-                keep[id(result)] = list(rows)
-            count += set_under(result, rows, number)
-            result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
-        return count
-    glyphs = [glyph for number, result in images for glyph in page_glyphs(result['layers'], number)]
+        opened = {}
+        return sum(_page_ocr(result, i, lex, opened, language, keep) for i, result in images)
+    glyphs = [glyph for i, result in images for glyph in page_glyphs(result['layers'], i)]
+    return _set_glyphs(images, glyphs, lex, shapes, name, keep)
+
+
+def _page_ocr(result: dict, number: int, lex, opened: dict, language: str | None, keep: dict | None) -> int:
+    """Read one scan. Carry incomplete words across page boundaries."""
+    from .expression import without_markings
+    from .lyrics import set_under
+    from .music import musicxml
+    from .ocr import read_rows
+
+    layers = result['layers']
+    rows = read_rows(layers, number, lex, opened, language_spec=language)
+    instructions = result.get('markings', []) + result.get('dynamics', [])
+    rows = without_markings(rows, instructions, layers.get('words'))
+    if layers.get('detected_language'):
+        result['detected_language'] = layers['detected_language']
+    if keep is not None:
+        keep[id(result)] = list(rows)
+    count = set_under(result, rows, number)
+    result['musicxml'] = musicxml(result['parts'], result.get('title', ''), result.get('names'))
+    return count
+
+
+def _set_glyphs(images, glyphs, lex, shapes, name, keep) -> int:
+    """Compare the letter shapes across all the pages of one hymn."""
+    from .lyrics import load_shapes, read_words, save_shapes, set_under
+    from .music import musicxml
+
     if shapes:
         known = [shape for shape in load_shapes(shapes) if shape['source'] != name]
         learned: list[dict] = []
@@ -1374,6 +1385,16 @@ def page_numbers(source: Path, wanted: str | None) -> list[int]:
     return list(range(1, int(count.group(1)) + 1)) if count else [1]
 
 
+def _scan_previews(tasks, prepare_page):
+    """Keep at most two pending scans. Executor.map alone can queue every page."""
+    if _cli_workers() == 1 or len(tasks) < 2:
+        yield from map(prepare_page, tasks)
+        return
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for start in range(0, len(tasks), 2):
+            yield from pool.map(prepare_page, tasks[start:start + 2])
+
+
 def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: str | None = None, drawing: str = 'auto',
               key_before: int | None = None, lex=None, shapes: str | None = None, ocr: bool = False,
               write_abc: bool = False, notation: str = 'auto',
@@ -1522,16 +1543,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             st_shown = page_starts(rdy['clean'], rdy['places'], layers=lay)
         return idx_p, rdy, st_shown
 
-    prepped: dict[int, tuple[dict | None, list[dict] | None]] = {}
-    cli_workers = _cli_workers()
-    if cli_workers > 1 and len(prep_tasks) >= 2:
-        with ThreadPoolExecutor(max_workers=min(cli_workers, len(prep_tasks))) as _prep_pool:
-            for idx_p, rdy, st_shown in _prep_pool.map(_prepare_scanned_page, prep_tasks):
-                prepped[idx_p] = (rdy, st_shown)
-    else:
-        for item_p in prep_tasks:
-            idx_p, rdy, st_shown = _prepare_scanned_page(item_p)
-            prepped[idx_p] = (rdy, st_shown)
+    previews = _scan_previews(prep_tasks, _prepare_scanned_page)
+    # Short hymns can reuse both previews. For longer hymns, retain only the key votes.
+    stream = len(prep_tasks) + sum(pure for _, pure, prose in stage_meta if not prose) > 2
 
     looked, shown = [], []
     byz_state = None
@@ -1549,10 +1563,11 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         if is_prose:
             ready = {'grey': None, 'stem': stem, 'staves': [], 'digital_prose': True}
         elif result is None and byz_res is None:
-            if idx_v in prepped:
-                ready, st_shown = prepped[idx_v]
-            else:
+            if pure_bz_cand:
                 _, ready, st_shown = _prepare_scanned_page((idx_v, source, page))
+            else:
+                index, ready, st_shown = next(previews)
+                assert index == idx_v
         if result is None and byz_res is None and ready is None:
             print(f'ScoreReader: cannot open {source}. Give a PNG image or a PDF file.', file=sys.stderr)
             return 2, {}
@@ -1565,7 +1580,13 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             if byz_res is not None:
                 has_byzantine = True
                 byz_state = byz_res.get('byzantine_state') or byz_state
+        if ready is not None:
+            if ready['staves'] and stream:
+                ready = None
+            elif not ready['staves']:
+                ready['grey'] = None
         looked.append((source, page, stem, result, byz_res, ready))
+    previews.close()
 
     # Pure Byzantine selection in auto mode: emit the Byzantine pages cleanly without running Western OMR.
     if notation == 'auto' and has_byzantine and not has_western:
@@ -1601,6 +1622,10 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         return 0, summary
 
     whole = hymn_key(shown)
+    opened: dict = {}
+    text_count = 0
+    glyphs = []
+    letter_pages = []
     read, told, stems = [], [], []
     read_meta: list[tuple[Path, int, int]] = []
     byzantine_skipped: list[int] = []
@@ -1620,15 +1645,33 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             ties_before = None
             told.append({'name': stem, 'staves': 0, 'source': str(source), 'page': page, 'read': False})
             continue
+        if result is None and ready is None:
+            ready = prepare(source, page, page_sizes=pdf_sizes_by_src.get(source), drawing=drawing)
+            if ready is None or not ready['staves']:
+                print(f'ScoreReader: cannot read {source}, page {page}, after the key check.', file=sys.stderr)
+                return 2, {}
         first = (result, ready)
         page_width = max((len(s) for s in ready['systems']), default=0) if ready and ready.get('systems') else None
         page_clefs_before = clefs_by_width.get(page_width, clefs_before) if page_width else clefs_before
         code, summary, result = read_one('read', source, page, out, stem, drawing, key_before, page_clefs_before, whole, first,
                                          ties_before=ties_before, meter_before=meter_before, write_abc=write_abc,
                                          notation='western', page_idx=len(read), split_voices=split_voices)
+        del first, ready
         ties_before = result.get('ties_out') if result is not None else None
         told.append(dict(summary, source=str(source), page=page, read=result is not None))
         if result is not None:
+            layers = result.get('layers')
+            if layers:
+                if not result.get('pdf_lyrics'):
+                    if ocr:
+                        text_count += _page_ocr(result, len(read), lex, opened, language, review_syls)
+                    elif lex:
+                        from .letters import page_glyphs
+                        letter_pages.append((len(read), result))
+                        glyphs.extend(page_glyphs(layers, len(read)))
+                # The review and the lyric alignment only need the page geometry.
+                result['layers'] = {k: layers[k] for k in ('space', 'staves', 'words') if k in layers}
+                del layers
             read.append(result)
             stems.append(stem)
             read_meta.append((source, page, len(told) - 1))
@@ -1676,7 +1719,9 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                     told[told_i]['syllables'] = _count_result_syllables(result)
                     if result.get('detected_language'):
                         told[told_i]['detected_language'] = result['detected_language']
-    if (lex or ocr) and set_words(read, lex, shapes, name, ocr, language=language, keep=review_syls):
+    if letter_pages:
+        text_count = _set_glyphs(letter_pages, glyphs, lex, shapes, name, review_syls)
+    if text_count:
         for stem, result in zip(stems, read):
             if result.get('layers') and not result.get('pdf_lyrics'):
                 write_page(out, stem, result, write_abc=write_abc, split_voices=split_voices)

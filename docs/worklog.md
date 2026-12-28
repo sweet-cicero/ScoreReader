@@ -5,6 +5,27 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 28, 2026. Memory use for scanned hymns
+
+The hymn reader checks the key across the whole score before it reads the notes.
+It prepares at most two scan previews at a time.
+For longer hymns, it reads the scan again after the key check.
+It processes OCR in page order and keeps incomplete words for the next page.
+The word list reader keeps the letter shapes for the whole hymn.
+
+| Development check | Previous peak | New peak |
+|---|---:|---:|
+| 12 generated pages with all local models available | 1,219 MiB | 876 MiB |
+| Same 12 pages with the neural networks off | 541 MiB | 186 MiB |
+| Four generated pages with OCR | 968 MiB | 865 MiB |
+
+The table gives the peak resident memory of the Linux reader process in the initial comparison.
+The test used two threads, split voices, ABC, MusicXML, and the review report.
+The comparison included a two-page control. All 226 output files matched after exclusion of the elapsed times.
+The full-model run took 67 seconds. The previous run took 63 seconds.
+These measurements exclude child processes. They do not specify a hardware minimum.
+The regression test tracks page images during the conversion with one and four threads.
+
 ## Results on every score of LitChoir (the wide test)
 
 The wide test reads every score of the app that has a typed hymn to compare with: 369 scores on 657 pages, 516 of
