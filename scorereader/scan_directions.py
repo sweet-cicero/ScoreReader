@@ -30,6 +30,71 @@ class Word(NamedTuple):
         return self.y + self.h / 2
 
 
+def _broken_slurs(strip, space):
+    """Find two capital letters and two periods under a row of short dashes."""
+    import cv2
+    import numpy as np
+
+    _, labels, stats, _ = cv2.connectedComponentsWithStats((strip < 200).astype(np.uint8))
+    parts = stats[1:].tolist()
+    letters = [(x, y, w, h, k) for k, (x, y, w, h, area) in enumerate(parts, 1)
+               if .72 * space < h < 1.55 * space and .6 * h < w < 1.2 * h and .18 * w * h < area < .85 * w * h]
+    dots = [(x, y + h) for x, y, w, h, area in parts
+            if .1 * space < min(w, h) and max(w, h) < .46 * space and area > .38 * w * h]
+    dashes = [(x + w / 2, y + h / 2) for x, y, w, h, _ in parts
+              if .52 * space < w < 1.25 * space and .09 * space < h < min(w, .8 * space)]
+    if len(dots) < 2 or len(dashes) < 4:
+        return
+    for x, y, w, h, k in letters:
+        # Both periods sit on the baseline of the B.
+        if not any(0 < a - x - w < .4 * h and abs(b - y - h) < .2 * h for a, b in dots):
+            continue
+        if not any(.12 * h < x - a < .53 * h and abs(b - y - h) < .2 * h for a, b in dots):
+            continue
+        rhs = (labels[y:y+h, x:x+w] == k).astype(np.uint8)
+        loops = cv2.findContours(rhs, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)[0]
+        if sum(cv2.contourArea(c, True) > .02 * w * h for c in loops) != 2:
+            continue
+        for a, b, u, v, j in letters:
+            if not (.25 * h < x - a - u < .83 * h and abs(b - y) < .2 * h and .8 * h < v < 1.2 * h):
+                continue
+            # The diagonal of N descends between the uprights.
+            lhs = labels[b:b+v, a:a+u] == j
+            if min(lhs[:, :u//3+1].sum(axis=0).max(), lhs[:, -u//3:].sum(axis=0).max()) < .62 * v:
+                continue
+            r, c = np.nonzero(lhs)
+            left = r[(c > .2 * u) & (c < .45 * u)]
+            right = r[(c > .55 * u) & (c < .8 * u)]
+            if not left.size or not right.size or np.median(left) >= np.median(right):
+                continue
+            # Both ends of the broken slur extend beyond the letters.
+            arc = sorted(px for px, py in dashes if abs(px - x) < 5.8 * h and 0 < y - py < 1.5 * h)
+            if len(arc) >= 4 and arc[0] < a - .6 * h and arc[-1] > x + w + .6 * h:
+                yield a, min(b, y), x + w + round(.4 * h), max(y + h, b + v), arc[0]
+
+
+def no_breaths(grey, staves):
+    """Assign each printed N.B. to the part beside its verse."""
+    for i, (upper, lower) in enumerate(zip(staves, staves[1:])):
+        if upper.get('system') is None or upper['system'] != lower.get('system'):
+            continue
+        top = max(0, round(upper['rows'][4]))
+        bottom = round(lower['rows'][0])
+        space = (upper['rows'][4] - upper['rows'][0]) / 4
+        if space < 10 or bottom - top < 3 * space:
+            continue
+        left = max(0, round(max(upper['x0'], lower['x0'])))
+        right = round(min(upper['x1'], lower['x1']))
+        if right - left < 5 * space:
+            continue
+        for x, y, end, base, start in _broken_slurs(grey[top:bottom, left:right], space):
+            box = [left + x, top + y, left + end, top + base]
+            # A second verse can carry a separate slur below the first one.
+            staff = i if y + base < bottom - top else i + 1
+            yield dict(mark='no-breath', text='N.B.', staff=staff, box=box, x=left + (x + end) / 2,
+                       y=top + (y + base) / 2, target_x=left + start)
+
+
 def _margin_colon(stats, right, top, bottom, space):
     """Return the right edge of two aligned dots after the last letter."""
     dots = sorted((y + h / 2, x + w / 2, x + w) for x, y, w, h, area in stats.tolist()

@@ -2765,7 +2765,7 @@ def _highlighted_counts(grey, staves: list[dict], space: float):
 
 def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = None) -> list[dict]:
     """Read isolated dim. shapes and use English Tesseract for text instructions."""
-    from . import metronome, scan_counts, scan_modifiers, scan_navigation, scan_tempo
+    from . import metronome, scan_counts, scan_directions, scan_modifiers, scan_navigation, scan_tempo
     from .dynamics import WORDS
     from .ocr import program
     from .vector_dynamics import text_marks
@@ -2836,6 +2836,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
         if not any(m['mark'] == mark['mark'] and m['staff'] == mark['staff']
                    and abs(m['x'] - mark['x']) < 2 * layers['space'] for m in directions):
             directions.append(mark)
+    if layers.get('grey') is not None:
+        directions.extend(scan_directions.no_breaths(layers['grey'], staves))
     if exe and layers.get('grey') is not None:
         from itertools import chain
 
@@ -2872,8 +2874,6 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                     break
         directions.extend(beats)
         if layers.get('grey') is not None:
-            from . import scan_directions
-
             directions.extend(scan_directions.read(layers['grey'], staves, layers['space'], directions, exe))
             for mark in directions:
                 if mark['mark'] == 'repeat' and ending_label(mark.get('text', '')):

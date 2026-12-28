@@ -26,6 +26,41 @@ class ScanDirectionsTest(unittest.TestCase):
     def read(self, page, clear=(), existing=None):
         return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
 
+    def test_printed_no_breath_under_a_broken_slur(self):
+        from bench.audit_markings import check_exports, check_split
+        from scorereader import markings
+
+        staves = [dict(x0=20, x1=570, number=i, system=0, rows=list(range(y, y + 81, 20)))
+                  for i, y in enumerate((40, 400))]
+        grey = np.full((500, 600), 255, np.uint8)
+        for y in (213, 290):
+            cv2.polylines(grey, [np.array([(210, y+18), (210, y), (226, y+18), (226, y)])], False, 0, 2)
+            cv2.rectangle(grey, (240, y), (255, y+18), 0, 2)
+            cv2.line(grey, (240, y+9), (255, y+9), 0, 2)
+            for x in (233, 262):
+                cv2.circle(grey, (x, y+16), 2, 0, -1)
+            for x, dy in zip(range(144, 330, 30), (15, 6, 1, 0, 1, 6, 15)):
+                cv2.line(grey, (x-7, y-19+dy), (x+7, y-19+dy), 0, 2)
+        layers = dict(ink=grey < 180, space=20, grey=grey)
+        with patch('scorereader.ocr.program', return_value=None):
+            cues = expression.scan(layers, staves, [])
+        self.assertEqual([(m['staff'], m['mark'], m['text']) for m in cues],
+                         [(0, 'no-breath', 'N.B.'), (1, 'no-breath', 'N.B.')])
+        note = dict(step='C', octave=4, alter=0, midi=60, length=1)
+        notes = [dict(note, x=x, voice=v, onset=t) for t, x in enumerate((160, 276)) for v in (1, 2)]
+        bars = {i: [dict(notes=notes, key=0, clef='G', system=0)] for i in (0, 1)}
+        marks = markings.attach(staves, bars, cues)
+        self.assertEqual([(m['staff'], m['placement'], m['voice'], m['onset']) for m in marks],
+                         [(0, 'below', 2, 0), (1, 'above', 1, 0)])
+        self.assertEqual(check_exports(list(bars.values()), {}), {})
+        self.assertEqual(check_split(list(bars.values()), {}), {})
+        for start, end in ((110, 206), (231, 236), (245, 255), (260, 265)):
+            partial = grey.copy()
+            partial[:, start:end] = 255
+            self.assertFalse(list(scan_directions.no_breaths(partial, staves)))
+        staves[1]['system'] = 1
+        self.assertFalse(list(scan_directions.no_breaths(grey, staves)))
+
     @patch('scorereader.ocr.available', return_value=True)
     def test_unison_before_an_indented_staff(self, _):
         from bench.audit_markings import check_exports, check_split
