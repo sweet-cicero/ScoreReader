@@ -194,6 +194,8 @@ _PAGE_TURN = re.compile(
     rf'|after (?:singing|chanting) {_QUOTED_CUE},? continue (?:to|on) (?:the )?next page\.?'
     rf'|now (?:sing|chant) (?:the )?{_QUOTED_CUE}(?: and (?:the )?{_QUOTED_CUE})? in tone [1-8] '
     r'as in (?:the )?(?:[\w-]+ ){1,5}book\.(?: conclude (?:the )?(?:[\w-]+ ){0,3}[\w-]+\.)?'
+    r'|now turn to page [1-9]\d* and (?:sing|chant) the (?:great doxology|refrain|troparion) in tone [1-8]\.?'
+    r'|\(pause at this point for the entrance\. then continue on (?:the )?next page\.?\)'
     r'|proceed to one of the (?:two|three) refrains on the (?:following|next) page\.?'
     r'|continue on to either page [1-9]\d* \(long version\) or page [1-9]\d* \(short version\)\.?', re.I)
 _REFRAIN_INSTRUCTION = re.compile(
@@ -1010,7 +1012,7 @@ def _page_turn(rows, index, staves):
             return None
         return dict(mark='proceed', text=text, x=(left + right) / 2, y=(top + bottom) / 2,
                     box=[left, top, right, bottom], staff=len(staves) - 1, target_x=last['x1'], page_turn=True)
-    if start not in ('continue', 'then', 'after', 'now'):
+    if start not in ('continue', 'then', 'after', 'now', 'pause'):
         return None
     # Descenders can put the words of a scanned instruction in two overlapping rows.
     if start == 'after' and index + 1 < len(rows) and rows[index + 1]:

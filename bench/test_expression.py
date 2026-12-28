@@ -18,6 +18,29 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 class ExpressionTest(unittest.TestCase):
 
+    def test_page_destination_after_a_final_rest(self):
+        from bench.audit_markings import check_exports, check_split
+
+        for text in ('Now turn to Page 48 and sing the Great Doxology in Tone 3',
+                     '(Pause at this point for the Entrance. Then continue on the next page.)'):
+            with self.subTest(text=text):
+                words = [_word(t, 50 + 29 * i, 209, width=27) for i, t in enumerate(text.split())]
+                cue, = expression.vector(words, _STAVES)
+                self.assertEqual((cue['text'], cue['mark'], cue['target_x']), (text, 'proceed', 500))
+                self.assertEqual(expression.normalize(text, direction=True), 'proceed')
+                note = dict(step='C', octave=4, alter=0, midi=60, onset=0, length=2, voice=1, x=74)
+                rest = dict(rest=True, onset=2, length=1, voice=1, x=391)
+                bars = [dict(notes=[note], rests=[rest], key=0, clef='G', system=0)]
+                mark, = markings.attach(_STAVES, {0: bars}, [cue])
+                self.assertEqual((mark['placement'], mark['onset']), ('below', 3))
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+                self.assertFalse(expression.vector(words[:-1], _STAVES))
+                self.assertFalse(expression.vector([_word(text, 50, 77)], _STAVES))
+        for text in ('Now turn to Page 10 and sing the Great Doxology in Tone 13',
+                     '(Pause at this point for the Entrance.)', 'Now turn to Page 32 in this book'):
+            self.assertFalse(expression.vector([_word(text, 50, 209)], _STAVES))
+
     def test_no_breath_above_adjacent_parts(self):
         from bench.audit_markings import check_exports, check_split
 
