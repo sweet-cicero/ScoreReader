@@ -54,6 +54,29 @@ class MarginalNavigationTest(unittest.TestCase):
         with patch.object(scan_navigation.ocr, '_line', side_effect=OSError):
             self.assertIsNone(scan_navigation.spoken_start(self.grey, [self.staff], words))
 
+    def test_confirm_a_damaged_spoken_heading_with_two_line_readings(self):
+        words = [dict(text=t, x0=89 + 35 * i, x1=119 + 35 * i, top=38, bottom=54)
+                 for i, t in enumerate('First and second response in t.he lasl line cl.c'.split())]
+        text = 'READ: First and second response in the last line etc.'
+        for case in ('match', 'change', 'different words', 'missing word', 'no repeat'):
+            with self.subTest(case=case):
+                first = text
+                if case == 'different words':
+                    first = text.replace('second', 'third')
+                if case == 'missing word':
+                    first = text.replace('last ', '')
+                second = first if case != 'change' else text.replace('last', 'last two')
+                calls = [[(first, 5, 338, 84)], [(second, 5, 338, 79)] if case != 'no repeat' else OSError()]
+                with patch.object(scan_navigation.ocr, '_line', side_effect=calls) as line:
+                    item = scan_navigation.spoken_start(self.grey, [self.staff], words)
+                    if case == 'match':
+                        self.assertIsNotNone(item)
+                        self.assertEqual((item['mark'], item['text'], item['target_x']), ('read-aloud', text, 20))
+                        self.assertEqual(line.call_count, 2)
+                        self.assertNotEqual(*(call.args[0].shape for call in line.call_args_list))
+                    else:
+                        self.assertIsNone(item)
+
     def test_return_to_opening_words_at_final_bar(self):
         from scorereader.music import direction_text
 
