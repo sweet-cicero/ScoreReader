@@ -297,7 +297,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
                       or _RETURN_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)
                       or _RETURN_WORDS.fullmatch(text)):
         return 'repeat'
-    if direction and text == 'NB':
+    if direction and text in ('NB', 'N.B.'):
         return 'no-breath'
     # A number in parentheses needs a confirmed direction. The lyrics can contain verse numbers.
     if direction and re.fullmatch(r'\([2-9]\)', text):
@@ -1508,6 +1508,32 @@ def _ensemble_heading(row, i, staves):
     return None
 
 
+def _no_breaths(rows, staves):
+    """Keep an isolated N.B. over the same beat in adjacent parts. A prose note can also start with N.B."""
+    candidates = []
+    for row in rows:
+        if len(row) != 1 or row[0]['text'] != 'N.B.':
+            continue
+        word = row[0]
+        x = (word['x0'] + word['x1']) / 2
+        y = (word['top'] + word['bottom']) / 2
+        for i, staff in enumerate(staves):
+            lines = staff.get('lines')
+            if not lines or staff.get('system') is None:
+                continue
+            space = (lines[4] - lines[0]) / 4
+            if (staff['x0'] + 4 * space < x < staff['x1'] and 0.5 * space <= lines[0] - y < 4 * space
+                    and 0.7 * space <= word['bottom'] - word['top'] <= 2.5 * space):
+                candidates.append((i, x, y, space, word))
+    marks = []
+    for i, x, y, space, word in candidates:
+        if any(abs(i - j) == 1 and staves[i]['system'] == staves[j]['system'] and abs(x - u) < space
+               for j, u, *_ in candidates):
+            box = [word['x0'], word['top'], word['x1'], word['bottom']]
+            marks.append(dict(mark='no-breath', text=word['text'], x=x, y=y, box=box, staff=i, target_x=x))
+    return marks
+
+
 def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[dict, ...] = ()) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -1523,7 +1549,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         if not rows or w['bottom'] - rows[-1][0]['bottom'] > 0.32 * height:
             rows.append([])
         rows[-1].append(w)
-    marks = []
+    marks = _no_breaths(rows, staves)
     endings = {w['text'] for w in words if w['text'] in ('Twice', 'Third', 'time')
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     skip_row = -1

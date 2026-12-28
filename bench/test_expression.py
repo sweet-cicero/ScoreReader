@@ -18,6 +18,33 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 class ExpressionTest(unittest.TestCase):
 
+    def test_no_breath_above_adjacent_parts(self):
+        from bench.audit_markings import check_exports, check_split
+
+        staves = [dict(x0=20, x1=500, number=i, system=0, lines=list(range(y, y + 41, 10)))
+                  for i, y in enumerate((100, 220))]
+        upper = _word('N.B.', 150, 80, 36)
+        lower = _word('N.B.', 151, 210, 36)
+        cues = expression.vector([lower, upper], staves)
+        self.assertEqual([(m['staff'], m['mark'], m['text']) for m in cues],
+                         [(0, 'no-breath', 'N.B.'), (1, 'no-breath', 'N.B.')])
+        self.assertIsNone(expression.normalize('N.B.'))
+        self.assertEqual(expression.normalize('N.B.', direction=True), 'no-breath')
+        note = dict(step='C', octave=4, alter=0, midi=60, onset=0, length=2, voice=1)
+        bars = {i: [dict(notes=[dict(note, x=x)], key=0, clef='G', system=0) for x in (137, 184)]
+                for i in (0, 1)}
+        marks = markings.attach(staves, bars, cues)
+        self.assertEqual([(m['staff'], m['bar'], m['onset'], m['placement']) for m in marks],
+                         [(0, 1, 0, 'above'), (1, 1, 0, 'above')])
+        self.assertEqual(check_exports(list(bars.values()), {}), {})
+        self.assertEqual(check_split(list(bars.values()), {}), {})
+        for words in ([upper], [upper, lower, _word('Use', 195, 210)],
+                      [upper, _word('N.B.', 270, 210)], [upper, _word('N.B.', 150, 180)],
+                      [upper, _word('N.B.', 150, 241)]):
+            self.assertFalse(expression.vector(words, staves))
+        staves[1]['system'] = 1
+        self.assertFalse(expression.vector([upper, lower], staves))
+
     def test_return_to_previous_page_above_the_last_staff(self):
         from bench.audit_markings import check_exports, check_split
 
