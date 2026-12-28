@@ -17,6 +17,32 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_repeat_conditions_over_the_start_of_a_verse(self):
+        from bench.audit_markings import check_exports, check_split
+
+        group = [dict(_STAVES[0], number=0, system=0)]
+        for text in ('(Sung only when the hymn above is to be sung again.)',
+                     '(Sung only when the Exapostilarion is repeated.)',
+                     '(This verse is chanted before each of the following troparia, as we prostrate once.)'):
+            with self.subTest(text=text):
+                words = [_word(t, 96 + j * 24, 76) for j, t in enumerate(text.split())]
+                chord = _word('G', 46)
+                item, = expression.vector([chord] + words, group)
+                self.assertEqual((item['mark'], item['text'], item['target_x']), ('repeat', text, 20))
+                self.assertEqual(expression.normalize(text, direction=True), 'repeat')
+                self.assertEqual(expression.without_markings([chord] + words, [item]), [chord])
+                notes = [dict(step='D', octave=4, alter=0, midi=62, onset=i, length=1,
+                              voice=1, x=x) for i, x in enumerate((58, 209))]
+                bars = [dict(notes=notes, key=0, clef='G', system=0)]
+                mark, = markings.attach(group, {0: bars}, [item])
+                self.assertEqual((mark['onset'], mark['placement']), (0, 'above'))
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+                for bad in (words[:-1], words[1:], [_word('The', 47)] + words,
+                            [dict(w, top=180, bottom=194) for w in words]):
+                    self.assertFalse(expression.vector(bad, group))
+                self.assertFalse(expression.vector(words, [dict(group[0], number=1)]))
+
     def test_numbered_section_choices(self):
         from bench.audit_markings import check_exports, check_split
 

@@ -2317,6 +2317,20 @@ def _accidental_position(head: dict, voice: int) -> dict:
     return dict(accidental_x=float(sign['x'] + sign['wide'] / 2), accidental_y=float(sign['y']))
 
 
+def _ison_bar(cue, plan, edges, gap):
+    """Keep an ison letter above a pickup in the same measure as its note."""
+    x = cue['x']
+    target = next((i for i, bar in enumerate(plan)
+                   if any(col[0]['x'] >= x - 0.6 * gap for col in bar)), len(plan) - 1)
+    if (target == 1 and 'ison_y' in cue['head'] and len(plan[0]) == 1 and plan[1]
+            and edges and x < edges[0]):
+        # Use the same distance limits as held() before the barline separates the two candidates.
+        offset = x - plan[0][0][0]['x']
+        if offset <= 1.35 * gap and plan[1][0][0]['x'] - x >= 2.2 * offset:
+            return 0
+    return target
+
+
 def _ison_pitch(word, clef, signs) -> dict | None:
     """The letter of a pitch can use a text font and its sign can use a music font."""
     x = (word['x0'] + word['x1']) / 2
@@ -4349,8 +4363,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                     mark['head']['ison_y'] = float((word['top'] + word['bottom']) / 2)
                     cues.append(mark)
             for cue in cues:
-                target = next((i for i, b in enumerate(plan)
-                               if any(col[0]['x'] >= cue['x'] - 0.6 * gap for col in b)), len(plan) - 1)
+                target = _ison_bar(cue, plan, bars[index], gap)
                 marks[target].append(cue)
             if sys_id in offsets:
                 peers = [centered[s['index']] for s in sys_st if s is not staff and s['index'] in centered]

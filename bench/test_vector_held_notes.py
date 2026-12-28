@@ -347,3 +347,20 @@ def test_whole_chord_in_one_line():
     assert not vector._whole_chord_in_line([[b], [a], [c]], [False, True, True])
     b[0]['head']['tie_stop'] = True
     assert not vector._whole_chord_in_line(plan, single)
+
+
+def test_ison_letter_at_the_last_note_of_the_pickup():
+    first, second = _event(110, -2, 113), _event(147, -2, 150)
+    plan = [[[first]], [[second]]]
+
+    def target(x, edge=138, letter=True):
+        cue = dict(x=x, head={'ison_y': 73} if letter else {})
+        return vector._ison_bar(cue, plan, [edge, 231], 5)
+
+    assert target(113.3) == 0
+    assert target(113.3, letter=False) == 1
+    assert target(113.3, edge=112) == 1
+    assert target(131) == 1
+    assert target(145) == 1
+    second['x'] = 120
+    assert target(113.3) == 1

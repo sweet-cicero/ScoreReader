@@ -44,6 +44,9 @@ _PASS_SINGER = re.compile(r'third time \((?:clergy|choir|people|cantor)\):', re.
 _PASS_CONDITION = re.compile(
     r'(?:' + '|'.join(sorted(_COUNT_WORDS)) + r') times \((?:within|during) [\w .,-]+\)'
     r'|\*(?: )?repeat (?:v\.|verse) [1-9]\d{0,2} while [\w .’,-]+'
+    r'|(?P<verse>\(sung only when the (?:[\w-]+ ){1,4}is (?:to be sung again|repeated)\.\)'
+    r'|\(this (?:verse|refrain) is (?:chanted|sung) before each of the following [\w-]+'
+    r'(?:, as we prostrate once)?\.\))'
     r'|\((?:last|final) time, for (?:“[^”]+”|"[^"]+"), if [\w -]+ (?:is|are) sung\)', re.I)
 _NAMED_SECTION = re.compile(
     r'(\()?repeat (?:sticheron|prosomion|idiomelon|hymn|verse|refrain) '
@@ -1213,6 +1216,9 @@ def _pass_condition(row: list[dict], staves: list[dict]) -> dict | None:
     if (len(row) > 1 and row[0]['text'].isdigit()
             and row[1]['x0'] - row[0]['x1'] > 2 * (row[0]['bottom'] - row[0]['top'])):
         row = row[1:]
+    # A chord letter can precede a condition for the entire verse.
+    if len(row) > 1 and re.fullmatch(r'[A-G][#b]?', row[0]['text']) and _key(row[1]['text']) in ('this', 'sung'):
+        row = row[1:]
     first = row[0]
     if _key(first['text']) == 'third' and len(row) >= 3:
         # The singer label ends at the colon. Keep the following words in the lyrics.
@@ -1232,7 +1238,7 @@ def _pass_condition(row: list[dict], staves: list[dict]) -> dict | None:
                     return dict(mark='repeat', text=text, x=(box[0] + box[2]) / 2, y=y,
                                 box=box, staff=i, target_x=staff['x1'], after_note=True)
             return None
-    if _key(first['text']) not in _COUNT_WORDS | {'last', 'final'} and not first['text'].startswith('*'):
+    if _key(first['text']) not in _COUNT_WORDS | {'last', 'final', 'this', 'sung'} and not first['text'].startswith('*'):
         return None
     words = [first]
     for word in row[1:]:
@@ -1240,7 +1246,8 @@ def _pass_condition(row: list[dict], staves: list[dict]) -> dict | None:
             break
         words.append(word)
     text = ' '.join(w['text'] for w in words)
-    if not _PASS_CONDITION.fullmatch(text):
+    condition = _PASS_CONDITION.fullmatch(text)
+    if not condition:
         return None
     left, right = first['x0'], words[-1]['x1']
     top, bottom = min(w['top'] for w in words), max(w['bottom'] for w in words)
@@ -1253,7 +1260,10 @@ def _pass_condition(row: list[dict], staves: list[dict]) -> dict | None:
         if not 0 < lines[0] - y < 6 * gap:
             continue
         target = staff['x0']
-        if text.startswith('('):
+        if condition['verse']:
+            if staff.get('number', 0) or not target <= (left + right) / 2 <= staff['x1']:
+                continue
+        elif text.startswith('('):
             ends = [edge for edge, kind in staff.get('repeat_edges', ())
                     if kind == 'repeat_backward' and 0 < left - edge <= 8 * gap]
             if not ends:
