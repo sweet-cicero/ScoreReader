@@ -364,3 +364,56 @@ def test_ison_letter_at_the_last_note_of_the_pickup():
     assert target(145) == 1
     second['x'] = 120
     assert target(113.3) == 1
+
+
+def test_small_whole_note_before_the_last_sung_whole_note():
+    for merged in (False, True):
+        for attached in (False, True):
+            cue = _event(120, 1, None, whole=True)
+            sung = _event(139, 1, None, whole=True)
+            cue['head']['small'], sung['head']['small'] = 16.8, 24
+            text = (cue if attached else sung)['head']
+            text.update(lyric='day', lyrics_all=[(1, 'day', 'single')])
+            stem = _event(110, 1, 113, lyric='the')
+            unison = [stem, dict(stem, stem_x=107, voice=2)]
+            bar = [unison + [cue, sung]] if merged else [unison, [cue], [sung]]
+            marks, = vector._drones([bar], [], 6)
+            assert bar == [unison, [sung]]
+            assert sung['head']['lyrics_all'] == [(1, 'day', 'single')]
+            assert sung['head']['lyric'] == 'day'
+            assert len(marks) == 1 and marks[0]['head'] is cue['head']
+            assert not cue['head'].get('lyric')
+
+
+def test_keep_separate_words_and_full_size_whole_notes():
+    for size, text in ((16.8, 'new'), (24, None)):
+        first = _event(120, -1, None, whole=True, lyric=text)
+        second = _event(140, -1, None, whole=True, lyric='day')
+        first['head']['small'], second['head']['small'] = size, 24
+        plan = [[[first], [second]]]
+        assert vector._drones(plan, [], 6) == [[]]
+        assert plan == [[[first], [second]]]
+
+
+def test_small_whole_note_ends_at_the_next_written_unison():
+    cue = _event(81, -1, None, whole=True, lyric='rest')
+    sung = _event(90, -1, None, whole=True, voice=2)
+    cue['head']['small'], sung['head']['small'] = 16.8, 24
+    note = _event(120, -2, 123)
+    unison = [note, dict(note, stem_x=117, voice=2)]
+    plan = [[[cue, sung], unison]]
+    marks, = vector._drones(plan, [], 6)
+    assert plan == [[[sung], unison]]
+    assert sung['voice'] == 1 and sung['head']['lyric'] == 'rest'
+    assert marks == [cue, dict(x=120, stop_ison=True)]
+
+
+def test_small_whole_note_beside_the_preceding_stem():
+    previous = _event(80, -2, 83)
+    cue = _event(87, -3, None, whole=True, voice=2)
+    sung = _event(104, -3, None, whole=True, lyric='day')
+    cue['head']['small'], sung['head']['small'] = 16.8, 24
+    plan = [[[previous, cue], [sung]]]
+    marks, = vector._drones(plan, [], 6)
+    assert plan == [[[previous], [sung]]]
+    assert marks == [dict(cue, x=104)]

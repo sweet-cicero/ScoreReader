@@ -5197,6 +5197,52 @@ def _ison_on_stem(column, gap):
         return dict(cue, x=sung['x'], stem_x=None)
 
 
+def _written_unison(column):
+    return (len(column) == 2 and column[0]['head'] is column[1]['head']
+            and all(n['stem_x'] is not None for n in column))
+
+
+def _ison_whole_pair(bar, gap):
+    """Separate a small ison cue from a whole note at the same pitch."""
+    end = len(bar)
+    while end and _written_unison(bar[end - 1]):
+        end -= 1
+    if not end:
+        return []
+    # The two heads can share a column with the unison that precedes them.
+    start = end - 1
+    if len(bar[start]) == 1 and start:
+        start -= 1
+    events = [n for col in bar[start:end] for n in col]
+    if len(events) < 2:
+        return []
+    previous = events[:-2]
+    if previous and not (_written_unison(previous) or len(previous) == 1 and previous[0]['stem_x'] is not None):
+        return []
+    cue, sung = events[-2:]
+    if (cue['place'] != sung['place'] or not 0 < sung['x'] - cue['x'] < 4 * gap
+            or any(n['stem_x'] is not None or n.get('length') != 4 or not n['head'].get('whole')
+                   for n in (cue, sung))):
+        return []
+    small, large = cue['head'], sung['head']
+    if not 0 < small.get('small', 0) <= 0.8 * large.get('small', 0):
+        return []
+    if small.get('lyric') or small.get('lyrics_all'):
+        if large.get('lyric') or large.get('lyrics_all'):
+            return []
+        # The syllable can start under the cue. Keep it with the sung note.
+        for field in ('lyric', 'lyrics_all'):
+            if field in small:
+                large[field] = small.pop(field)
+    sung['voice'] = 1
+    # Start the cue with the whole note even if the preceding stem touches it.
+    marks = [dict(cue, x=sung['x']) if previous else cue]
+    if end < len(bar):
+        marks.append(dict(x=bar[end][0]['x'], stop_ison=True))
+    bar[start:end] = [previous, [sung]] if previous else [[sung]]
+    return marks
+
+
 def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float, *, edges=()) -> list[list[dict]]:
     """Takes the ison marks out of the notes of a chant staff: for each bar of `plan`, the marks that stand in it.
 
@@ -5213,9 +5259,9 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float, *, edg
             out.append([])
             continue
         found = []
+        paired = _ison_whole_pair(bar, gap)
         # Opposite stems on a shared head mark a written unison between held pitches.
-        unisons = {j for j, c in enumerate(bar) if len(c) == 2 and c[0]['head'] is c[1]['head']
-                   and all(e['stem_x'] is not None for e in c)}
+        unisons = {j for j, c in enumerate(bar) if _written_unison(c)}
         if melody:
             _separate_last_sixteenth(bar, gap)
         else:
@@ -5343,6 +5389,7 @@ def _drones(plan: list[list[list[dict]]], rests: list[float], gap: float, *, edg
             elif melody and (len(column) > 1 or alone):
                 column.remove(low)
                 found.append(low)
+        found.extend(paired)
         out.append(found)
         bar[:] = [column for column in bar if column]
         if not melody:
