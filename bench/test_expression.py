@@ -17,6 +17,32 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_next_verse_after_a_sung_section(self):
+        from bench.audit_markings import check_exports, check_split
+
+        group = [dict(_STAVES[0], x1=278, system=0)]
+        for beside in (False, True):
+            with self.subTest(beside=beside):
+                first = 'Now sing the first sticheron for the'
+                last = 'saint, then "Dawn ..."' if beside else 'saint, then Verse 7.'
+                text = first + ' ' + last.strip()
+                lines = [first, last] if beside else [text]
+                x, y = (297, 114) if beside else (37, 194)
+                words = [_word(w, x + 22 * j, y + 16 * i) for i, line in enumerate(lines)
+                         for j, w in enumerate(line.split())]
+                cue, = expression.vector(words, group)
+                self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('proceed', text, 278))
+                self.assertEqual(expression.normalize(text, direction=True), 'proceed')
+                note = dict(step='D', octave=4, alter=0, midi=62, onset=0, length=2, voice=1, x=185)
+                bars = [dict(notes=[note], key=0, clef='G', system=0)]
+                mark, = markings.attach(group, {0: bars}, [cue])
+                self.assertEqual((mark['onset'], mark['placement']), (2, 'above' if beside else 'below'))
+                self.assertEqual(check_exports([bars], {}), {})
+                self.assertEqual(check_split([bars], {}), {})
+                for bad in (words[:-1], words[1:], [dict(w, top=w['top'] - 110, bottom=w['bottom'] - 110)
+                                                    for w in words]):
+                    self.assertFalse(expression.vector(bad, group))
+
     def test_repeat_conditions_over_the_start_of_a_verse(self):
         from bench.audit_markings import check_exports, check_split
 

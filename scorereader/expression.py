@@ -139,6 +139,9 @@ _SECTION_CHOICE = re.compile(
     rf'[12]\. {_QUOTED_CUE}(?: alone\.?)?'
     rf'|3\. {_QUOTED_CUE} (?:and|&) {_QUOTED_CUE} together'
     r'(?:\.{1,2}|(?P<sequence>\.?: sing #1 (?:followed by|plus) #2\.))', re.I)
+_NEXT_VERSE = re.compile(
+    r'now sing the (?:first|second|third|fourth) (?:sticheron|troparion|hymn) for the saint, then '
+    rf'(?:verse [1-9]\d*\.|{_QUOTED_CUE}\.?)', re.I)
 _REPEAT_AND_CONTINUE = re.compile(
     r'(?:now )?repeat (?:the (?:first|second|third|previous|preceding) (?:idiomelon|sticheron|troparion|hymn)'
     r'(?: on page [1-9]\d*)?|(?:prosomion|prosomia|stichera) [1-9]\d*), (?:and )?then continue with '
@@ -308,7 +311,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'pitch-cue'
     if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)
                       or _VERSE_DESTINATION.fullmatch(text) or _PREVIOUS_PAGE.fullmatch(text)
-                      or _DAY_DESTINATION.fullmatch(text)):
+                      or _DAY_DESTINATION.fullmatch(text) or _NEXT_VERSE.fullmatch(text)):
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
@@ -1170,14 +1173,16 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
     box = [first['x0'], first['top'], row[-1]['x1'], bottom]
     bare = _RETURN_TITLE.fullmatch(line)
     route = _REPEAT_AND_CONTINUE.fullmatch(line)
-    if not bare and not route and not _NAMED_SECTION.fullmatch(line):
+    next_verse = _NEXT_VERSE.fullmatch(line)
+    if not bare and not route and not next_verse and not _NAMED_SECTION.fullmatch(line):
         if index + 1 == len(rows) or not rows[index + 1]:
             return None
         tail = sorted(rows[index + 1], key=lambda w: w['x0'])
         if not 0 < tail[0]['bottom'] - bottom <= 1.8 * (bottom - first['top']):
             return None
         text = line.replace(' :', ':') + ' ' + ' '.join(w['text'] for w in tail)
-        if _PREVIOUS_TITLE.fullmatch(text):
+        next_verse = _NEXT_VERSE.fullmatch(text)
+        if next_verse or _PREVIOUS_TITLE.fullmatch(text):
             # The title can lack a closing quotation mark. Keep both lines beside the short staff.
             box = [min(box[0], tail[0]['x0']), box[1], max(box[2], tail[-1]['x1']), tail[0]['bottom']]
             y = (first['top'] + bottom) / 2
@@ -1186,8 +1191,9 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
                     continue
                 space = (lines[4] - lines[0]) / 4
                 if lines[0] - space < y < lines[4] + space and 0 < box[0] - staff['x1'] < 8 * space:
-                    return dict(mark='repeat', text=text, x=(box[0] + box[2]) / 2, y=(box[1] + box[3]) / 2,
-                                box=box, staff=i, target_x=staff['x1'], target_y=y)
+                    return dict(mark='proceed' if next_verse else 'repeat', text=text,
+                                x=(box[0] + box[2]) / 2, y=(box[1] + box[3]) / 2,
+                                box=box, staff=i, target_x=staff['x1'], target_y=y, after_note=bool(next_verse))
             return None
         if not _VERSE_RETURN.fullmatch(text):
             return None
@@ -1200,13 +1206,14 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
         lines = staff['lines']
         gap = (lines[4] - lines[0]) / 4
         # A long destination can extend past the last barline of a short system.
-        limit = 14 if route else 12
-        anchor = first['x0'] if route else x
+        limit = 14 if route or next_verse else 12
+        anchor = first['x0'] if route or next_verse else x
         if not (3 * gap < y - lines[4] <= limit * gap and staff['x0'] <= anchor <= staff['x1']):
             continue
         if bare and (i != len(staves) - 1 or first['x0'] > staff['x0'] + 5 * gap or y - lines[4] < 8 * gap):
             return None
-        return dict(mark='repeat', text=text, x=x, y=y, box=box, staff=i, target_x=staff['x1'], after_note=True)
+        return dict(mark='proceed' if next_verse else 'repeat', text=text, x=x, y=y, box=box,
+                    staff=i, target_x=staff['x1'], after_note=True)
     return None
 
 
