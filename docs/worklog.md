@@ -5,6 +5,36 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 28, 2026. Local models and event assignments
+
+The [event assignment experiment](mark-context.md) used 124 labeled pages from 47 development groups.
+Five folds kept copies of a hymn together. The test excluded groups with test kit scores and checked for reserved pages.
+The scan reader ran with the shipped note models off. The comparison included 717 timed labels and 11 incomplete labels.
+The 717 timed labels included 22 unmatched symbols. Only 611 labels had all required candidate events.
+
+| Method | Correct out of 717 | Gains over the rules | Losses from the rules | Parameter bytes |
+|---|---:|---:|---:|---:|
+| Nearest event | 281 | | | |
+| Reader rules | 586 | | | |
+| Geometry network | 479 | 10 | 117 | 2,688 |
+| Network with the reader proposal | 583 | 5 | 8 | 3,264 |
+
+The second network kept 20 reader proposals outside the candidate lists. Two runs gave identical results.
+Neither network improved the total. Keep the current assignments and improve candidate coverage before another training trial.
+These results measure assignments on development scans. They do not measure export accuracy or the default reader.
+
+The separate kit test used the same 38 pages with two selections of shipped models.
+The default selection used three NoteNet models and two TieNet models.
+The smaller selection used one model of each type. It omitted 82.58 MiB of model files.
+
+| Model selection | Correct notes on 35 scans | Extra notes | Correct notes on three digital pages |
+|---|---:|---:|---:|
+| Default | 5,971 of 6,258 | 30 | 642 of 643 |
+| Smaller | 5,967 of 6,258 | 32 | 642 of 643 |
+
+The smaller selection improved two cases and lost correct notes in four cases. Nine MusicXML files changed.
+Keep the default selection in the package. The kit results compare configurations and do not establish performance on unseen scores.
+
 ## December 28, 2026. Reserved pages in marking checks
 
 Two previous directory audits included 162 reserved pages from 63 files.
