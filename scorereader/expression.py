@@ -1338,7 +1338,7 @@ def _verse_tempos(staves: list[dict], marks: list[dict]) -> None:
             mark.update(staff=index - 1, target_x=x)
 
 
-def _optional_note(word, staves):
+def _optional_note(word, staves, words):
     """Check the position of a separate label below a lower part."""
     left, right = word['x0'], word['x1']
     top, bottom = word['top'], word['bottom']
@@ -1350,6 +1350,12 @@ def _optional_note(word, staves):
         space = (lines[-1] - lines[0]) / 4
         if not 0.7 * space < bottom - top < 3 * space:
             continue
+        # A label under the part name applies from the start of that part.
+        if (0 < staff['x0'] - right < 4 * space and lines[2] <= y <= lines[-1] + space
+                and any(w['text'].lower() == 'ison' and left <= w['x0'] < w['x1'] <= right
+                        and 0 < top - w['bottom'] < 2 * space for w in words)):
+            return dict(mark='optional', staff=i, text=word['text'], x=x, y=y, box=[left, top, right, bottom],
+                        before_staff=True, target_x=staff['x0'])
         if (staff['x0'] + 2 * space < left < right <= staff['x1'] and 0.5 * space < y - lines[-1] < 4 * space
                 and 4 * space < right - left < 16 * space):
             return dict(mark='optional', staff=i, text=word['text'], x=x, y=y, box=[left, top, right, bottom])
@@ -1505,7 +1511,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             continue
         row.sort(key=lambda w: w['x0'])
         if len(row) == 1 and row[0]['text'].lower() == '(optional)':
-            if cue := _optional_note(row[0], staves):
+            if cue := _optional_note(row[0], staves, words):
                 marks.append(cue)
             continue
         if reading := _spoken_heading(rows, row_num, staves[0]):

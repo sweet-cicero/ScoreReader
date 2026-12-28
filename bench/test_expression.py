@@ -18,6 +18,19 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 class ExpressionTest(unittest.TestCase):
 
+    def test_optional_ison_beside_the_clef(self):
+        staff = [dict(x0=120, x1=520, number=i, system=0, lines=list(range(y, y + 41, 10)))
+                 for i, y in enumerate((100, 210))]
+        name = _word('Ison', 54, 221, width=27)
+        note = _word('(optional)', 31, 244, width=73)
+        cue, = expression.vector([name, note], staff)
+        self.assertEqual((cue['mark'], cue['staff'], cue['target_x']), ('optional', 1, 120))
+        self.assertTrue(cue['before_staff'])
+        self.assertEqual(dynamics._staff(staff, cue), (1, 'below', 10))
+        for group in ([note], [dict(name, text='Verse'), note], [dict(name, top=150, bottom=164), note],
+                      [dict(name, x0=130, x1=158), note], [name, dict(note, x0=138, x1=202)]):
+            self.assertFalse(expression.vector(group, staff))
+
     def test_optional_note_below_a_lower_staff(self):
         from scorereader.music import direction_text
 
