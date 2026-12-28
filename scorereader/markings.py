@@ -110,7 +110,7 @@ DIRECTIONS = {
     'leggiera-con-moto': 'leggiera con moto', 'leggiero-con-moto': 'leggiero con moto',
     'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto', 'attacca': 'attacca',
     'segno': 'Segno', 'coda': 'Coda', 'fine': 'Fine', 'da-capo': 'D.C.', 'dal-segno': 'D.S.', 'repeat': 'Repeat',
-    'proceed': 'Proceed', 'section-choice': 'Section choice',
+    'proceed': 'Proceed', 'section-choice': 'Section choice', 'performance-note': 'Performance note',
     'da-capo-al-fine': 'D.C. al Fine', 'dal-segno-al-fine': 'D.S. al Fine',
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
@@ -365,7 +365,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 if (rest.get('voice') == 2 and rest['onset'] == event['onset'] and rest['length'] == event['length']
                         and 'x' in rest and abs(rest['x'] - x) < 0.5 * space):
                     return bi, rest
-        if (mark in ('metronome', 'repeat', 'fine', 'to-coda') or mark in ENGLISH_DIRECTIONS or mark in ENSEMBLE_CUES
+        if (mark in ('metronome', 'repeat', 'fine', 'to-coda', 'performance-note')
+                or mark in ENGLISH_DIRECTIONS or mark in ENSEMBLE_CUES
                 or mark.startswith(('da-capo', 'dal-segno'))
                 or mark in _ITALIAN_TEMPOS and (not scanned or side == 'above')
                 or not scanned and mark == 'tutti'
@@ -640,7 +641,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         if mark not in _DIRECTION_MARKS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
             continue
         # A direction or a handwritten breath mark can sit beyond the final barline.
-        use_target = mark == 'proceed' or (mark in ('breath-mark', 'fine') and 'staff' in symbol)
+        use_target = mark in ('proceed', 'performance-note') or (mark in ('breath-mark', 'fine') and 'staff' in symbol)
         anchor = dict(symbol, x=symbol['target_x']) if use_target and 'target_x' in symbol else symbol
         owner = _staff(staves, anchor)
         if owner is None:

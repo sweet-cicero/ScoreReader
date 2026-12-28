@@ -135,6 +135,8 @@ def ending_label(text: str) -> bool:
 
 
 _QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
+_SECTION_NOTE = re.compile(
+    rf'(?:\* )?Note: {_QUOTED_CUE} and/or {_QUOTED_CUE} is sung in the tone and melody that (?:follows|is to follow)\.?', re.I)
 _SECTION_CHOICE = re.compile(
     rf'[12]\. {_QUOTED_CUE}(?: alone\.?)?'
     rf'|3\. {_QUOTED_CUE} (?:and|&) {_QUOTED_CUE} together'
@@ -311,6 +313,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'tempo'
     if text.lower() == '(optional)':
         return 'optional' if direction else None
+    if direction and _SECTION_NOTE.fullmatch(text):
+        return 'performance-note'
     if direction and (choice := _SECTION_CHOICE.fullmatch(text)):
         return 'repeat' if choice['sequence'] else 'section-choice'
     if direction and _READ_ALOUD.fullmatch(text):
@@ -1697,7 +1701,27 @@ def _section_choices(rows, staves):
                     start = staff['x0'] if left < staff['x0'] + height else cue['x']
                     choices.append(dict(cue, mark='section-choice', staff=i, target_x=start))
                     break
-    return choices if [c['text'][0] for c in choices] == ['1', '2', '3'] else []
+    if [c['text'][0] for c in choices] != ['1', '2', '3']:
+        return []
+    # Preserve the instruction for all three options below the last staff.
+    last = staves[-1]
+    for row in rows:
+        if not row or not any(w['text'].lower().startswith('note:') for w in row):
+            continue
+        ordered = sorted(row, key=lambda w: w['x0'])
+        text = ' '.join(w['text'] for w in ordered)
+        if text.endswith(' .'):
+            text = text[:-2] + '.'
+        if not _SECTION_NOTE.fullmatch(text) or 'lines' not in last:
+            continue
+        left, right = ordered[0]['x0'], ordered[-1]['x1']
+        top, bottom = min(w['top'] for w in row), max(w['bottom'] for w in row)
+        if top > last['lines'][4] and last['x0'] - (bottom - top) <= left <= last['x1']:
+            choices.append(dict(mark='performance-note', text=text, staff=len(staves) - 1,
+                                x=(left + right) / 2, y=(top + bottom) / 2, box=[left, top, right, bottom],
+                                target_x=last['x1'], after_note=True))
+            break
+    return choices
 
 
 def _no_breaths(rows, staves):

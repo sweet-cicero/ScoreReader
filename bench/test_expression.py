@@ -129,6 +129,30 @@ class ExpressionTest(unittest.TestCase):
                     self.assertFalse(expression.vector(bad, group))
                 self.assertFalse(expression.vector(words, [dict(group[0], number=1)]))
 
+    def test_performance_note_below_the_numbered_sections(self):
+        from bench.audit_markings import check_exports, check_split
+
+        headings = ['1. “Sky…” alone.', '2. “Sea…” alone.', '3. “Sky…” and “Sea…” together.']
+        staves = [dict(x0=20, x1=500, lines=list(range(y, y + 41, 10)), system=i)
+                  for i, y in enumerate((100, 230, 360))]
+        rows = [_word(t, 20, y, 255) for t, y in zip(headings, (75, 205, 325))]
+        text = 'Note: “Sky…” and/or “Sea…” is sung in the tone and melody that follows.'
+        words = [_word(t, 20 + 30 * j, 765, 28) for j, t in enumerate(text.split())]
+        self.assertFalse(expression.vector(words, staves))
+        cues = expression.vector(rows + words, staves)
+        self.assertEqual(len(cues), 4)
+        self.assertEqual((cues[-1]['mark'], cues[-1]['text']), ('performance-note', text))
+        self.assertEqual(expression.normalize(text, direction=True), 'performance-note')
+        self.assertFalse(expression.without_markings(rows + words, cues))
+        bars = [dict(notes=[dict(x=177, onset=0, length=4, voice=v, step='C', octave=5 - v,
+                                 midi=72 - 12 * v, alter=0) for v in (1, 2)], clef='G', key=0, system=i)
+                for i in range(3)]
+        marks = markings.attach(staves, {i: [bar] for i, bar in enumerate(bars)}, cues)
+        last, = [m for m in marks if m['mark'] == 'performance-note']
+        self.assertEqual((last['staff'], last['voice'], last['onset'], last['placement']), (2, 1, 4, 'below'))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
     def test_numbered_section_choices(self):
         from bench.audit_markings import check_exports, check_split
 
