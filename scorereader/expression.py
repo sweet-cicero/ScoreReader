@@ -186,6 +186,10 @@ _CONTINUE = re.compile(
     r'(?i:(\()?continue (?:to|with) (?:"[\w .,…!?‘’\'-]+"|“[\w .,…!?‘’\'-]+”)(?: etc)?[.]?(?(1)\)))'
     r'|(?i:proceed to (?:"[^"]+"|“[^”]+”) in tone [1-8]\.?)'
     r'|(?i:proceed immediately (?:to|with)) [A-Z][\w-]+(?: [A-Z][\w-]+)*[.]?')
+_DAY_DESTINATION = re.compile(
+    r'on (?:mon|tues|wednes|thurs|fri|satur|sun)days, continue with (?:slow )?(?:stichera|verses) on page [1-9]\d*'
+    r'(?: or with brief (?:stichera|verses) on page [1-9]\d*)?\. on other days continue on (?:the )?'
+    r'(?:following|next) page\.', re.I)
 _PAGE_TURN = re.compile(
     r'(\()?continue on (?:the )?next page(?: with (?:verse [1-9]\d*|the (?:kathisma|refrain|chorus)))?\.?(?(1)\))'
     r'|\(continue with the (?:prokeimenon|kathisma|refrain|chorus) on the next page\.?\)'
@@ -289,7 +293,8 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
         return 'pitch-cue'
     if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)
-                      or _VERSE_DESTINATION.fullmatch(text) or _PREVIOUS_PAGE.fullmatch(text)):
+                      or _VERSE_DESTINATION.fullmatch(text) or _PREVIOUS_PAGE.fullmatch(text)
+                      or _DAY_DESTINATION.fullmatch(text)):
         return 'proceed'
     if direction and (text.lower() in ('repeat here', 'twice', 'thrice', 'twice.', 'thrice.') or _WRITTEN_COUNT.fullmatch(text)
                       or _MARGIN_PASSES.fullmatch(text) or _CLOSING_REPEAT.fullmatch(text)
@@ -987,6 +992,40 @@ def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def day_destination(words: list[dict], staff: int, bottom: float, right: float | None = None) -> dict | None:
+    """Keep the page numbers and the alternative for other days in one direction."""
+    for first in words:
+        if first['text'].lower() != 'on':
+            continue
+        left, top = first['x0'], first['top']
+        height = first['bottom'] - top
+        if height <= 0 or top - bottom > 14 * height:
+            continue
+        # A short last staff can leave room for the instruction beside the notes.
+        beside = right is not None and right < left <= right + 12 * height
+        if top < bottom + height and not (beside and top > bottom - 3 * height):
+            continue
+        rows = []
+        for word in sorted((w for w in words if top - .3 * height < w['top'] < top + 3.1 * height
+                            and w['x1'] > left - 3 * height and (not beside or w['x0'] > right)),
+                           key=lambda w: w['top']):
+            if not rows or word['top'] - rows[-1][0]['top'] > .32 * height:
+                rows.append([])
+            rows[-1].append(word)
+        for count in (2, 3):
+            if len(rows) < count:
+                break
+            group = [w for row in rows[:count] for w in sorted(row, key=lambda item: item['x0'])]
+            if group[0] is not first:
+                break
+            text = ' '.join(w['text'] for w in group)
+            if _DAY_DESTINATION.fullmatch(text):
+                x0, x1 = min(w['x0'] for w in group), max(w['x1'] for w in group)
+                base = max(w['bottom'] for w in group)
+                return dict(mark='proceed', text=text, staff=staff, x=(x0 + x1) / 2, y=(top + base) / 2,
+                            box=[x0, top, x1, base])
+
+
 def _page_turn(rows, index, staves):
     """Keep a one-line or two-line destination below the final staff."""
     row = rows[index]
@@ -1552,6 +1591,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             rows.append([])
         rows[-1].append(w)
     marks = _no_breaths(rows, staves)
+    staff = staves[-1]
+    if turn := day_destination(words, len(staves) - 1, (staff.get('lines') or staff['rows'])[4], staff['x1']):
+        marks.append(dict(turn, target_x=staff['x1'], page_turn=True))
     endings = {w['text'] for w in words if w['text'] in ('Twice', 'Third', 'time')
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     skip_row = -1

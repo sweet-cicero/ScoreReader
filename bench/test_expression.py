@@ -18,6 +18,43 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 class ExpressionTest(unittest.TestCase):
 
+    def test_page_choices_by_day_at_the_final_release(self):
+        from bench.audit_markings import check_exports, check_split
+        from scorereader import byz_repeats
+
+        first = 'On Saturdays, continue with Slow Stichera on page 21'
+        second = 'or with Brief Stichera on page 38.'
+        last = 'On other days continue on following page.'
+        for lines in ((first, second, last), ('On Sundays, continue with verses on page 8.', last)):
+            words = [_word(t, 40 + j * 32, 201 + 17 * i, 28)
+                     for i, line in enumerate(lines) for j, t in enumerate(line.split())]
+            text = ' '.join(lines)
+            with self.subTest(lines=lines):
+                self.assertEqual(expression.normalize(text, direction=True), 'proceed')
+                cue, = expression.vector(words, _STAVES)
+                self.assertEqual((cue['text'], cue['target_x']), (text, 500))
+                note = dict(step='C', octave=4, alter=0, midi=60, onset=0, length=2, voice=1, x=74)
+                for layout in ('staff', 'chant'):
+                    bars = [dict(notes=[note], key=0, clef='G', system=0)]
+                    if layout == 'staff':
+                        mark, = markings.attach(_STAVES, {0: bars}, [cue])
+                    else:
+                        lyrics, directions = byz_repeats.read(words, [dict(y=130)], [dict(row=0)])
+                        self.assertEqual(lyrics, [])
+                        mark, = byz_repeats.attach([bars], [dict(staff=0, bar=0)], directions)
+                    self.assertEqual((mark['text'], mark['placement'], mark['onset']), (text, 'below', 2))
+                    self.assertEqual(check_exports([bars], {}), {})
+                    self.assertEqual(check_split([bars], {}), {})
+                margin = [dict(w, top=w['top'] - 90, bottom=w['bottom'] - 90,
+                               x0=w['x0'] + 500, x1=w['x1'] + 500) for w in words]
+                side, = expression.vector(margin, _STAVES)
+                _, (chant,) = byz_repeats.read(margin, [dict(y=130)], [dict(row=0, x1=460)])
+                self.assertEqual((chant['text'], chant['placement']), (text, 'below'))
+                self.assertEqual((side['text'], side['target_x']), (text, 500))
+                for bad in (words[1:], words[:-1], [dict(w, top=w['top'] - 90, bottom=w['bottom'] - 90)
+                                                    for w in words]):
+                    self.assertFalse(expression.vector(bad, _STAVES))
+
     def test_page_destination_after_a_final_rest(self):
         from bench.audit_markings import check_exports, check_split
 

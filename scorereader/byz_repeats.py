@@ -246,6 +246,9 @@ def _instructions(words, rows, events):
     """Read page turns and repeat instructions. Include a second line with a title or alternate ending."""
     if not events:
         return
+    last = events[-1]['row']
+    if turn := expression.day_destination(words, last, rows[last]['y'], events[-1].get('x1')):
+        yield dict(turn, placement='below')
     for word in words:
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
         if not (key == 'continue' or key in expression._ENDING_STARTS
