@@ -129,6 +129,53 @@ def _read_image(grey, size, box):
     return _project(result, found, places, x - margin, y - margin, sx, sy)
 
 
+def continue_ison(scan, state, gap, previous=None, indent=0):
+    """Continue a held ison from vector music until the first cue in an inserted staff."""
+    from fractions import Fraction
+
+    from .music import held
+
+    if state.get('note') is None and not state.get('unison'):
+        return
+    if previous:
+        # A rest or a fragment on the far side of the page can start a separate response.
+        end = max((n['onset'] + n['length'] for n in previous['notes']), default=0)
+        if indent > 12 * gap or any(r['onset'] >= end and r['length'] > 0 for r in previous.get('rests', ())):
+            state.clear()
+            return
+    melody = scan['parts'][0]
+    if len(scan['parts']) == 1:
+        scan['parts'].append([dict(notes=[], clef=bar['clef'], key=bar['key']) for bar in melody])
+    ison = scan['parts'][1]
+    for number, (bar, drone) in enumerate(zip(melody, ison, strict=True)):
+        written = drone['notes']
+        first = min(written, key=lambda n: n['onset'], default=None)
+        events = bar['notes'] + [dict(n, rest=True) for n in bar.get('rests', ())]
+        if first:
+            # A cue can replace the held pitch partway through a measure.
+            end = first['onset']
+            events = [dict(n, length=min(n['length'], end - n['onset'])) for n in events if n['onset'] < end]
+        extra, = held([events], [[]], None, gap, state)
+        for pn in extra:
+            pn.pop('head', None)
+            scan['pairs'].append((pn, dict(pn, bar=number, onset=float(pn['onset']),
+                                           length=float(pn['length']), ison=True)))
+        written[:0] = extra
+        if first:
+            if state.get('last') and state['last']['midi'] == first['midi']:
+                state['last']['tie_start'] = True
+                first['tie_stop'] = True
+            # The scan reader already timed all notes from the first cue to the end of this staff.
+            state.clear()
+            if ison[-1]['notes']:
+                last = ison[-1]['notes'][-1]
+                release = max((n['onset'] + n['length'] for n in melody[-1]['notes']), default=Fraction(0))
+                if last['onset'] + last['length'] >= release:
+                    pitch = {k: last[k] for k in ('midi', 'step', 'alter', 'octave', 'place', 'x', 'voice')}
+                    state.update(note=pitch, last=last)
+            break
+
+
 def _project(result, found, places, left, top, sx, sy):
     """Convert the clean scan coordinates to PDF points. Keep each staff's local bar numbers."""
     import numpy as np

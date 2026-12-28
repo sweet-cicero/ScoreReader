@@ -33,6 +33,81 @@ def _response(curved=False):
 
 
 class MixedStaffTest(unittest.TestCase):
+    def test_carry_the_previous_pitch_through_a_scanned_melody(self):
+        scan = _response()[0]['scan']
+        first = scan['parts'].pop()[0]['notes'][0]
+        scan['pairs'].pop()
+        scan['parts'][0][0]['rests'] = [dict(onset=2, length=1)]
+        state = dict(note=dict(first), last=first)
+        mixed_staves.continue_ison(scan, state, 6)
+        active, = scan['parts'][1][0]['notes']
+        self.assertTrue(first['tie_start'])
+        self.assertTrue(active['tie_stop'])
+        self.assertEqual((active['midi'], active['onset'], active['length']), (65, 0, 3))
+        self.assertIs(state['last'], active)
+        self.assertIs(scan['pairs'][-1][0], active)
+        self.assertTrue(scan['pairs'][-1][1]['ison'])
+
+    def test_change_pitch_partway_through_a_scanned_measure(self):
+        scan = _response()[0]['scan']
+        cue = scan['parts'][1][0]['notes'][0]
+        cue.update(onset=Fraction(1), length=Fraction(1), accidental='natural')
+        prior = dict(cue, step='D', midi=62, place=-5)
+        state = dict(note=dict(prior), last=prior)
+        mixed_staves.continue_ison(scan, state, 6)
+        previous, current = scan['parts'][1][0]['notes']
+        self.assertEqual((previous['midi'], previous['length']), (62, 1))
+        self.assertTrue(previous['tie_stop'])
+        self.assertFalse(previous['tie_start'])
+        self.assertIs(state['last'], current)
+        self.assertEqual(state['note']['midi'], 65)
+        self.assertNotIn('accidental', state['note'])
+        self.assertEqual(current['accidental'], 'natural')
+
+    def test_keep_the_tie_when_the_scan_repeats_the_held_pitch(self):
+        scan = _response()[0]['scan']
+        cue = scan['parts'][1][0]['notes'][0]
+        prior = dict(cue)
+        state = dict(note=dict(prior), last=prior)
+        mixed_staves.continue_ison(scan, state, 6)
+        self.assertTrue(prior['tie_start'])
+        self.assertTrue(cue['tie_stop'])
+        self.assertEqual(scan['parts'][1][0]['notes'], [cue])
+        self.assertIs(state['last'], cue)
+
+    def test_a_scan_without_an_incoming_ison_stays_silent(self):
+        scan = _response()[0]['scan']
+        scan['parts'].pop()
+        scan['pairs'].pop()
+        state = {}
+        mixed_staves.continue_ison(scan, state, 6)
+        self.assertEqual(len(scan['parts']), 1)
+        self.assertEqual(state, {})
+
+    def test_end_a_hold_before_a_rest_or_an_indented_fragment(self):
+        for indent, pause in ((0, True), (130, False)):
+            with self.subTest(indent=indent, pause=pause):
+                scan = _response()[0]['scan']
+                pitch = scan['parts'].pop()[0]['notes'][0]
+                scan['pairs'].pop()
+                state = dict(note=dict(pitch), last=pitch)
+                previous = dict(notes=[pitch])
+                if pause:
+                    previous['rests'] = [dict(onset=2, length=1)]
+                mixed_staves.continue_ison(scan, state, 6, previous, indent)
+                self.assertFalse(state)
+                self.assertEqual(len(scan['parts']), 1)
+                self.assertFalse(pitch.get('tie_start'))
+
+    def test_unison_continues_with_the_scanned_melody(self):
+        scan = _response()[0]['scan']
+        scan['parts'].pop()
+        scan['pairs'].pop()
+        state = dict(unison=True)
+        mixed_staves.continue_ison(scan, state, 6)
+        self.assertEqual([n['midi'] for n in scan['parts'][1][0]['notes']], [71, 71])
+        self.assertTrue(state['unison'])
+
     def test_encore_staff_above_an_inserted_scan(self):
         box = dict(x0=40, x1=574, top=379, bottom=451)
         glyph = dict(x0=48, x1=72, top=368, bottom=392, y0=400, fontname='ABC+Anastasia',

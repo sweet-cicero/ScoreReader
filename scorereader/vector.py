@@ -4270,6 +4270,10 @@ def _read(staves, signs, level, upright, shapes, words, title,
             staff['number'] = dst_slot
             index, gap = staff['index'], staff['gap']
             if scan := staff.get('scan'):
+                if width == 1 and index and parts[0]:
+                    from .mixed_staves import continue_ison
+                    indent = staff['x0'] - staves[index - 1]['x0']
+                    continue_ison(scan, holding, gap, parts[0][-1], indent)
                 slot_bars[dst_slot] = staff_bars[index] = scan['parts'][0]
                 if len(scan['parts']) == 2:
                     ison_bars = scan['parts'][1]
