@@ -5,6 +5,23 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 28, 2026. A slur beside a plain stem
+
+One printed notehead has an eighth note above and a quarter note below.
+A detached slur near the end of the lower stem made the reader add a flag.
+The reader now checks for a full staff space of clear paper and a stroke that stays behind the stem tip.
+It keeps an identified flag or beam.
+
+| Test kit with the default models | Previous | New | Extra notes after the change |
+|---|---:|---:|---:|
+| Three digital pages | 642 of 643 | 643 of 643 | 0 |
+| 35 scans | 5,971 of 6,258 | 5,971 of 6,258 | 30 |
+
+The external scorer found one corrected duration. The other 37 MusicXML files did not change.
+The page test checked both voice settings. The lower quarter note replaces an eighth note and the rest that filled the gap.
+The upper voice and the markings did not change.
+This corrects a note on a known page. It does not establish complete recognition of markings.
+
 ## December 28, 2026. Local models and event assignments
 
 The [event assignment experiment](mark-context.md) used 124 labeled pages from 47 development groups.

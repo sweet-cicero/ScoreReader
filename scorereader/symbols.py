@@ -8907,6 +8907,13 @@ def _ends_free(layers: dict, stem: dict) -> bool:
     for first, last in ((x - int(side * space), x - 3), (x + 4, x + int(side * space))):
         part = ink[top:bottom, max(0, first):max(0, last)]
         if part.size and part.mean() > share:
+            # A slur can start to the right of a shared head. It stays behind the plain stem tip.
+            # Require a full staff space of clear paper and a stroke that continues to the right.
+            if first > x and not stem.get('marks') and top <= end < bottom:
+                gap = x + int(round(space)) - first
+                tip = part[end - top:] if stem['direction'] == 'down' else part[:end - top + 1]
+                if gap > 0 and not part[:, :gap].any() and not tip.any() and part[:, -1].any():
+                    continue
             return False
     return True
 
