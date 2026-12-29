@@ -1413,7 +1413,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     from .layers import read_layers  # noqa: PLC0415
     from .music import musicxml  # noqa: PLC0415
     from .reader import page_starts  # noqa: PLC0415
-    from .starts import hymn_key  # noqa: PLC0415
+    from .starts import hymn_page_keys  # noqa: PLC0415
     from .words import word_bands  # noqa: PLC0415
     start = time.time()
     name = name or sources[0].stem
@@ -1573,7 +1573,6 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             return 2, {}
         if ready is not None and ready['staves']:
             has_western = True
-            shown.append(st_shown)
         elif ready is not None and not ready['staves'] and not ready.get('digital_prose') and notation == 'auto':
             byz_res = scanned_byzantine(source, page, stem, grey=ready['grey'], state_before=byz_state,
                                         ocr=ocr, drawing=drawing, language=language)
@@ -1585,6 +1584,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 ready = None
             elif not ready['staves']:
                 ready['grey'] = None
+        shown.append(st_shown)
         looked.append((source, page, stem, result, byz_res, ready))
     previews.close()
 
@@ -1621,7 +1621,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             _write_review(out, name, review_pages, parts, names, write_abc=write_abc, byzantine=True)
         return 0, summary
 
-    whole = hymn_key(shown)
+    whole, page_keys = hymn_page_keys(shown)
     opened: dict = {}
     text_count = 0
     glyphs = []
@@ -1631,7 +1631,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     byzantine_skipped: list[int] = []
     clefs_by_width: dict[int, list[str]] = {}
     clefs_before = ties_before = meter_before = None
-    for source, page, stem, result, byz_res, ready in looked:
+    for (source, page, stem, result, byz_res, ready), page_key in zip(looked, page_keys, strict=True):
         if result is None and byz_res is not None:
             # Skip Byzantine pages on a dual-notation PDF when reading the Western hymn.
             byzantine_skipped.append(page)
@@ -1653,7 +1653,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         first = (result, ready)
         page_width = max((len(s) for s in ready['systems']), default=0) if ready and ready.get('systems') else None
         page_clefs_before = clefs_by_width.get(page_width, clefs_before) if page_width else clefs_before
-        code, summary, result = read_one('read', source, page, out, stem, drawing, key_before, page_clefs_before, whole, first,
+        code, summary, result = read_one('read', source, page, out, stem, drawing, key_before, page_clefs_before, page_key, first,
                                          ties_before=ties_before, meter_before=meter_before, write_abc=write_abc,
                                          notation='western', page_idx=len(read), split_voices=split_voices)
         del first, ready

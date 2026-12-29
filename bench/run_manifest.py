@@ -238,7 +238,7 @@ def _run_cached_case_in_process(
     from scorereader.layers import read_layers  # noqa: PLC0415
     from scorereader.music import musicxml  # noqa: PLC0415
     from scorereader.reader import page_starts, read_page  # noqa: PLC0415
-    from scorereader.starts import hymn_key  # noqa: PLC0415
+    from scorereader.starts import hymn_page_keys  # noqa: PLC0415
     from scorereader.words import word_bands  # noqa: PLC0415
 
     opts = _parse_extra_flags(extra)
@@ -301,8 +301,8 @@ def _run_cached_case_in_process(
             _, clean, layout_meta, lay, st_shown = _prepare_cached(idx_s, steps[idx_s])
             prepped[idx_s] = (clean, layout_meta, lay, st_shown)
 
-    shown = [prepped[i][3] for i in read_indices if prepped[i][3] is not None]
-    whole = hymn_key(shown)
+    shown = [prepped[i][3] if i in prepped else None for i in range(len(steps))]
+    whole, page_keys = hymn_page_keys(shown)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     read: list[dict] = []
@@ -344,7 +344,7 @@ def _run_cached_case_in_process(
             title=out_stem,
             key_before=key_before,
             clefs_before=page_clefs_before,
-            key_hymn=whole,
+            key_hymn=page_keys[idx_s],
             ties_before=ties_before,
             layers=lay,
             meter_before=meter_before,

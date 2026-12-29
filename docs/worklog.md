@@ -5,6 +5,26 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. Key changes in scanned books
+
+A key signature from another movement changed the pitches on 42 pages of a scanned book.
+The reader now checks consecutive pages for a section without sharps or flats.
+Each adjacent section must show a different repeated signature.
+Each of the three sections must have a majority of clear staff starts.
+
+The comparison covered 96 eligible files with scans and three development cases.
+The change affected one book. The offline package read all 122 music pages of that 124-page book.
+
+| Complete marking references in this book | Before | After |
+|---|---:|---:|
+| Correct target and time in the reader | 2,311 of 2,361 | 2,357 of 2,361 |
+| Correct target and time in both page exports | 2,312 of 2,361 | 2,357 of 2,361 |
+| Missing symbols | 12 | 0 |
+| Extra symbols | 0 | 0 |
+
+These results include 919 accidentals and 1,442 other markings. Another 26 references lack complete timing or target data.
+Check three voice assignments and the start of one diminuendo. Keep the full book results separate from individual page tests.
+
 ## December 28, 2026. Printed performance instructions
 
 Two digital pages had performance headings outside the marking reference.

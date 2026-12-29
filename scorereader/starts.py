@@ -14,6 +14,7 @@ the staff has, and that is a second witness for the clef.
 from __future__ import annotations
 
 from collections import Counter
+from itertools import groupby
 import math
 import cv2
 import numpy as np
@@ -1226,6 +1227,34 @@ def hymn_key(pages: list[list[dict]]) -> int | None:
     each staff of each page. None with fewer than two pages: a page alone has only its own vote."""
     rows = [row for page in pages for row in page]
     return vote_key(rows) if len(pages) >= 2 and rows else None
+
+
+def hymn_page_keys(pages: list[list[dict] | None]) -> tuple[int | None, list[int | None]]:
+    """Keep the hymn vote for short gaps. A book can have a movement with no sharps or flats.
+
+    Require a repeated key signature on both sides of the movement. The two signatures must differ.
+    Each section needs a majority of clear staff starts. A page without a scan breaks the sequence.
+    """
+    whole = hymn_key([page for page in pages if page])
+    keys = [whole] * len(pages)
+    if not whole or KEY_LOST is None or KEY_HYMN is None:
+        return whole, keys
+
+    votes = [vote_key(page) if page else None for page in pages]
+    sections = []
+    for key, indices in groupby(range(len(pages)), key=votes.__getitem__):
+        positions = list(indices)
+        rows = [row for i in positions for row in pages[i] or ()]
+        clear = sum(1 for row in rows if row['clef'] and row['key'] == key and row['miss'] <= KEY_LOST[0]
+                    and not row.get('weak') and not row.get('gaps'))
+        confirmed = len(positions) >= 2 and clear > KEY_HYMN * len(rows)
+        sections.append((key if confirmed else None, positions))
+
+    for (before, _), (key, positions), (after, _) in zip(sections, sections[1:], sections[2:]):
+        if key == 0 and before and after and before != after:
+            for i in positions:
+                keys[i] = 0
+    return whole, keys
 
 
 def system_keys(rows: list[dict], systems: list[int], key: int, staves: list[dict] | None = None,
