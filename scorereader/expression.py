@@ -135,6 +135,7 @@ def ending_label(text: str) -> bool:
 
 
 _QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
+_PERFORMANCE_NOTE = re.compile(r'Performance note: \S[^\r\n]*[.!?]["”)]?', re.I)
 _SECTION_NOTE = re.compile(
     rf'(?:\* )?Note: {_QUOTED_CUE} and/or {_QUOTED_CUE} is sung in the tone and melody that (?:follows|is to follow)\.?', re.I)
 _SECTION_CHOICE = re.compile(
@@ -313,7 +314,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'tempo'
     if text.lower() == '(optional)':
         return 'optional' if direction else None
-    if direction and _SECTION_NOTE.fullmatch(text):
+    if direction and (_SECTION_NOTE.fullmatch(text) or _PERFORMANCE_NOTE.fullmatch(text)):
         return 'performance-note'
     if direction and (choice := _SECTION_CHOICE.fullmatch(text)):
         return 'repeat' if choice['sequence'] else 'section-choice'
@@ -1750,6 +1751,32 @@ def _no_breaths(rows, staves):
     return marks
 
 
+def _performance_text(rows, index, staff):
+    """Read the paragraph after a printed heading. Keep the musical position of the heading."""
+    first = rows[index][0]
+    if 'lines' not in staff or first['top'] <= staff['lines'][4]:
+        return None
+    height = first['bottom'] - first['top']
+    block = []
+    for j in range(index, len(rows)):
+        line = sorted(rows[j], key=lambda w: w['x0'])
+        if abs(line[0]['x0'] - first['x0']) > height:
+            break
+        if block and not 0 < line[0]['bottom'] - block[-1]['bottom'] <= 2 * height:
+            break
+        if any(b['x0'] - a['x1'] > height for a, b in zip(line, line[1:])):
+            break
+        block.extend(line)
+        text = ' '.join(w['text'] for w in block)
+        if len(text) > 256 or not text.lower().startswith('performance note:'):
+            break
+        if _PERFORMANCE_NOTE.fullmatch(text):
+            box = [min(w['x0'] for w in block), min(w['top'] for w in block),
+                   max(w['x1'] for w in block), max(w['bottom'] for w in block)]
+            return text, box, j
+    return None
+
+
 def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[dict, ...] = ()) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
@@ -2094,6 +2121,10 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                                               y=(bounds[1] + bounds[3]) / 2, target_x=target, staff=index, box=bounds))
                 if mark == 'attacca' and x1 >= staves[index]['x1'] - 3 * space:
                     target = staves[index]['x1']
+                if mark == 'performance-note' and not start and index == len(staves) - 1:
+                    if paragraph := _performance_text(rows, row_num, staves[index]):
+                        text, box, skip_row = paragraph
+                        end = len(row)
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=box))
     _verse_tempos(staves, marks)

@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 28, 2026. Printed performance instructions
+
+Two digital pages had performance headings outside the marking reference.
+The reader kept each heading and omitted the following paragraph.
+The reader now follows the printed lines below the final staff. It keeps the position of the heading.
+The check requires a complete instruction and stops at a larger gap or a separate column.
+
+A separate PDF text extraction gave 36 words on each page.
+The reader and both exports kept the complete text on both pages and in both joined scores.
+The comparison covered both voice settings, all six pages and 638 notes. No note changed.
+The expression tests passed 149 tests and 85 subtests.
+Keep this supplementary text check separate from the original timed marking results.
+
 ## December 28, 2026. Standalone marking checks
 
 The [optional package test](standalone.md#verify-the-packaged-reader-against-generated-scores) generates 145 pages in five fonts.
