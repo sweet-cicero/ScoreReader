@@ -27,7 +27,7 @@ def exercise(folder: Path) -> tuple[Path, Path]:
     return png, pdf
 
 
-def check(program: Path) -> None:
+def check(program: Path, *, markings: bool = False) -> None:
     program = program.resolve(strict=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('SCOREREAD_', 'SCOREREADER_', 'PYTHON', 'TESSDATA'))}
     env.update(PATH='', OMP_THREAD_LIMIT='1', OPENBLAS_NUM_THREADS='1', SCOREREADER_THREADS='1')
@@ -53,8 +53,16 @@ def check(program: Path) -> None:
                 assert base64.urlsafe_b64decode(text + '=' * (-len(text) % 4)) == Path(f'{stem}.{kind}').read_bytes()
             print(f'Passed {path.suffix} with {summary["notes"]} notes.')
 
+        if markings:
+            from bench.packaged_markings import verify
+            verify(program, root, env)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('program', type=Path)
-    check(parser.parse_args().program)
+    parser.add_argument('--markings', action='store_true', help='Check generated score markings with Verovio.')
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error('Enable Python assertions for verification.')
+    check(args.program, markings=args.markings)

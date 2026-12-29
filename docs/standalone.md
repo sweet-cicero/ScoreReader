@@ -59,3 +59,17 @@ It checks the note counts, both export formats, the page images and the files in
 A Linux build needs a compatible CPU architecture, system libraries and desktop display.
 Build on the oldest supported Linux system. Check the build on each target system before distribution.
 The build records the tool versions in `build.json`. Review the notices for all bundled components before distribution.
+
+## Verify the packaged reader against generated scores
+
+For this optional test, install Verovio and `rsvg-convert` on the test computer.
+Run the test from the repository root with the normal test environment.
+
+```sh
+python -m bench.check_standalone out/standalone/ScoreReader/ScoreReader --markings
+```
+
+The test generates 145 pages in five music fonts.
+It checks 220 printed markings against the source exercises and reads both export formats from disk.
+It checks both ends of each hairpin. It also checks the score and page files separately.
+These exercises include rare symbols. Report their results separately from the hymn measurements.

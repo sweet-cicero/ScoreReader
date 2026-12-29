@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 28, 2026. Standalone marking checks
+
+The [optional package test](standalone.md#verify-the-packaged-reader-against-generated-scores) generates 145 pages in five fonts.
+The Linux package read all 220 markings. Both the individual pages and the score files matched the exercises in MusicXML and ABC.
+The comparisons include both ends of each hairpin. The note checks cover the accidentals, timing and pitches.
+These generated pages supplement the hymn checks.
+
+The test ran with no GPU or network access. It used only the packaged reader, its tools, fonts and essential system libraries.
+The reader also passed separate image and PDF checks. All review images and embedded download files matched the exports.
+The extracted package passed a file checksum comparison with the original build.
+
 ## December 28, 2026. A slur beside a plain stem
 
 One printed notehead has an eighth note above and a quarter note below.

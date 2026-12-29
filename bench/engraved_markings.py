@@ -96,19 +96,37 @@ def _response(beats, level, onset):
     return ElementTree.tostring(score, encoding='unicode')
 
 
+SHORT_RESPONSES = ((1, 'p', 0), (2, 'mf', 0), (3, 'sfz', 0), (3, 'sfz', 1), (4, 'sfz', 1), (4, 'ff', 3))
+
+
+def render(score: str, font: str, *, short: bool = False) -> np.ndarray:
+    """Use the same images for the reader tests and the standalone package."""
+    import verovio
+    from tools.verovio_synth import _render_svg_to_grey
+
+    toolkit = verovio.toolkit()
+    options = dict(font=font, adjustPageHeight=True, adjustPageWidth=True, breaks='none',
+                   header='none', footer='none', spacingLinear=0.25 if short else 0.5,
+                   spacingNonLinear=0.5, pageMarginTop=150)
+    if short:
+        options['svgViewBox'] = True
+    toolkit.setOptions(options)
+    if not toolkit.loadData(score):
+        raise ValueError('Verovio could not read the test score.')
+    svg = toolkit.renderToSVG(1)
+    if not short:
+        return _render_svg_to_grey(svg, 1200)
+    # Render at 20 pixels per staff space. Keep the margins of a full page.
+    width = float(ElementTree.fromstring(svg).get('viewBox').split()[2])
+    image = _render_svg_to_grey(svg, round(width * 20 / 18))
+    return np.pad(image, ((100, 150), (80, 2550 - 80 - image.shape[1])), constant_values=255)
+
+
 class EngravedMarkingsTest(unittest.TestCase):
     def check(self, font, group, marks):
-        import verovio
-        from tools.verovio_synth import _render_svg_to_grey
-
         score = _score(group, marks)
         source = musicxml_to_parts(io.StringIO(score))[0]
-        toolkit = verovio.toolkit()
-        toolkit.setOptions(dict(font=font, adjustPageHeight=True, adjustPageWidth=True, breaks='none',
-                                header='none', footer='none', spacingLinear=0.5, spacingNonLinear=0.5,
-                                pageMarginTop=150))
-        self.assertTrue(toolkit.loadData(score))
-        grey = _render_svg_to_grey(toolkit.renderToSVG(1), 1200)
+        grey = render(score, font)
         staves = drawn_check.find_staves(grey)
         systems = drawn_check.find_systems(grey, staves)
         page = drawn_check.read_page(*drawn_check.clean_page(grey, staves, systems))
@@ -135,25 +153,14 @@ class EngravedMarkingsTest(unittest.TestCase):
         self.assertEqual(_abc_signs(parsed), {(p, b, None, t): v for (p, b, _, t), v in signs.items()})
 
     def test_short_responses(self):
-        import verovio
-        from tools.verovio_synth import SMUFL_FONTS, _render_svg_to_grey
+        from tools.verovio_synth import SMUFL_FONTS
 
         for font in SMUFL_FONTS:
-            for beats, level, onset in ((1, 'p', 0), (2, 'mf', 0), (3, 'sfz', 0),
-                                        (3, 'sfz', 1), (4, 'sfz', 1), (4, 'ff', 3)):
+            for beats, level, onset in SHORT_RESPONSES:
                 with self.subTest(font=font, beats=beats, level=level, onset=onset):
                     score = _response(beats, level, onset)
                     source = musicxml_to_parts(io.StringIO(score))[0]
-                    toolkit = verovio.toolkit()
-                    toolkit.setOptions(dict(font=font, adjustPageHeight=True, adjustPageWidth=True, breaks='none',
-                                            header='none', footer='none', spacingLinear=0.25, spacingNonLinear=0.5,
-                                            pageMarginTop=150, svgViewBox=True))
-                    self.assertTrue(toolkit.loadData(score))
-                    svg = toolkit.renderToSVG(1)
-                    # Render at 20 pixels per staff space. Keep the margins of a full page.
-                    width = float(ElementTree.fromstring(svg).get('viewBox').split()[2])
-                    image = _render_svg_to_grey(svg, round(width * 20 / 18))
-                    grey = np.pad(image, ((100, 150), (80, 2550 - 80 - image.shape[1])), constant_values=255)
+                    grey = render(score, font, short=True)
                     staves = drawn_check.find_staves(grey)
                     self.assertEqual(len(staves), 2)
                     systems = drawn_check.find_systems(grey, staves)
