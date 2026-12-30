@@ -170,6 +170,12 @@ def _highlight_rests(notes: list[dict], blocks: list[dict], repaired: list, spac
     return [dict(voice=1, onset=Fraction(t), length=Fraction(1), keep_boundary=True) for t in (0, 1)]
 
 
+def _bar_span(lines: list[float], index: int, right: float = float('inf')) -> tuple[float, float]:
+    """Return the measure limits for the rest and dot checks. The first measure has no preceding barline."""
+    left = lines[index - 1] if 0 < index <= len(lines) else 0.0
+    return left, lines[index] if index < len(lines) else right
+
+
 def voice_rests(staff: dict, built: list[list[dict]], plan: list, bars: list[float], blocks: list[dict], space: float,
                 means: dict | None = None, repaired: list | None = None) -> dict:
     """The printed rests of a staff as rests of its voices (see REST_VOICE and REST_QUARTER): {bar number: [{'voice',
@@ -9568,8 +9574,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             for bar_i, bar_cols in enumerate(plans[index]):
                 if not bar_cols:
                     continue
-                bx0 = st_bars[bar_i - 1] if bar_i > 0 and bar_i - 1 < len(st_bars) else 0.0
-                bx1 = st_bars[bar_i] if bar_i < len(st_bars) else float('inf')
+                bx0, bx1 = _bar_span(st_bars, bar_i)
                 if any(bx0 <= rx <= bx1 for rx in st_frac_rests):
                     continue
                 for v_id in (1, 2):
@@ -9769,8 +9774,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             for bar_i, bar_cols in enumerate(plans[index]):
                 if len(bar_cols) < 4:
                     continue
-                bx0 = st_bars[bar_i - 1] if bar_i > 0 and bar_i - 1 < len(st_bars) else 0.0
-                bx1 = st_bars[bar_i] if bar_i < len(st_bars) else float('inf')
+                bx0, bx1 = _bar_span(st_bars, bar_i)
                 if any(bx0 <= rx <= bx1 for rx in st_rest_xs):
                     continue
                 frac_evs = [ev for col in bar_cols for ev in col if ev['length'] % 1 != 0]
@@ -9811,8 +9815,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
                         continue
                     if prelim_beats == Fraction(3) and len(bar_cols) != 1:
                         continue
-                    bx0 = st_bars[bar_i - 1] if bar_i - 1 < len(st_bars) else 0.0
-                    bx1 = st_bars[bar_i] if bar_i < len(st_bars) else float(staff_s['x1'])
+                    bx0, bx1 = _bar_span(st_bars, bar_i, float(staff_s['x1']))
                     if any(bx0 <= rx <= bx1 for rx in st_rest_xs):
                         continue
                     if prelim_beats == Fraction(3):

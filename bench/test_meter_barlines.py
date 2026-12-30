@@ -120,3 +120,19 @@ def test_matching_meters_restore_the_preceding_barlines():
 def test_meter_needs_two_strokes_and_clear_digits_to_restore_a_barline():
     assert _paired_change(second_line=False)[0] == {0: [400], 1: [401]}
     assert _paired_change(confidence=0.5)[0] == {0: [400], 1: [401]}
+
+
+def test_first_measure_can_have_no_printed_barline():
+    from scorereader.reader import _bar_span
+
+    assert _bar_span([], 0, 350) == (0, 350)
+    assert _bar_span([], 0) == (0, float('inf'))
+
+
+def test_do_not_take_the_last_barline_as_the_start_of_the_first_measure():
+    from scorereader.reader import _bar_span
+
+    lines = [120, 240]
+    assert _bar_span(lines, 0, 350) == (0, 120)
+    assert _bar_span(lines, 1, 350) == (120, 240)
+    assert _bar_span(lines, 2, 350) == (240, 350)

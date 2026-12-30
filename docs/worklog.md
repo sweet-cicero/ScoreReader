@@ -5,6 +5,20 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. First measure on a staff without barlines
+
+The book reader stopped on page 16 of an 81-page score.
+The scan had a meter from an earlier page and a system without printed barlines.
+The dot check tried to read the last barline to locate the start of the first measure.
+
+The rest and dot checks now use the same measure limits.
+The first measure starts at the left edge, even when the staff has other measures.
+The new tests cover empty lists and the first, middle and last measures of a staff.
+
+The failure occurred again with the saved scan and the inherited meter.
+After the change, the reader finished all ten staves of the page and found 323 notes.
+The count records the output of the reader. It does not establish the accuracy of each note.
+
 ## December 29, 2026. Dynamic letters in a lyric row
 
 The reader found a lyric row at the same position as an isolated sfz in two music fonts.
