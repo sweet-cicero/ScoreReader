@@ -15,6 +15,7 @@ from fractions import Fraction
 from math import lcm
 from xml.sax.saxutils import escape
 
+from .choir_voices import one_stem
 from .dynamics import HAIRPINS, LEVELS, WORDS, word_text
 from .markings import ACCIDENTALS, ACCIDENTAL_ALTERS, ARTICULATIONS, DIRECTIONS, ORNAMENTS
 
@@ -604,6 +605,17 @@ def _opening_unison(measure: list[dict], space: float) -> bool:
         return False
     following = [n for n in measure[end:] if n['x'] - measure[end]['x'] < COLUMN * space and not n.get('rest')]
     return {n['voice'] for n in following} == {1, 2}
+
+
+def _melody_duration(columns: list[list[dict]]) -> Fraction:
+    """Count the duration of a chord on one stem only once."""
+    total = Fraction(0)
+    for column in columns:
+        if len(column) > 1 and one_stem(column) and len({ev['length'] for ev in column}) == 1:
+            total += column[0]['length']
+        else:
+            total += sum(ev['length'] for ev in column)
+    return total
 
 
 def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: float,
@@ -1373,10 +1385,9 @@ def staff_columns(staff: dict, heads: list[dict], bars: list[float], space: floa
                 v2_pls = [ev['place'] for col in columns for ev in col if not ev.get('rest') and ev['voice'] == 2]
                 v2_lens_bar = [ev['length'] for col in columns for ev in col if not ev.get('rest') and ev['voice'] == 2]
                 seq_evs = [ev for col in columns for ev in col if not ev.get('rest')]
-                bar_sum_mono = sum((ev['length'] for ev in seq_evs), Fraction(0))
                 stepwise_flip = (
                     bool(v1_pls) and bool(v2_pls) and not has_v2_rest
-                    and (bar_beats is None or bar_sum_mono <= bar_beats)
+                    and (bar_beats is None or _melody_duration(columns) <= bar_beats)
                     and all(
                         ev['length'] < Fraction(3)
                         and not ev['head'].get('tie_start') and not ev['head'].get('tie_stop')

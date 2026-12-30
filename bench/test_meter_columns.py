@@ -49,3 +49,40 @@ def test_meter_change_applies_across_empty_bars_and_stops_at_the_next_change():
     plan = staff_columns(STAFF, heads, [400, 800, 1200, 1600], 20, bar_beats=Fraction(6),
                          meter_changes=[(395, FOUR), (1605, (6, 4, None))])
     assert [len(bar) for bar in plan] == [6, 5, 5, 6]
+
+
+def _melody(beats, *, separate=False, tied=False, different_tip=False, shorter=False):
+    def head(x, place, direction):
+        dx = 12 if direction == 'up' else -12
+        stem = dict(x=x + dx, direction=direction, end=20 if dx > 0 else 175)
+        return dict(cx=x, cy=80 - 10 * place, x0=x - 12, x1=x + 12, place=place,
+                    hollow=False, stems=[stem], tails={}, dot=False)
+
+    heads = [head(80, 1, 'down'), head(84 if separate else 80, -3, 'down'),
+             head(170, 0, 'down'), head(260, -2, 'up')]
+    heads[0]['tie_stop'] = tied
+    if different_tip:
+        heads[1]['stems'][0]['end'] += 40
+    if shorter:
+        heads[1]['tails']['down'] = 1
+    plan = staff_columns(STAFF, heads, [320], 20, bar_beats=Fraction(beats))
+    notes, = build_staff(STAFF, heads, [320], 'G', 0, 20, plan)
+    return notes
+
+
+def test_shared_stem_chord_uses_one_beat_before_a_change_of_stem_direction():
+    parts = [[dict(notes=_melody(3), clef='G', key=0, time=(3, 4, None))]]
+    for score in (parts, musicxml_to_parts(io.StringIO(musicxml(parts)))[0]):
+        notes = score[0][0]['notes']
+        assert [n['voice'] for n in notes] == [1, 1, 1, 1]
+        assert [n['onset'] for n in notes] == [0, 0, 1, 2]
+    voices = parse_abc(to_abc(parts))['voices']
+    assert list(voices) == ['P1']
+    bar, = voices['P1']['bars']
+    assert [(ev['onset'], len(ev['notes'])) for ev in bar['pitched_events']] == [(0, 2), (1, 1), (2, 1)]
+
+
+def test_keep_two_voices_for_a_long_bar_separate_stems_or_an_opening_tie():
+    for notes in (_melody(2), _melody(3, separate=True), _melody(3, tied=True),
+                  _melody(3, different_tip=True), _melody(3, shorter=True)):
+        assert {n['voice'] for n in notes} == {1, 2}

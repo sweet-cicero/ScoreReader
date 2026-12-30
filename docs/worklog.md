@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. Chords before a change in stem direction
+
+A shared stem can carry several notes with the same duration.
+The check for a change in stem direction added these durations and rejected a melody that fit the bar.
+The reader now counts the common duration once. The check requires a single stem with the same tip for all the heads.
+
+In a five-page test, the reader and both page exports matched 113 of 115 complete marking references.
+The change restored the voice of a flat and the start of a diminuendo.
+The two remaining differences were sharps after ties across page breaks.
+The tests also cover separate stems, different tips, unequal durations, ties and a bar that exceeds the meter.
+
 ## December 29, 2026. Key changes in scanned books
 
 A key signature from another movement changed the pitches on 42 pages of a scanned book.

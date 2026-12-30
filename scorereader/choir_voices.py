@@ -80,7 +80,8 @@ def _solo(bars: list[list[dict]]) -> None:
         n['voice'] = 1
 
 
-def _one_stem(group: list[dict]) -> bool:
+def one_stem(group: list[dict]) -> bool:
+    """Check that all noteheads share the same stem and tip."""
     if any(n.get('rest') or len(_stems(n)) != 1 for n in group):
         return False
     stems = [_stems(n)[0] for n in group]
@@ -90,7 +91,7 @@ def _one_stem(group: list[dict]) -> bool:
 
 def _steps_over_tie(previous: list[dict], bar: list[dict]) -> None:
     """Keep two upper steps in the same voice when the lower note is tied."""
-    if (len(previous) != 2 or len(bar) != 3 or not _one_stem(bar[:2]) or not _one_stem(bar[2:])
+    if (len(previous) != 2 or len(bar) != 3 or not one_stem(bar[:2]) or not one_stem(bar[2:])
             or any(n.get('rest') or n.get('place') is None for n in previous + bar)
             or any(n['onset'] != 0 or n['length'] != 4 for n in previous)
             or any(n['length'] != 2 or n['voice'] != 2 for n in bar)
@@ -114,7 +115,7 @@ def _tied_pair(previous: list[dict], bar: list[dict]) -> None:
                    or not (n.get('head') or {}).get('tie_start') for n in previous)):
         return
     chord = [n for n in bar if not n['onset']]
-    if (len(chord) != 2 or not _one_stem(chord) or len({n['voice'] for n in chord}) != 1
+    if (len(chord) != 2 or not one_stem(chord) or len({n['voice'] for n in chord}) != 1
             or len({n['length'] for n in chord}) != 1 or any(n.get('tie_start') or not n['head'].get('tie_stop')
                                                             for n in chord)):
         return
@@ -132,7 +133,7 @@ def _tied_pair(previous: list[dict], bar: list[dict]) -> None:
 
 def _pickup_chord(first: list[dict], following: list[dict]) -> None:
     """Keep a single pickup chord in the same voice as the next two chords."""
-    if (len(first) < 2 or not _one_stem(first) or any(n['voice'] != 2 or n['onset'] or n['length'] != 2
+    if (len(first) < 2 or not one_stem(first) or any(n['voice'] != 2 or n['onset'] or n['length'] != 2
                                                     or _tied(n) for n in first)):
         return
     if (len(following) != 2 * len(first) or any(n['voice'] != 1 or n['length'] != 2 or _tied(n)
@@ -140,7 +141,7 @@ def _pickup_chord(first: list[dict], following: list[dict]) -> None:
         return
     for onset in (0, 2):
         chord = [n for n in following if n['onset'] == onset]
-        if (len(chord) != len(first) or not _one_stem(chord)
+        if (len(chord) != len(first) or not one_stem(chord)
                 or _stems(chord[0])[0]['direction'] != _stems(first[0])[0]['direction']):
             return
     for note in first:
@@ -188,7 +189,7 @@ def _beamed_entry(bar: list[dict]) -> None:
             or any(n['length'] != 2 or _stems(n)[0]['direction'] != 'down' for n in lower)):
         return
     chords = [list(g) for _, g in groupby(lower, key=lambda n: n['onset'])]
-    if len(chords) != 2 or any(len(c) < 2 or not _one_stem(c) for c in chords):
+    if len(chords) != 2 or any(len(c) < 2 or not one_stem(c) for c in chords):
         return
     first, second = chords[0][0], chords[1][0]
     if (first['onset'] != 0 or melody[0]['onset'] != 2 or second['onset'] <= 2
@@ -278,7 +279,7 @@ def _chord_voice(previous: list[dict], bar: list[dict]) -> None:
         return
     first, last = groups[0], groups[-1]
     # A shared stem has one rhythm. Separate rests or overlapping stems can indicate two voices.
-    if not all(_one_stem(group) for group in groups[1:]):
+    if not all(one_stem(group) for group in groups[1:]):
         return
     if any(_tied(n) or n.get('slur_start') or n.get('slur_stop') for group in groups[1:] for n in group):
         return
@@ -288,13 +289,13 @@ def _chord_voice(previous: list[dict], bar: list[dict]) -> None:
         # Keep the opening tie. Check which voice continues after the chord.
         if len(first) < 2 or any(n.get('rest') or len(_stems(n)) != 1 for n in first):
             return
-        if not _one_stem(first) and not all(n.get('tie_stop') or n.get('slur_stop') for n in first):
+        if not one_stem(first) and not all(n.get('tie_stop') or n.get('slur_stop') for n in first):
             return
         if any(n['voice'] != 2 for n in last):
             return
         if len(last) == 1 and _stems(last[0])[0]['direction'] != 'up':
             # A single step after a tied chord can continue the upper line on a down stem.
-            if (len(groups) != 2 or len(first) != 2 or not _one_stem(first)
+            if (len(groups) != 2 or len(first) != 2 or not one_stem(first)
                     or not all(n.get('tie_stop') for n in first) or any(n.get('place') is None for n in bar)):
                 return
             high, low = sorted(first, key=lambda n: n['place'], reverse=True)
@@ -311,7 +312,7 @@ def _chord_voice(previous: list[dict], bar: list[dict]) -> None:
         move = bar
     else:
         # The opening downstem chord leads into upstem chords without a second rhythm.
-        if (len(first) < 2 or not _one_stem(first) or len(last) < 2 or _stems(last[0])[0]['direction'] != 'up'
+        if (len(first) < 2 or not one_stem(first) or len(last) < 2 or _stems(last[0])[0]['direction'] != 'up'
                 or any(n['voice'] != 2 or _tied(n) or n.get('slur_stop') for n in first)
                 or any(n['voice'] != 1 for group in groups[1:] for n in group)):
             return
@@ -342,7 +343,7 @@ def ison_melody(bar: list[dict]) -> None:
 def _melody_to_chord(bar: list[dict]) -> None:
     """Keep a single rhythm together when the stems change before a shared chord."""
     groups = [list(g) for _, g in groupby(bar, key=lambda n: n['onset'])]
-    if len(groups) < 3 or len(groups[-1]) < 2 or not _one_stem(groups[-1]):
+    if len(groups) < 3 or len(groups[-1]) < 2 or not one_stem(groups[-1]):
         return
     if any(n['voice'] != 1 for n in groups[-1]) or any(len(g) != 1 for g in groups[:-1]):
         return
