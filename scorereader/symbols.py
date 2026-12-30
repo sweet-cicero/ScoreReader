@@ -780,15 +780,41 @@ def _hole_centres(layers: dict, inside: np.ndarray, x: int, y: int) -> list[tupl
     return [(hole['cx'], hole['cy']) for hole in kept]
 
 
-def head_size(marks: list[dict], space: float) -> tuple[float, float]:
-    """The width and the height of a note head on this page, in px: the middle of the marks that have the size of
-    one head. A copyist draws every head alike, and a printer does too, so the page shows its own head."""
+def _without_sharp_bars(layers: dict, samples: list[dict]) -> list[dict]:
+    """Remove samples centered between the two upright strokes of a confirmed key sharp."""
+    from .starts import read_start
+
+    signs = []
+    for i in range(len(layers['staves'])):
+        row = read_start(layers, i)
+        if row['key'] <= 0 or not row['clef'] or row['key_clef'] != row['clef'] or row['gaps']:
+            continue
+        chain, _ = row['chains'][row['clef'], 'sharp']
+        signs.extend(s for s in chain if 'top' in s and 'bottom' in s)
+    return [m for m in samples if not any(s['x0'] <= m['cx'] <= s['x1'] and s['top'] <= m['cy'] <= s['bottom']
+                                          for s in signs)]
+
+
+def head_size(marks: list[dict], space: float, *, layers: dict | None = None) -> tuple[float, float]:
+    """Estimate the width and height of one notehead from the printed marks on the page."""
     alone = [mark for mark in marks if 0.8 * space <= mark['x1'] - mark['x0'] + 1 <= 2.2 * space
              and 0.6 * space <= mark['y1'] - mark['y0'] + 1 <= 1.45 * space]
-    if len(alone) < 8:
+    minimum = 8
+    if len(alone) < minimum:
         return 1.3 * space, 1.0 * space
-    return (float(np.median([mark['x1'] - mark['x0'] + 1 for mark in alone])),
-            float(np.median([mark['y1'] - mark['y0'] + 1 for mark in alone])))
+
+    def dimensions(samples):
+        return (float(np.median([m['x1'] - m['x0'] + 1 for m in samples])),
+                float(np.median([m['y1'] - m['y0'] + 1 for m in samples])))
+
+    wide, high = dimensions(alone)
+    # On a short score the crossbars of the sharps can outnumber the notes.
+    # Check only a flat estimate. Require enough independent samples after the correction.
+    if layers is not None and wide >= 2 * high and len(alone) > 2 * minimum:
+        remaining = _without_sharp_bars(layers, alone)
+        if minimum <= len(remaining) < len(alone) / 2:
+            return dimensions(remaining)
+    return wide, high
 
 
 def _stem_between(layers: dict, x: int, y: int, wide: int, high: int) -> bool:
@@ -1248,7 +1274,7 @@ def thick_marks(layers: dict) -> list[dict]:
         # marks in and near the staves show the size of the page's heads.
         own = [mark for mark in own if any(staff['rows'][0] - HEAD_NEAR * space <= mark['cy'] <= staff['rows'][4] + HEAD_NEAR * space
                                            and staff['x0'] <= mark['cx'] <= staff['x1'] for staff in layers['staves'])]
-    wide, high = head_size(own, space)
+    wide, high = head_size(own, space, layers=layers)
     layers['head'] = (wide, high)
     later = {}   # the pieces of a blob without its cells under a head (CELL_UNDER), read where the blob is not cut
     if CELL_OUT:

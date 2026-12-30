@@ -5,6 +5,27 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. Notehead size on short scores
+
+A short exercise with seven sharps had more thick crossbars than notes.
+The median size was 31 by 15 pixels. Each printed notehead measured 27 by 26 pixels.
+The reader split each notehead into two notes.
+
+The reader now checks a wide, flat estimate against the detected key signatures.
+It changes the estimate only if the crossbars form a majority and at least eight other samples remain.
+The test covers both clefs, five fonts and all 15 ordinary key counts.
+
+| Generated examples on 75 pages | Before | After |
+|---|---:|---:|
+| Expected notes present | 600 of 600 | 600 of 600 |
+| Extra notes | 8 | 0 |
+| Key signatures | 150 of 150 | 150 of 150 |
+| Dynamics | 75 of 75 | 75 of 75 |
+
+Both exports matched the generated scores after the correction.
+Run `python -m bench.engraved_markings EngravedMarkingsTest.test_key_signatures` to repeat this test with Verovio.
+These exercises supplement the separate collection checks.
+
 ## December 29, 2026. Wide key signatures
 
 The initial search stopped after five sharps in two generated Petaluma examples.

@@ -70,7 +70,7 @@ def _score(group: str, marks: dict[int, str]) -> str:
             f'</attributes>{"".join(notes)}</measure></part></score-partwise>')
 
 
-def _response(beats, level, onset):
+def _response(beats, level, onset, *, fifths: int | None = None):
     """Write a short exercise with the same rhythm on two staves."""
     score = ElementTree.fromstring(_score('levels', {onset: level}))
     score.find('part-list/score-part/part-name').text = ''
@@ -84,6 +84,13 @@ def _response(beats, level, onset):
     upper.find('attributes/time/beats').text = str(beats)
     for note in upper.findall('note')[beats:]:
         upper.remove(note)
+    if fifths is not None:
+        key = ElementTree.fromstring(f'<key><fifths>{fifths}</fifths></key>')
+        upper.find('attributes').insert(1, key)
+        # Each exercise repeats C. The second sharp raises C. The sixth flat lowers it.
+        alter = 1 if fifths >= 2 else -1 if fifths <= -6 else 0
+        for note in upper.findall('note'):
+            note.find('pitch/alter').text = str(alter)
     upper.append(ElementTree.fromstring('<barline location="right"><bar-style>light-heavy</bar-style></barline>'))
     lower = ElementTree.fromstring(ElementTree.tostring(upper))
     lower.remove(lower.find('direction'))
@@ -187,6 +194,36 @@ class EngravedMarkingsTest(unittest.TestCase):
                     assert_marking_roundtrip(source, page['parts'])
                     xml = musicxml_to_parts(io.StringIO(page['musicxml']))[0]
                     assert_marking_roundtrip(source, xml)
+                    abc = to_abc(page['parts'], names=page['names'])
+                    parsed = parse_abc(abc, strict_meter=True, strict_note_durs=True)
+                    assert_roundtrip(source, parsed)
+                    assert_abc_markings(source, parsed)
+
+    def test_key_signatures(self):
+        from tools.verovio_synth import SMUFL_FONTS
+
+        fields = ('step', 'octave', 'alter', 'voice', 'onset', 'length')
+
+        def notes(parts):
+            return [[tuple(note[k] for k in fields) for bar in part for note in bar['notes']]
+                    for part in parts]
+
+        for fifths in range(-7, 8):
+            score = _response(4, 'mf', 1, fifths=fifths)
+            source = musicxml_to_parts(io.StringIO(score))[0]
+            for font in SMUFL_FONTS:
+                with self.subTest(font=font, fifths=fifths):
+                    grey = render(score, font, short=True)
+                    staves = drawn_check.find_staves(grey)
+                    systems = drawn_check.find_systems(grey, staves)
+                    page = drawn_check.read_page(*drawn_check.clean_page(grey, staves, systems))
+                    self.assertEqual(page['staff_keys'], [fifths, fifths])
+                    self.assertEqual(len(page['notes']), 8)
+                    xml = musicxml_to_parts(io.StringIO(page['musicxml']))[0]
+                    for parts in (page['parts'], xml):
+                        self.assertEqual([p[0]['key'] for p in parts], [fifths, fifths])
+                        self.assertEqual(notes(parts), notes(source))
+                        assert_marking_roundtrip(source, parts)
                     abc = to_abc(page['parts'], names=page['names'])
                     parsed = parse_abc(abc, strict_meter=True, strict_note_durs=True)
                     assert_roundtrip(source, parsed)
