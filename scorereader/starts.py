@@ -1596,6 +1596,22 @@ def _paired_sharps(layers: dict, starts: list[dict], clefs: list[str]) -> dict[i
     return result
 
 
+def _confirm_signature(layers, rows, keys, key, book):
+    """Check a printed signature only if the book overrules the page vote."""
+    if book is None or key != book or not KEY_SYSTEM or len(rows) < 2:
+        return keys
+    printed = vote_key(rows)
+    if not printed or printed == key or headnet.weights() is None:
+        return keys
+    from . import signature_net
+
+    params = signature_net.weights()
+    if params is None:
+        return keys
+    readings = signature_net.predict(layers, params)
+    return signature_net.confirm(layers['staves'], rows, keys, readings, KEY_SYSTEM)
+
+
 def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[str] | None = None,
                 key_hymn: int | None = None) -> dict:
     """The clefs and the key of a page: {'key', 'clefs' (one for each staff: 'G' or 'F'), 'ends' (for each staff, the
@@ -1941,4 +1957,9 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
         for i, start in enumerate(starts):
             keys[i], clefs[i] = start['key'], start['clef']
             ends[i] = max(start['end'], (start.get('time') or {}).get('x1', 0))
+    # The model can confirm a key. It does not locate the first note.
+    confirmed = _confirm_signature(layers, starts, keys, key, key_hymn)
+    if confirmed != keys and len(set(confirmed)) == 1:
+        key = confirmed[0]
+    keys = confirmed
     return {'key': key, 'clefs': clefs, 'ends': ends, 'starts': starts, 'keys': keys, 'divided': divided}

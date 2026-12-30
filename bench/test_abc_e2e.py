@@ -1270,7 +1270,7 @@ def run_tier1(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
         # The original 2 MiB budget covered these four classifiers.
         original = {'stemnet', 'symnet', 'accnet', 'timenet'}
         models = {'handdet', 'notenet', 'notenet_v13', 'notenet_xl', 'tienet', 'tienet_v4',
-                  'symnet_hand', 'lyricnet', 'byznet'}
+                  'symnet_hand', 'lyricnet', 'byznet', 'signature_net'}
         templates = {
             'dynamic_templates': {'p', 'mf', 'ff', 'sfz', 'cresc.', 'dim.'},
             'ornament_templates': {'trill-mark', 'mordent', 'turn', 'coda', 'segno'},

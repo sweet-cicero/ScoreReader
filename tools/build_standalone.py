@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = (
     'accnet.npz', 'byznet.npz', 'dynamic_templates.npz', 'handdet.npz', 'lexicon.txt.gz',
     'lyricnet.npz', 'notenet.npz', 'notenet_v13.npz', 'notenet_xl.npz', 'ornament_templates.npz',
-    'stemnet.npz', 'symnet.npz', 'symnet_hand.npz', 'tienet.npz', 'tienet_v4.npz', 'timenet.npz',
+    'signature_net.npz', 'stemnet.npz', 'symnet.npz', 'symnet_hand.npz', 'tienet.npz', 'tienet_v4.npz', 'timenet.npz',
 )
 
 

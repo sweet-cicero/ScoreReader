@@ -5,6 +5,30 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. A local model for disputed key signatures
+
+The [key signature model](signature-model.md) checks a nonzero page vote when the common key of a book overrides it.
+A change requires agreement across staves and a matching sign sequence. The model uses 96,412 bytes of parameters.
+The CPU training tool used 36,000 generated staff starts. Two training runs gave identical samples, weights and scores.
+
+| Generated test | Correct counts | Total |
+|---|---:|---:|
+| Selection with five fonts | 1,458 | 1,500 |
+| Separate Leipzig examples | 1,450 | 1,500 |
+| Separate Petaluma examples | 1,432 | 1,500 |
+
+All five fonts occur in training. The model alone matched 2,046 of 2,048 sampled digital signatures and 273 of 310 clear signatures on selected scans.
+The digital reader continues to use the original PDF signs.
+
+The combined method matched 310 of 310 clear signatures on the 45 selected pages. The previous result was 302.
+The 24 uncertain signatures remain separate. These examples measure development results.
+A replay of 421 cases found 13 eligible collection pages and two eligible development pages for a model check.
+Three collection pages changed. Neither development page changed.
+
+With the previous page vote, the three pages kept 341 notes. The new signatures corrected 15 pitches.
+The reader and both exports matched all seven timed markings on those pages.
+The checks measure the page result with the key context. They do not establish complete accuracy on unseen books.
+
 ## December 29, 2026. Repeated key signatures in scanned books
 
 A common key in a book can replace a faint signature in a different movement.
