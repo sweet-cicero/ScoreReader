@@ -5,6 +5,20 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. Wide key signatures
+
+The initial search stopped after five sharps in two generated Petaluma examples.
+The reader now checks the next position when a sequence reaches the search boundary.
+The longer sequence must preserve the original signs and finish before a confirmed meter.
+
+The test combined five fonts with all 15 ordinary key counts and two clefs.
+The first result was 146 of 150 correct signatures.
+The new reader and both exports matched all 150 signatures and all 75 dynamics.
+The note check found all 600 expected notes and eight extra notes on one page. Check the estimate of notehead size there.
+
+With a conflicting book key, the reader also kept all 140 signatures with printed signs.
+The ten staves without signs inherited that key. They do not establish a change to a key without sharps or flats.
+
 ## December 29, 2026. A local model for disputed key signatures
 
 The [key signature model](signature-model.md) checks a nonzero page vote when the common key of a book overrides it.

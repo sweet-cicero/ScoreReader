@@ -33,6 +33,7 @@ PAIR_FLAT = (0.4, 0.45, 0.75, 1.4)   # two strokes are a flat with a high bowl, 
 #                              this share of its height, and the left one is this high (None: every pair is a sharp)
 FIT = 1.3                    # a sign may stand this many pitch places from its place in the order
 FLAT_DRIFT = (-0.5, 0.3)     # the left edge of a flat's stroke moves at most this far to the left and to the right, in staff spaces
+START_WIDTH = 13.0  # Staff spaces from the clef to the end of the initial search.
 STEP = (0.45, 1.85)          # the next sign of a key signature begins this far right of the last, in staff spaces
 PRIOR = 1.5                  # the weight of the custom of choir music among the witnesses for a clef (a clef's shape is 1)
 FIRST = (1.6, 6.5)           # the first sign begins this far right of the clef's left edge, in staff spaces
@@ -947,7 +948,23 @@ def read_start(layers: dict, index: int) -> dict:
                 and other['miss'] <= 0.35 and other['end'] <= meter['x0']
                 and all(abs(meter[edge] - shape[edge]) < 0.2 * space for edge in ('x0', 'x1'))):
             return other
-    return _read_start(layers, index, shape)
+    row = _read_start(layers, index, shape)
+    # If the next sign could cross the search boundary, look for the rest of this sequence before a meter.
+    key = row['key']
+    if (not TIME or row['time'] or not 2 <= abs(key) < 7 or row['gaps']
+            or not shape['clef'] or row['key_clef'] != shape['clef']
+            or row['end'] + STEP[1] * space < shape['x0'] + START_WIDTH * space):
+        return row
+
+    # Allow seven signs at the widest spacing, the last sign itself, and room for the meter.
+    wider = _read_start(layers, index, shape, FIRST[1] + 7 * STEP[1] + TIME[1])
+    if (not wider['time'] or wider['end'] > wider['time']['x0'] or wider['gaps']
+            or wider['key_clef'] != row['key_clef'] or key * wider['key'] <= 0 or abs(wider['key']) <= abs(key)):
+        return row
+    chain_id = (row['key_clef'], 'sharp' if key > 0 else 'flat')
+    if wider['chains'][chain_id][0][:abs(key)] != row['chains'][chain_id][0]:
+        return row
+    return wider
 
 
 def _joined_key_sharp(layers: dict, staff: dict, sign: dict, time: dict) -> bool:
@@ -976,11 +993,11 @@ def _joined_key_sharp(layers: dict, staff: dict, sign: dict, time: dict) -> bool
             and 0.25 * space <= bars[1].mean() <= 0.8 * space)
 
 
-def _read_start(layers: dict, index: int, shape: dict) -> dict:
+def _read_start(layers: dict, index: int, shape: dict, width: float = START_WIDTH) -> dict:
     staff = layers['staves'][index]
     space = staff['space']
     start = shape['x0'] if shape['clef'] else float(staff['x0'])
-    strokes = start_strokes(layers, staff, int(start + 0.8 * space), int(start + 13 * space))
+    strokes = start_strokes(layers, staff, int(start + 0.8 * space), int(start + width * space))
     signs = sign_candidates(layers, staff, strokes)
     # A sign stands after the clef. A clef wider than a clef can be has a sign that touches it: then the sign may
     # begin where a narrow clef ends.
@@ -988,7 +1005,7 @@ def _read_start(layers: dict, index: int, shape: dict) -> dict:
     time = None
     if TIME:
         # The strokes of the numbers of a time signature are no sharps and no flats.
-        time = start_sign(layers, staff, shape['x1'] - TIME[0] * space, start + 13 * space)
+        time = start_sign(layers, staff, shape['x1'] - TIME[0] * space, start + width * space)
         if time:
             # And a flat after the sign of common time is the flat of the first note, not a key signature.
             last = float('inf') if time.get('common') else time['x1'] + 0.2 * space
@@ -1066,7 +1083,7 @@ def _read_start(layers: dict, index: int, shape: dict) -> dict:
     out = dict(shape, key=0, key_clef=None, miss=0.0, end=shape['x1'], chains=chains, signs=signs, time=time, weak=False, gaps=0,
                eight=octave_mark(layers, staff, shape), staff_width=float(staff['x1'] - staff['x0']))
     if KEY_WORN and shape['clef']:
-        out['worn'] = worn_key(layers, staff, shape['x1'] + 1, min(start + 13 * space, time['x0'] - 1 if time else float('inf')))
+        out['worn'] = worn_key(layers, staff, shape['x1'] + 1, min(start + width * space, time['x0'] - 1 if time else float('inf')))
     if not chains:
         return out
     # The best chain: the most signs; then the clef of the shape; then the nearest to its places.
