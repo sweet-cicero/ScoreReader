@@ -5,6 +5,24 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. Tied piano notes at a page break
+
+A piano part can continue the upper voice after a page break even when both stems point down.
+The reader now carries the pitch and voice of each confirmed tie to the next page.
+The check requires an exact pitch match and one clear step to the next note.
+If the assignment is uncertain, the reader keeps the original voices.
+
+The five-page test matched all 115 complete marking references.
+The package read 122 music pages of the 124-page scanned book.
+All 2,361 timed markings matched in the reader and both page exports.
+These include 919 accidentals. Another 26 labels lack complete timing or target data.
+The joined MusicXML and ABC files preserved both ends of all three tested ties.
+
+The chord and tie changes corrected ten note voices on four pages.
+The reader also moved the start of one diminuendo. The pitches and note durations did not change.
+The joined book passed the comparison between formats with the meter check relaxed.
+Keep these book results separate from the collection test.
+
 ## December 29, 2026. Chords before a change in stem direction
 
 A shared stem can carry several notes with the same duration.

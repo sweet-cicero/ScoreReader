@@ -447,7 +447,32 @@ def _divisi(bar):
     bar.sort(key=lambda n: (n['onset'], n['voice']))
 
 
-def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[tuple[int, int]]) -> None:
+def _page_line(bar: list[dict], index: int, incoming: list) -> None:
+    """Keep the tied voices when one line moves by step after a page break."""
+    if len(bar) < 2 or any(n.get('place') is None or n.get('slur_start') or n.get('slur_stop') for n in bar):
+        return
+    first, last = bar[:-1], bar[-1]
+    if not one_stem(first) or not one_stem([last]) or _tied(last):
+        return
+    if any(n['onset'] or n['length'] != last['onset'] or not n.get('tie_stop') or n.get('tie_start') for n in first):
+        return
+    voices = []
+    for note in first:
+        matches = [t for t in incoming if len(t) == 5 and t[0] == index and t[1] == note['place']
+                   and t[3] in (1, 2) and t[4] == note.get('midi')]
+        if len(matches) != 1:
+            return
+        voices.append(matches[0][3])
+    steps = [abs(n['place'] - last['place']) for n in first]
+    if min(steps) != 1 or steps.count(1) != 1:
+        return
+    for n, voice in zip(first, voices, strict=True):
+        n['voice'] = voice
+    last['voice'] = voices[steps.index(1)]
+
+
+def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[tuple[int, int]],
+              incoming: list | None = None) -> None:
     """Separate choral parts and keep solo melodies in voice 1."""
     if width == 1:
         for bar in bars:
@@ -469,6 +494,8 @@ def normalize(bars: list[list[dict]], index: int, width: int, piano_pairs: list[
                 _beamed_entry(bar)
                 _entry_during_half(bar)
                 _piano_line(bar, i == len(bars) - 1)
+            if incoming and bars:
+                _page_line(bars[0], index, incoming)
             if len(bars) >= 2:
                 _pickup_chord(bars[0], bars[1])
             for prev, bar in pairwise(bars):

@@ -950,6 +950,26 @@ def _over_break(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict)
     return found
 
 
+def outgoing(heads: list[dict], part_numbers: list[int], parts: list[list[dict]]) -> list[list[int]]:
+    """Include the voice and pitch when a single note confirms the tie in the last bar."""
+    result = []
+    for head in heads:
+        if not head.get('tie_out'):
+            continue
+        part = part_numbers[head['staff']]
+        place = int(round(head['place']))
+        item = [part, place]
+        if 'resolved_alter' in head:
+            item.append(int(head['resolved_alter']))
+            last = parts[part][-1]['notes'] if parts[part] else ()
+            matches = [n for n in last if n.get('tie_start') and n.get('place') == place
+                       and n.get('x') == head['cx'] and n.get('voice') in (1, 2) and 'midi' in n]
+            if len(matches) == 1:
+                item.extend([int(matches[0]['voice']), int(matches[0]['midi'])])
+        result.append(item)
+    return result
+
+
 def _over_page(layers: dict, heads: list[dict], thin: np.ndarray, voices: dict, before: list | None) -> None:
     """The ties over the end of a page (see TIE_PAGE). The last head of its voice on a staff of the last system that
     one long bow leaves toward the end of the staff gets 'tie_start' and 'tie_out'. `before` holds the heads that

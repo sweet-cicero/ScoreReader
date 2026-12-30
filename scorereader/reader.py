@@ -44,7 +44,7 @@ from . import symbols as _symbols_mod
 from .symbols import _f_cross, line_gap_stems, arc_pairs, bar_stems, arc_wholes, open_wholes, bar_lines, bar_marks, faint_bars, big_holes, broken_stems, count_tails, dots, hole_heads, loops_have_flags, lost_stems, gone_stems, chord_stems, pitch_place, read_symbols, \
     ring_heads, slit_page, thin_heads, without_bar_pieces, without_end_marks, without_flag_curls, without_flag_loops, without_flag_strokes, without_flag_trails, without_flat_cells, without_clip_cells, without_grey_marks, without_f_marks, without_line_marks, without_p_bowls, without_row_letters, without_beam_pieces, without_bow_middles, without_stem_end_marks, without_top_loops, without_far_marks, without_stem_meets, without_dot_columns, without_stem_spans, without_joints, without_upright_holes, chord_wholes, dotless_wholes, grace_notes
 from . import ties as _ties_mod
-from .ties import read_ties
+from .ties import outgoing, read_ties
 from .triplets import mark_triplets
 from .words import cut_stems, word_bands, word_rows
 
@@ -849,9 +849,9 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     checks.
     `key_before` is the key of the page before in the same hymn: a page that shows no key signature has that key.
     `clefs_before` are the clefs of the staves of a system on that page, and `key_hymn` is the key that the staves
-    of all pages of the hymn voted for together (see scorereader.starts). `ties_before` is the 'ties_out' of the page
-    before: the notes that a tie leaves over the end of that page, as (the number of the staff in its system, the
-    place). A tie comes to the first notes of this page only there (see scorereader.ties.TIE_PAGE).
+    of the movement voted for together (see scorereader.starts).
+    Each entry in `ties_before` comes from `ties_out` on the previous page.
+    It gives the part number and staff position. It can also give the alteration, voice and MIDI pitch.
 
     'key' is the key of the page, and 'staff_keys' the key of each staff (a page with two pieces has two keys).
     'ties_out' are the notes of the last system that a tie leaves over the end of the page (for the next page).
@@ -10598,7 +10598,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if index in piano_upper:
                 piano.normalize_chord_voice(built)
             from . import choir_voices
-            choir_voices.normalize(built, index, width, piano_pairs)
+            incoming = ties_before if staff['system'] == 0 and part_index == index else None
+            choir_voices.normalize(built, index, width, piano_pairs, incoming)
             if width == 1 and built and not diamond_cues:
                 for number, (bar, cues) in enumerate(zip(built, marks)):
                     if cues and number not in _v2_for_drone:
@@ -10906,11 +10907,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': out_key, 'clefs': clefs, 'layers': layers,
             'meter': effective_meter, 'opening_meter': opening_meter,
             'system_clefs': [system_clefs[number] for number in sorted(system_clefs)],
-            'ties_out': [
-                ([part_numbers[head['staff']], int(round(head['place'])), int(head['resolved_alter'])]
-                 if 'resolved_alter' in head else [part_numbers[head['staff']], int(round(head['place']))])
-                for head in heads if head.get('tie_out')
-            ],
+            'ties_out': outgoing(heads, part_numbers, parts),
             'heads': heads, 'note_signs': found, 'starts': begin['starts'], 'ends': ends, 'bars': bars, 'signs': symbols['signs'],
             'keys': [start['key'] for start in begin['starts']], 'staff_keys': keys, 'ties': ties, 'slurs': slurs, 'repeats': page_repeats, 'words': words, 'triplets': triplets,
             'dynamics': timed_marks, 'markings': printed_marks, 'rests': all_rests, 'fermatas': holds, 'times': [([start['time']] if start.get('time') else []) + times.get(index, [])
