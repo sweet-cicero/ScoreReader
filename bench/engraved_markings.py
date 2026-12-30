@@ -152,6 +152,21 @@ class EngravedMarkingsTest(unittest.TestCase):
         self.assertEqual(_xml_signs(xml), signs)
         self.assertEqual(_abc_signs(parsed), {(p, b, None, t): v for (p, b, _, t), v in signs.items()})
 
+    def test_sforzando_without_lyrics(self):
+        from tools.verovio_synth import SMUFL_FONTS
+
+        score = _response(4, 'sfz', 0)
+        source = musicxml_to_parts(io.StringIO(score))[0]
+        for font in SMUFL_FONTS:
+            with self.subTest(font=font):
+                grey = render(score, font, short=True)
+                staves = drawn_check.find_staves(grey)
+                systems = drawn_check.find_systems(grey, staves)
+                page = drawn_check.read_page(*drawn_check.clean_page(grey, staves, systems))
+                self.assertEqual(len(page['notes']), 8)
+                self.assertEqual(page['words'], [])
+                assert_marking_roundtrip(source, page['parts'])
+
     def test_short_responses(self):
         from tools.verovio_synth import SMUFL_FONTS
 

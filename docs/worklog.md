@@ -5,6 +5,20 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. Dynamic letters in a lyric row
+
+The reader found a lyric row at the same position as an isolated sfz in two music fonts.
+In one case, both exports included an extra syllable.
+The reader now checks sparse rows after it assigns a dynamic to an event.
+It removes a row only if a single confirmed dynamic covers all possible letters in the gap.
+The tests also preserve adjacent words and rows near unassigned symbols.
+
+All five fonts passed the new check.
+The Linux package passed all 440 short exercises at two spacings.
+All 400 dynamics matched the source notes and positions. The 40 controls had no extra dynamics.
+The tests checked 2,600 notes and 880 pairs of MusicXML and ABC files.
+These generated exercises can overlap the separate 145-page package test. Keep the results separate.
+
 ## December 29, 2026. Tied piano notes at a page break
 
 A piano part can continue the upper voice after a page break even when both stems point down.

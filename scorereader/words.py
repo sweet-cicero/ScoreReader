@@ -130,7 +130,20 @@ def word_rows(layers: dict) -> list[dict]:
     return word_bands(layers, True)
 
 
-def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
+def lyric_rows(layers: dict, marks: list[dict], timed: list[dict]) -> list[dict]:
+    """Check sparse rows again if a recognized dynamic can account for all the letters."""
+    bands = layers['words']
+    if not any(band.get('few') for band in bands):
+        return bands
+    assigned = {(m['mark'], m['x'], m['y']) for m in timed}
+    boxes = [m['level_box'] for m in marks if 'level_box' in m and (m['mark'], m['x'], m['y']) in assigned]
+    if not any(b.get('few') and top <= b['top'] and b['bottom'] < bottom
+               for _, top, _, bottom in boxes for b in bands):
+        return bands
+    return word_bands(layers, True, level_boxes=boxes)
+
+
+def word_bands(layers: dict, staggered: bool = False, *, level_boxes=()) -> list[dict]:
     """The bands of the words of a page, from their letters: {'top', 'bottom' (rows), 'x0', 'x1' (columns)} each.
 
     A letter is a small piece of ink that touches nothing else, and the letters of a row of words stand side by
@@ -297,6 +310,10 @@ def word_bands(layers: dict, staggered: bool = False) -> list[dict]:
                 if y >= top and y + h <= bottom and x + w > left and x < right
                 and 0.28 * space <= h <= 2.8 * space and w <= 18.0 * space and w <= 10.0 * h
             ]
+            # A printed dynamic can look like a connected word. Keep any other ink that can form a letter.
+            if relaxed and any(all(x0 <= x and x + w <= x1 and y0 <= y and y + h <= y1
+                                   for x, y, w, h in relaxed) for x0, y0, x1, y1 in level_boxes):
+                relaxed = []
             if upper is not lower or len(relaxed) >= 4:
                 rcover = np.zeros(bottom - top, dtype=int)
                 for _, y, w, h in relaxed:

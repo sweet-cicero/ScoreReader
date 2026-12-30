@@ -46,7 +46,7 @@ from .symbols import _f_cross, line_gap_stems, arc_pairs, bar_stems, arc_wholes,
 from . import ties as _ties_mod
 from .ties import outgoing, read_ties
 from .triplets import mark_triplets
-from .words import cut_stems, word_bands, word_rows
+from .words import cut_stems, lyric_rows, word_bands, word_rows
 
 SIGNS = 'strokes'
 TIMES = True         # the numbers of a time signature in the middle of a staff are no notes (scorereader.meter)
@@ -10902,6 +10902,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     markings.separate_shared_holds(staff_bars, printed_marks)
     cautionary.editorial(layers, note_pairs)
     markings.update_notes(note_pairs)
+    words = layers['words'] = lyric_rows(layers, dynamic_marks, timed_marks)
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': out_key, 'clefs': clefs, 'layers': layers,
