@@ -51,3 +51,40 @@ def test_multiple_transitions_keep_page_numbers_after_a_gap():
     whole, votes = starts.hymn_page_keys(pages)
     assert whole
     assert [i for i, k in enumerate(votes) if k == 0] == [3, 4, 7, 8]
+
+
+def _book_vote(page, book):
+    pages = _pages([book] * 4) + [page]
+    whole, votes = starts.hymn_page_keys(pages)
+    assert whole == book
+    return votes[-1]
+
+
+@pytest.mark.parametrize('book, local', [(-1, 1), (2, -1), (0, 1), (0, -1), (2, 1), (-3, -2)])
+def test_repeated_faint_signatures_can_change_the_key_of_a_book_page(book, local):
+    page = [dict(row, weak=True) for row in _page(local)]
+    page[-1] = _page(0)[0]
+    assert starts.vote_key(page) == local
+    assert _book_vote(page, book) == local
+
+
+def test_a_different_key_needs_a_clef_that_agrees_with_the_signs():
+    page = [dict(row, weak=True) for row in _page(1)]
+    page[-1] = _page(-1)[0]
+    assert _book_vote(page, -1) == -1
+    page[-1]['key_clef'] = 'F'
+    assert _book_vote(page, -1) == 1
+
+
+def test_preserve_a_second_sharp_if_the_first_is_the_only_clear_sign():
+    page = [dict(row, weak=True) for row in _page(1)]
+    for row in page[1:]:
+        row['miss'] = 0.8
+    assert _book_vote(page, 2) == 2
+    page = _page(1)[:2] + _page(0)[:2]
+    assert _book_vote(page, 2) == 2
+
+
+def test_one_row_alone_cannot_change_the_book_vote():
+    page = [dict(_page(-1)[0], weak=True)]
+    assert _book_vote(page, 1) == 1

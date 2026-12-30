@@ -1229,18 +1229,41 @@ def hymn_key(pages: list[list[dict]]) -> int | None:
     return vote_key(rows) if len(pages) >= 2 and rows else None
 
 
-def hymn_page_keys(pages: list[list[dict] | None]) -> tuple[int | None, list[int | None]]:
-    """Keep the hymn vote for short gaps. A book can have a movement with no sharps or flats.
+def _repeated_signature(rows: list[dict], own: int, whole: int) -> bool:
+    """Check repeated signs when the page vote differs from the book key."""
+    shown = [row for row in rows if row['key'] == own and row.get('key_clef')]
+    if len(shown) < KEY_LOST[1] or len(shown) < KEY_HYMN * len(rows):
+        return False
+    # A clear conflicting signature can indicate two movements on this page.
+    aligned = [row for row in rows if row['key'] and row['clef'] and row['clef'] == row.get('key_clef')
+               and row['miss'] <= KEY_LOST[0]]
+    if any(row['key'] != own for row in aligned):
+        return False
+    if own * whole > 0:
+        # Damage can hide one of several sharps or flats. Require a majority and two clear positions.
+        clefs = sum(bool(row['clef']) for row in rows)
+        return len(aligned) >= KEY_LOST[1] and len(shown) > KEY_HYMN * clefs
+    return True
 
-    Require a repeated key signature on both sides of the movement. The two signatures must differ.
+
+def hymn_page_keys(pages: list[list[dict] | None]) -> tuple[int | None, list[int | None]]:
+    """Keep repeated signatures on a page even when some signs are faint.
+
+    For a movement without sharps or flats, require a repeated signature on each side. The two signatures must differ.
     Each section needs a majority of clear staff starts. A page without a scan breaks the sequence.
     """
     whole = hymn_key([page for page in pages if page])
     keys = [whole] * len(pages)
-    if not whole or KEY_LOST is None or KEY_HYMN is None:
+    if whole is None or KEY_LOST is None or KEY_HYMN is None:
         return whole, keys
 
     votes = [vote_key(page) if page else None for page in pages]
+    for i, (page, vote) in enumerate(zip(pages, votes)):
+        if vote and vote != whole and page_key(page, vote, whole) == whole and _repeated_signature(page, vote, whole):
+            keys[i] = vote
+    if not whole:
+        return whole, keys
+
     sections = []
     for key, indices in groupby(range(len(pages)), key=votes.__getitem__):
         positions = list(indices)

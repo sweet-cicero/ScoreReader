@@ -5,6 +5,22 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 29, 2026. Repeated key signatures in scanned books
+
+A common key in a book can replace a faint signature in a different movement.
+The reader now checks repeated signs on the page before it accepts the common key.
+A clear conflicting signature prevents the change.
+If the two keys use the same type of sign, the reader requires two clear positions and a majority.
+
+The key check covered 421 cases with multiple pages. These included 341 collection files and 80 development cases.
+The check used 3,211 page entries with 17,252 staves. The key selection changed on 32 pages in 18 collection files.
+No development case changed.
+
+A separate visual check covered 334 staff starts on 45 disputed pages from 22 files.
+The printed signature was clear on 310 staves. The earlier key reader matched 145 of them.
+The new key reader matched 302. Eight still differed. The other 24 signatures were uncertain.
+These selected examples measure the key decision before note recognition. They do not measure accuracy on unseen scores or replace the marking tests.
+
 ## December 29, 2026. First measure on a staff without barlines
 
 The book reader stopped on page 16 of an 81-page score.
