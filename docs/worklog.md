@@ -5,6 +5,21 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. PDF text in the Linux package
+
+Some scores use fonts that the PDF does not contain.
+A missing substitute font changed the page image and caused five missed markings and two extra breath marks.
+The Linux package now includes 12 Liberation font files and their license.
+It can use the local font configuration if the system supplies one.
+
+The font check covered 535 PDFs with 2,259 scanned pages.
+All 226 pages that needed substitute fonts matched the original images pixel for pixel.
+In a second check, the package had no access to system fonts or the system font configuration.
+All seven affected pages matched the original images.
+The reader and both exports matched all 19 timed references without extra symbols.
+These checks cover the tested fonts and files only.
+Check the full collection with the updated package.
+
 ## December 30, 2026. Rests before a late entry
 
 A review of 4,959 rests on 2,315 scanned pages found three possible cases.

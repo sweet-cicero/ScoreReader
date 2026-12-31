@@ -13,6 +13,10 @@ def main() -> int:
         tools = str(assets / 'bin')
         os.environ['PATH'] = os.pathsep.join(dict.fromkeys([tools, *filter(None, os.get_exec_path())]))
         os.environ.setdefault('TESSDATA_PREFIX', str(assets / 'tessdata'))
+        # Only the reader needs PDF font substitution. Keep the desktop display settings.
+        config = assets / 'fonts' / 'fonts.conf'
+        if len(sys.argv) > 1 and config.is_file():
+            os.environ.setdefault('FONTCONFIG_FILE', str(config))
     if len(sys.argv) == 1 or sys.argv[1] == '--desktop-worker':
         from scorereader.desktop import main as start
     else:

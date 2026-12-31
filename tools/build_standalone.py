@@ -23,6 +23,44 @@ ASSETS = (
 )
 
 
+FONTS = tuple(f'Liberation{family}-{style}.ttf'
+              for family in ('Sans', 'Serif', 'Mono') for style in ('Regular', 'Italic', 'Bold', 'BoldItalic'))
+
+
+def font_sources(folder: Path | None, license_file: Path | None) -> tuple[Path, Path]:
+    """Use the local Liberation fonts with their license. Keep other fonts out of the package."""
+    locations = {
+        Path('/usr/share/fonts/liberation'): Path('/usr/share/licenses/ttf-liberation/LICENSE'),
+        Path('/usr/share/fonts/truetype/liberation2'): Path('/usr/share/doc/fonts-liberation2/copyright'),
+        Path('/usr/share/fonts/truetype/liberation'): Path('/usr/share/doc/fonts-liberation/copyright'),
+        Path('/usr/share/fonts/liberation-fonts'): Path('/usr/share/licenses/liberation-fonts-common/LICENSE'),
+    }
+    candidates = [folder] if folder is not None else locations
+    source = next((p for p in candidates if all((p / name).is_file() for name in FONTS)), None)
+    if source is None:
+        raise SystemExit('Install the Liberation TrueType fonts or specify their folder with --font-dir.')
+    choices = [license_file] if license_file is not None else [
+        source / 'LICENSE', source / 'OFL.txt', source / 'LICENSE.txt', locations.get(source),
+    ]
+    notice = next((p for p in choices if p and p.is_file() and p.stat().st_size), None)
+    if notice is None:
+        raise SystemExit('Specify the license for the Liberation fonts with --font-license.')
+    return source, notice
+
+
+def install_fonts(app: Path, source: Path, notice: Path) -> tuple[str, ...]:
+    """Keep the fonts and their configuration together when the user moves the application."""
+    directory = app / '_internal' / 'fonts'
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in FONTS:
+        shutil.copyfile(source / name, directory / name)
+    shutil.copyfile(ROOT / 'tools' / 'pdf-fonts.conf', directory / 'fonts.conf')
+    notices = app / 'notices' / 'liberation'
+    notices.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(notice, notices / 'LICENSE')
+    return FONTS
+
+
 def programs() -> dict[str, Path]:
     paths = {}
     for tool in ('pdfinfo', 'pdftoppm', 'tesseract'):
@@ -41,12 +79,14 @@ def data_directory(program: Path) -> Path:
     return Path(match[1])
 
 
-def build(target: Path, data: Path, tools: dict[str, Path], languages: list[str]) -> Path:
+def build(target: Path, data: Path, tools: dict[str, Path], languages: list[str], *,
+          font_dir: Path | None = None, font_license: Path | None = None) -> Path:
     import PyInstaller.__main__
 
     app = target / 'ScoreReader'
     if app.exists():
         raise SystemExit(f'{app} already exists. Select a new output directory.')
+    fonts = font_sources(font_dir, font_license) if platform.system() == 'Linux' else None
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='scorereader-build-', dir=target) as folder:
         work = Path(folder)
@@ -69,6 +109,7 @@ def build(target: Path, data: Path, tools: dict[str, Path], languages: list[str]
         PyInstaller.__main__.run([*args, str(ROOT / 'tools' / 'standalone.py')])
         built = work / 'dist' / 'ScoreReader'
         internal = built / '_internal'
+        font_names = install_fonts(built, *fonts) if fonts else ()
         for name in ASSETS:
             src = ROOT / 'scorereader' / name
             dst = internal / 'scorereader' / name
@@ -95,7 +136,8 @@ def build(target: Path, data: Path, tools: dict[str, Path], languages: list[str]
             if notices.is_dir():
                 shutil.copytree(notices, built / 'notices' / dependency)
         info = dict(platform=platform.platform(), python=platform.python_version(), tools=versions,
-                    reader=ASSETS, languages=languages, pyinstaller=metadata.version('pyinstaller'))
+                    reader=ASSETS, languages=languages, fonts=font_names,
+                    pyinstaller=metadata.version('pyinstaller'))
         (built / 'build.json').write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
         built.rename(app)
     return app
@@ -106,11 +148,14 @@ def main() -> None:
     parser.add_argument('--output', type=Path, default=ROOT / 'out' / 'standalone')
     parser.add_argument('--tessdata', type=Path)
     parser.add_argument('--language', action='append', default=[], help='Add an installed OCR language.')
+    parser.add_argument('--font-dir', type=Path, help='Use the Liberation TrueType fonts in this folder on Linux.')
+    parser.add_argument('--font-license', type=Path, help='Include the license file for these fonts.')
     args = parser.parse_args()
     tools = programs()
     data = args.tessdata or data_directory(tools['tesseract'])
     languages = sorted({'eng', *args.language})
-    app = build(args.output.resolve(), data.resolve(), tools, languages)
+    app = build(args.output.resolve(), data.resolve(), tools, languages,
+                font_dir=args.font_dir, font_license=args.font_license)
     size = sum(f.stat().st_size for f in app.rglob('*') if f.is_file() and not f.is_symlink())
     print(f'Built {app} ({size / (1 << 20):.1f} MiB).')
 

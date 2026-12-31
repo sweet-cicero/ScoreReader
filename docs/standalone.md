@@ -41,6 +41,15 @@ Use a clean build environment with Python, Tk, Poppler utilities, and Tesseract 
 The build computer needs the packages listed below. The user of the packaged reader does not need to install them.
 The command includes only the specified runtime assets. It excludes training tools, development scores and test results.
 
+Some PDFs name a font without including it. A substitute with different letter widths can change the position of a printed instruction.
+Install the Liberation Sans, Serif, and Mono TrueType fonts on the Linux build computer.
+Include the regular, bold, italic, and bold italic files for each family.
+If the build cannot find these files, use `--font-dir` and `--font-license` to give their locations.
+
+The package contains these 12 fonts, the font configuration, and the license.
+The reader can still use other installed fonts. An existing `FONTCONFIG_FILE` setting takes priority.
+Review the rendered page if the PDF requires a special music font.
+
 Run these commands from the repository root. Use a new output directory for each build.
 
 ```sh
