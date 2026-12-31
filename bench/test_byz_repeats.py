@@ -154,6 +154,23 @@ class ByzantineRepeatTest(unittest.TestCase):
         with patch('scorereader.ocr._line', return_value=[('(Mode 2)', 8, 130, 95)]):
             self.assertEqual(byz_repeats.scan(grey, []), [])
 
+    def test_printed_count_and_separate_lyric_reader_count(self):
+        rows = [dict(y=80), dict(y=150)]
+        events = [dict(row=0), dict(row=1)]
+        cue = _word('(Twice)', 130, 92)
+        syllable = _word('word', 40, 92)
+        lyrics = [syllable, _word('(7Twice)', 130, 92), _word('(Thrice)', 130, 162)]
+        kept, found = byz_repeats.read_scan([cue], lyrics, rows, events)
+        self.assertEqual(kept, [syllable])
+        self.assertEqual([(m['text'], m['staff']) for m in found], [('(Twice)', 0), ('(Thrice)', 1)])
+
+    def test_unconfirmed_words_keep_their_lyrics(self):
+        words = [_word('morning', 130, 92)]
+        lyrics = [_word('each', 60, 92)]
+        kept, found = byz_repeats.read_scan(words, lyrics, [dict(y=80)], [dict(row=0)])
+        self.assertEqual(kept, lyrics + words)
+        self.assertEqual(found, [])
+
     def test_repeat_in_widely_spaced_parentheses(self):
         grey = np.full((140, 2400), 255, np.uint8)
         cv2.ellipse(grey, (90, 65), (11, 16), 0, 90, 270, 0, 2)

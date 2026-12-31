@@ -409,6 +409,18 @@ def read(words: list[dict], rows: list[dict], events: list[dict]) -> tuple[list[
     return expression.without_markings(words, repeats), repeats
 
 
+def read_scan(words: list[dict], lyrics: list[dict], rows: list[dict],
+              events: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Read confirmed instructions before nearby lyric fragments can change their text."""
+    if not lyrics or not words:
+        return read(words or lyrics, rows, events)
+    remaining, confirmed = read(words, rows, events)
+    # The lyric reader can also find a direction outside the confirmed boxes.
+    pending = expression.without_markings(lyrics, confirmed)
+    sung, extra = read(pending + remaining, rows, events)
+    return sung, confirmed + extra
+
+
 def attach(parts: list, notes: list[dict], repeats: list[dict], *, rest_rows: list[int] | None = None) -> list[dict]:
     """Apply the tempo at the selected note. Include final rests before a repeat."""
     if not parts or not repeats:

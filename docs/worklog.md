@@ -5,6 +5,27 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. Instructions on scanned Byzantine pages
+
+Lyric recognition could split a repeat into separate words.
+It could also put a syllable beside a complete PDF instruction.
+The reader then missed the instruction or used the coordinates of the lyric.
+
+ScoreReader now reads the instruction and tempo signs first.
+It removes lyric words inside confirmed instruction boxes.
+It still checks the remaining words for separate instructions.
+
+| Offline test with lyric recognition on | Before | After |
+|---|---:|---:|
+| Reference markings in the reader and both exports | 2,188 of 2,192 | 2,192 of 2,192 |
+| Extra markings against the supplied references | 0 | 0 |
+| Scanned pages with missing instructions | 4 | 0 |
+
+The test covered 7,648 Byzantine pages in 2,590 files, including 293 scanned pages.
+Two additional repeats kept their timing and regained their printed coordinates.
+All 1,058,773 notes and their lyrics stayed the same.
+The independent references cover selected markings. They cannot verify every printed symbol.
+
 ## December 30, 2026. Printed keys that disagree with the book
 
 A book can repeat one key across many songs and use another key in a short movement.

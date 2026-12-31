@@ -129,6 +129,32 @@ class ScannedTempoRhythmTest(unittest.TestCase):
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
         self.assertEqual(check_split(result['parts'], result['names']), {})
 
+    def test_lyrics_beside_a_complete_direction(self):
+        label = dict(top=244, bottom=280, x0=110, x1=280)
+        # Lyric recognition can add a syllable beside a PDF instruction or read the same count twice.
+        cases = [
+            ('(With final ending.)', 'a', 350, False),
+            ('(Continue with the Prokeimenon on the next page.)', 'us', 30, False),
+            ('(Twice)', '(7Twice)', 145, True),
+            ('(repeat Stichera A)', 'Stichera', 155, True),
+        ]
+        for text, token, x, crop in cases:
+            with self.subTest(text=text):
+                cue = dict(label, text=text)
+                lyric = dict(text=token, top=251, bottom=278, x0=x, x1=x + 40)
+
+                def scan(grey, words):
+                    return words + ([cue] if crop else [])
+
+                with patch.object(byz_scan, '_ocr_header_and_lyrics', return_value=('', [lyric])), \
+                        patch.object(byz_scan.byz_repeats, 'scan', side_effect=scan):
+                    result = self._opening((0,), annotations=[] if crop else [cue])
+                self.assertEqual(len(result['markings']), 2)
+                direction, = [m for m in result['markings'] if m['mark'] in ('repeat', 'proceed')]
+                self.assertEqual((direction['text'], direction['staff'], direction['onset']), (text, 1, 6))
+                self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+                self.assertEqual(check_split(result['parts'], result['names']), {})
+
     def test_accented_isons_on_both_rows_precede_a_tempo_change(self):
         result = self._opening((0,))
         self.assertEqual(len(result['notes']), 6)

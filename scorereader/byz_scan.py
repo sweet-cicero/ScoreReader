@@ -2432,26 +2432,28 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
             events, roots, rows, pdf_words or (), kept_cadence_dy, mode_label, init_scale, home_dia,
         )
 
-    # Attach lyrics (prefer PDF-extracted words if present on outlined/BZ PDFs, else OCR words)
-    if not pdf_words:
-        ocr_words = byz_repeats.scan(grey, ocr_words)
-    words = pdf_words if pdf_words else ocr_words + scan_tempos
+    # Keep lyric OCR separate from complete instructions and tempo signs.
+    words = pdf_words or byz_repeats.scan(grey, []) + scan_tempos
     if annotation_words:
         words = byz_repeats.merge_annotations(words, annotation_words)
+    lyrics = [] if pdf_words else ocr_words
     repeats = []
-    if words:
+    if words or lyrics:
         # Build row dicts in pixel coordinates compatible with byzantine._attach_lyrics (scale tolerantly!)
         s_inv = 1.0 / (4.1667 * scale)  # normalize 300-DPI px (~4.167 px/pt) -> pt-like scale for _attach_lyrics
         pt_rows = [{'y': r['y1'] * s_inv, 'top': r['y0'] * s_inv, 'size': (r['y1'] - r['y0']) * s_inv} for r in rows]
-        pt_words = [{'text': w['text'], 'fontname': w.get('fontname', ''),
-                     'x0': w['x0'] * s_inv, 'x1': w['x1'] * s_inv,
-                     'top': w['top'] * s_inv, 'bottom': w['bottom'] * s_inv} for w in words]
+
+        def in_points(items):
+            return [dict(text=w['text'], fontname=w.get('fontname', ''),
+                         x0=w['x0'] * s_inv, x1=w['x1'] * s_inv,
+                         top=w['top'] * s_inv, bottom=w['bottom'] * s_inv) for w in items]
+
         for ev in events:
             ev['_px_x0'], ev['_px_x1'], ev['_px_cx'] = ev['x0'], ev['x1'], ev['cx']
             ev['x0'] *= s_inv
             ev['x1'] *= s_inv
             ev['cx'] *= s_inv
-        pt_words, repeats = byz_repeats.read(pt_words, pt_rows, events)
+        pt_words, repeats = byz_repeats.read_scan(in_points(words), in_points(lyrics), pt_rows, events)
         _attach_lyrics(events, pt_rows, pt_words)
         for ev in events:
             ev['x0'], ev['x1'], ev['cx'] = ev.pop('_px_x0'), ev.pop('_px_x1'), ev.pop('_px_cx')
