@@ -37,6 +37,8 @@ _SUFFIX = re.compile(r'\s+poco\s+a\s+poco\b', re.I)
 
 def _glyph(font: str, code: int, gid: int, width: float) -> str | None:
     """Use the advance in em units to distinguish glyphs in different PDF subsets."""
+    if font == 'Toccata' and code == ord('c') and round(width * 1000) == 969:
+        return 'cresc.'
     if font in _SMUFL:
         return _SMUFL_CODES.get(code)
     if font == 'Aloisen':
@@ -111,14 +113,17 @@ def _labels(spans: list[dict]) -> list[dict]:
         font, size, chars = span['font'], span['size'], span['chars']
         if not chars or size <= 0 or span['type'] == 3 or span.get('opacity') == 0:
             continue
-        if font in _LEGACY or font in _SMUFL or font == 'Aloisen' or font.startswith(('CIDFont+', 'TT')):
+        if font in _LEGACY or font in _SMUFL or font in ('Aloisen', 'Toccata') or font.startswith(('CIDFont+', 'TT')):
             for code, gid, (x, y), box in chars:
                 width = (box[2] - box[0]) / size
                 mark = _glyph(font, code, gid, width)
                 if mark:
                     # A missing advance can indicate a glyph that shares the preceding text position.
                     center = x + (width or 0.75) * size / 2
-                    marks.append(dict(mark=mark, x=center, y=y - 0.1 * size, size=size))
+                    item = dict(mark=mark, x=center, y=y - 0.1 * size, size=size)
+                    if mark == 'cresc.':
+                        item['text'] = mark
+                    marks.append(item)
         if len(chars) < 3:
             continue
         text = ''.join(chr(c[0]) for c in chars)

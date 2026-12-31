@@ -1500,6 +1500,11 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             # NWC2STDA upward flags sit ~2 staff spaces (0.40 * size) below the stem tip; downward flags sit right at it.
             if kind and kind.startswith('flag up '):
                 sign['y'] -= 0.40 * sign['size']
+        elif (text == 'c' and name.split('+')[-1] == 'Toccata' and sign['size'] > 0
+              and abs(sign['wide'] - .969 * sign['size']) < .002 * sign['size']):
+            # A single glyph prints the complete crescendo instruction.
+            music_fonts.add(name)
+            kind = 'dynamic cresc.'
         elif _is_special_music(name):
             music_fonts.add(name)
             # Sibelius OpusSpecial / OpusSpecialStd puts augmentation dots at U+2122 ('™').

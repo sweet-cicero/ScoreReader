@@ -23,6 +23,14 @@ def _path(*lines):
 
 
 class TestReference(unittest.TestCase):
+    def test_toccata_crescendo(self):
+        glyph = _span('Toccata', 'c')
+        glyph['chars'][0] = (ord('c'), 99, (10, 50), (10, 42, 19.69, 52))
+        mark, = _labels([glyph, _span('Toccata', 'c'), dict(glyph, font='Times')])
+        self.assertEqual((mark['mark'], mark['text']), ('cresc.', 'cresc.'))
+        self.assertAlmostEqual(mark['x'], 14.845)
+        self.assertNotIn('x2', mark)
+
     def test_font_specific_letters(self):
         for font, text, expected in [('Petrucci', 'FPp', ['mf', 'mp', 'p']),
                                      ('Maestro', 'ƒπß', ['ff', 'pp', 'sfz']),

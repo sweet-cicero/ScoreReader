@@ -44,6 +44,9 @@ def glyphs(signs: list[dict]) -> list[dict]:
         mark = run['mark']
         if mark in HAIRPINS:
             marks.append(dict(mark=mark, x=run['x'], x2=run['right'], y=run['y']))
+        elif mark in WORDS:
+            # Toccata prints the complete word as one glyph.
+            marks.append(dict(mark=mark, text=mark, x=(run['x'] + run['right']) / 2, y=run['y'] - .1 * run['size']))
         elif mark in LEVELS:
             # The music font baseline passes through the bottom of the letter body.
             marks.append(dict(mark=mark, x=(run['x'] + run['right']) / 2, y=run['y'] - 0.13 * run['size']))

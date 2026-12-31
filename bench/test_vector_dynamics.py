@@ -30,6 +30,19 @@ def test_music_fonts() -> None:
     assert marks[-1]['x2'] - marks[-1]['x'] == 8
 
 
+def test_toccata_crescendo() -> None:
+    char = dict(fontname='ABCDEF+Toccata', text='c', matrix=(1, 0, 0, 1, 0, 0),
+                y0=0, bottom=80, x0=20, x1=39.38, size=20)
+    controls = [dict(char, x1=28), dict(char, fontname='Times'), dict(char, text='C'),
+                dict(char, fontname='ToccataText'), dict(char, size=0)]
+    signs, plain, _ = vector._signs(SimpleNamespace(chars=[char, *controls]))
+    assert plain == controls
+    mark, = vector_dynamics.glyphs(signs)
+    assert (mark['mark'], mark['text']) == ('cresc.', 'cresc.')
+    assert abs(mark['x'] - 29.69) < .01 and 77 < mark['y'] < 80
+    assert 'x2' not in mark
+
+
 def test_maestro_omicron() -> None:
     chars = [dict(fontname='ABCDEF+Maestro', text='\u039f', matrix=(1, 0, 0, 1, 0, 0),
                   y0=0, bottom=60, x0=x, x1=x + width, size=20) for x, width in [(0, 17.18), (30, 6)]]
@@ -90,6 +103,7 @@ def test_skewed_hairpins() -> None:
 
 if __name__ == '__main__':
     test_music_fonts()
+    test_toccata_crescendo()
     test_separate_letters()
     test_performance_text()
     test_hairpin_paths()

@@ -5,6 +5,23 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Crescendo instructions in the Toccata font
+
+The Toccata font uses one character for the complete crescendo instruction.
+The reader now checks the font, character and printed width.
+It keeps ordinary letters in the text.
+
+The inventory found one page with this font in 40,255 eligible PDF pages.
+Separate measurements of the PDF confirmed three missing instructions and their beats.
+The reader and both exports now match all 11 dynamics in the two-page score.
+The previous version matched eight.
+Both voice settings kept all 389 notes.
+All 13 accidentals and 14 key signatures matched.
+
+The fresh set contains only images.
+The PDF code did not run on any of the 258 inputs.
+Both export formats matched the previous results for all 504 page and voice combinations.
+
 ## December 31, 2026. Review conflicting labels on similar PDF pages
 
 Small differences in the printed positions can hide a conflict between reference labels.
