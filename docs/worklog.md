@@ -5,6 +5,22 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. Key signatures after a divider
+
+A book can contain movements with different key signatures.
+A page with no Western music can separate them.
+If clear opening clefs show no key signature after a divider, check the new page independently.
+Keep the previous guidance when the clefs or signs are unclear.
+
+The comparison covered 341 collection files and 80 development files with 17,252 staves.
+The key guidance changed on 39 pages in 10 books.
+No development page changed.
+Separate page checks covered 239 staves and 4,088 notes.
+The reader and both exports matched all 434 timed accidentals and six other timed marks.
+These results include 33 corrections.
+One more mark had no complete event reference.
+Check the results again with the complete books.
+
 ## December 30, 2026. PDF text in the Linux package
 
 Some scores use fonts that the PDF does not contain.

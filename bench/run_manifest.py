@@ -302,7 +302,8 @@ def _run_cached_case_in_process(
             prepped[idx_s] = (clean, layout_meta, lay, st_shown)
 
     shown = [prepped[i][3] if i in prepped else None for i in range(len(steps))]
-    whole, page_keys = hymn_page_keys(shown)
+    dividers = {i for i, step in enumerate(steps) if not step['read']}
+    whole, page_keys = hymn_page_keys(shown, dividers=dividers)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     read: list[dict] = []

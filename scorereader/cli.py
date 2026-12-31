@@ -1548,6 +1548,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     stream = len(prep_tasks) + sum(pure for _, pure, prose in stage_meta if not prose) > 2
 
     looked, shown = [], []
+    dividers = set()
     byz_state = None
     for idx_v, (source, page, stem, result, meta) in enumerate(vec_west):
         byz_res, pure_bz_cand, is_prose = stage_meta[idx_v]
@@ -1584,6 +1585,8 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
                 ready = None
             elif not ready['staves']:
                 ready['grey'] = None
+        if result is None and st_shown is None:
+            dividers.add(idx_v)
         shown.append(st_shown)
         looked.append((source, page, stem, result, byz_res, ready))
     previews.close()
@@ -1621,7 +1624,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             _write_review(out, name, review_pages, parts, names, write_abc=write_abc, byzantine=True)
         return 0, summary
 
-    whole, page_keys = hymn_page_keys(shown)
+    whole, page_keys = hymn_page_keys(shown, dividers=dividers)
     opened: dict = {}
     text_count = 0
     glyphs = []

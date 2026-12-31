@@ -1263,11 +1263,13 @@ def _repeated_signature(rows: list[dict], own: int, whole: int) -> bool:
     return True
 
 
-def hymn_page_keys(pages: list[list[dict] | None]) -> tuple[int | None, list[int | None]]:
+def hymn_page_keys(pages: list[list[dict] | None], *,
+                   dividers: set[int] | None = None) -> tuple[int | None, list[int | None]]:
     """Keep repeated signatures on a page even when some signs are faint.
 
-    For a movement without sharps or flats, require a repeated signature on each side. The two signatures must differ.
-    Each section needs a majority of clear staff starts. A page without a scan breaks the sequence.
+    A page without Western music can separate two movements. A digital Western page can continue the same movement.
+    An opening with clear clefs and no signs can have its own key.
+    Within a continuous section, require different repeated signatures on each side of a passage without signs.
     """
     whole = hymn_key([page for page in pages if page])
     keys = [whole] * len(pages)
@@ -1280,6 +1282,28 @@ def hymn_page_keys(pages: list[list[dict] | None]) -> tuple[int | None, list[int
             keys[i] = vote
     if not whole:
         return whole, keys
+
+    # An opening without signs can precede a signed movement or follow a page of prose.
+    scans = [i for i, page in enumerate(pages) if page]
+    if dividers and any(scans[0] < i < scans[-1] for i in dividers):
+        opening = True
+        for i, page in enumerate(pages):
+            if not page:
+                opening = i in dividers
+            elif votes[i]:
+                opening = False
+            elif opening:
+                clefs = [r for r in page if r['clef']]
+                clear = [r for r in clefs if r['miss'] <= KEY_LOST[0] and not r.get('weak') and not r.get('gaps')]
+                empty = [r for r in clear if r['key'] == 0]
+                # A treble clef wider than the staff height can hide a flat in its ink.
+                # Require a separate clef that spans the staff and has a visible tail.
+                treble = [r for r in empty if r['clef'] == 'G']
+                if treble and not any(r['wide'] <= 4 and r['over'] >= 0 and r['under'] > 0 for r in treble):
+                    continue
+                if (len(empty) >= KEY_LOST[1] and len(empty) > KEY_HYMN * len(clefs)
+                        and len(clear) - len(empty) < KEY_LOST[1]):
+                    keys[i] = 0
 
     sections = []
     for key, indices in groupby(range(len(pages)), key=votes.__getitem__):
