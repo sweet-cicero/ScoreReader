@@ -12,6 +12,24 @@ class MarkingsTest(unittest.TestCase):
             (55, 0, 1, 64), (55, 0, 2, 60), (95, Fraction(2, 3), 1, 62), (155, 2, 1, 67))]
         self.bar = dict(notes=self.notes, rests=[dict(x=220, onset=3, length=1, voice=1)])
 
+    def test_offset_fermata_below_the_second_staff(self):
+        staves = [dict(lines=list(range(y, y + 21, 5)), x0=10, x1=200, system=0) for y in (100, 190)]
+        above = dict(mark='fermata', x=100, y=80, placement='above')
+        below = dict(mark='fermata', x=85, y=235, placement='below', fermata_inverted=True)
+
+        def holds(x, upper=(above,)):
+            bars = {i: [dict(notes=[dict(x=pos, voice=i + 1, onset=j, length=1)
+                                    for j, pos in enumerate((x, 100))])] for i in range(2)}
+            return [(m['staff'], m['onset'], m['voice'], m['x']) for m in attach(staves, bars, [below, *upper])]
+
+        self.assertEqual(holds(72), [(0, 1, 1, 100), (1, 1, 2, 85)])
+        self.assertEqual(holds(84)[1], (1, 0, 2, 85))
+        earlier = dict(above, x=72)
+        for pair in ((earlier, above), (above, earlier)):
+            self.assertEqual(holds(72, pair), [(0, 0, 1, 72), (0, 1, 1, 100)])
+        staves[1]['system'] = 1
+        self.assertEqual(holds(72), [(0, 1, 1, 100)])
+
     def test_expression_follows_the_printed_side_of_a_chord(self):
         for mark, y, voice in (('legato', 80, 1), ('legato', 155, 2), ('sostenuto', 80, 1)):
             with self.subTest(mark=mark, y=y):

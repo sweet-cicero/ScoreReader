@@ -1160,7 +1160,7 @@ def _above_vowel(mark: dict, spans: list[dict]) -> bool:
 
 
 def _subset_fonts(spans: list[dict]) -> dict:
-    """Require both a clef and noteheads before interpreting anonymous font codes."""
+    """Identify anonymous fonts from clefs and noteheads or exact symbol widths."""
     codes = {}
     replacements = {}
     for span in spans:
@@ -1181,6 +1181,10 @@ def _subset_fonts(spans: list[dict]) -> dict:
             aliases[name] = 'FinaleMaestro'
         elif widths.keys() & {0xF026, 0xF03F} and 0.28 < widths.get(0xF0CF, 0) < 0.34:
             aliases[name] = 'Petrucci' if widths[0xF0CF] < 0.30 else 'Maestro'
+        elif (isinstance(name, str) and name.startswith('CIDFont+') and widths
+              and all((code, round(width * 1000)) in {(0xF055, 662), (0xF075, 664)}
+                      for code, width in widths.items())):
+            aliases[name] = 'Maestro'
         elif (abs(widths.get(ord('&'), 0) - 0.709) < 0.002
               and (abs(widths.get(ord('œ'), 0) - 0.319) < 0.002
                    or abs(widths.get(ord('˙'), 0) - 0.328) < 0.002)):

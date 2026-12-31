@@ -440,6 +440,30 @@ _TEMPO_CHANGES = frozenset({
 })
 
 
+def _paired_fermata(staves, staff_bars, symbols, symbol, i, side, space):
+    """If a hold falls between notes, check the other staff for the same beat."""
+    j = i + (1 if side == 'above' else -1)
+    if not 0 <= j < len(staves) or 'system' not in staves[i] or staves[j].get('system') != staves[i]['system']:
+        return None
+    target = None
+    for other in symbols:
+        if other['mark'] != 'fermata' or other is symbol or abs(other['x'] - symbol['x']) > 4 * space:
+            continue
+        owner = _staff(staves, other)
+        if not owner or owner[0] != j or owner[1] == side:
+            continue
+        pair = _target(staff_bars.get(j, []), other, owner[1], owner[2])
+        if not pair or abs(pair[1]['x'] - other['x']) > owner[2]:
+            continue
+        match = _target(staff_bars[i], dict(symbol, target_x=pair[1]['x']), side, space)
+        if (match and match[0] == pair[0] and match[1]['onset'] == pair[1]['onset']
+                and abs(match[1]['x'] - pair[1]['x']) <= space):
+            if target is not None and (target[0] != match[0] or target[1] is not match[1]):
+                return None
+            target = match
+    return target
+
+
 def _next_ritardando(staves, staff_bars, i, symbol, space):
     """Check a ritardando at the bottom of a scan strip against the next choir entrance."""
     if i + 2 >= len(staves) or not symbol.get('box') or symbol.get('placement'):
@@ -757,6 +781,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 match = _tempo_match(staves, staff_bars, symbols, symbol, i, side, space)
             else:
                 match = _target(bars, symbol, side, space, scanned='rows' in staves[i])
+                if match is None and mark == 'fermata' and 'lines' in staves[i]:
+                    match = _paired_fermata(staves, staff_bars, symbols, symbol, i, side, space)
             if (mark in ('breath-mark', 'caesura') and match and 'number' in staves[i]
                     and match[1]['x'] > symbol['x'] + space):
                 # A pause printed before the first note follows the last note of the preceding system.

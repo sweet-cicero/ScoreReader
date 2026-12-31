@@ -15,6 +15,17 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_separate_fermata_font(self):
+        head = dict(kind='head half', x=30, y=110, wide=6)
+        upper = _glyph('\uf055', .662, font='CIDFont+F2')
+        lower = _glyph('\uf075', .664, x=75, font='CIDFont+F2')
+        marks = detect(SimpleNamespace(chars=[upper, lower]), {'Petrucci'}, [head])
+        self.assertEqual([(m['mark'], m['placement']) for m in marks],
+                         [('fermata', 'above'), ('fermata', 'below')])
+        self.assertTrue(marks[1]['fermata_inverted'])
+        self.assertFalse(_read([upper]))
+        self.assertFalse(_read([dict(upper, fontname='Wingdings'), dict(lower, x1=89)], [head]))
+
     def test_breath_above_a_sustained_lower_voice(self):
         from scorereader.markings import attach
 

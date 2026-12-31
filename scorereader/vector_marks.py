@@ -262,6 +262,10 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         if len(text) == 2 and 0xF000 <= ord(text[1]) <= 0xF0FF:
             text = text[1]
         code = ord(text) if len(text) == 1 else 0
+        # Some PDF writers put only the two fermatas in a separate font.
+        if (heads and code in (0xF055, 0xF075) and char['fontname'].startswith('CIDFont+') and char['size'] > 0
+                and round(1000 * (char['x1'] - char['x0']) / char['size']) == (662 if code == 0xF055 else 664)):
+            font = 'Maestro'
         if code < 0x10000 and not font:
             continue
         if 0xF000 <= code <= 0xF0FF:

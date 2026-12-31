@@ -14,6 +14,18 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_separate_fermata_font(self):
+        clef = _run('Petrucci', '&', x=5, y=100)
+        note = _run('Petrucci', 'œ', x=30, y=95)
+        top = _run('CIDFont+F2', '\uf055', x=26, y=70, width=13.24)
+        bottom = _run('CIDFont+F2', '\uf075', x=26, y=120, width=13.28)
+        holds = _page([clef, note, top, bottom])['marks']
+        self.assertEqual([m['mark'] for m in holds], ['fermata', 'fermata'])
+        self.assertLess(holds[0]['y'], 70)
+        self.assertGreater(holds[1]['y'], 120)
+        wrong = _run('CIDFont+F2', '\uf075', x=26, y=120, width=13.24)
+        self.assertFalse(_page([clef, note, wrong])['marks'])
+
     def test_abbreviated_tempo_change(self):
         heading = _run('Academico-Bold', 'Sl. Slower', x=14, y=40, size=11)
         mark, = _page([heading])['marks']

@@ -5,6 +5,22 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Holds in a separate music font
+
+Some scores store upright and inverted fermatas in a separate PDF font.
+The reader checks the glyph code and width.
+If the hold falls between notes, the reader can use a matching hold on the adjacent staff.
+The two notes must share a beat in the same system.
+If two targets meet the conditions, the reader does not select either one.
+
+Both exports recovered all 20 holds on seven pages.
+The score contains 11 upright and nine inverted holds in this font.
+Both voice settings kept all 6,870 notes on the 42 music pages.
+The title page has no staff.
+The exports matched 346 of 347 timed directions and note marks.
+One earlier diminuendo still ends at a repeat boundary.
+The check counts this difference as an error.
+
 ## December 31, 2026. Crescendo instructions in the Toccata font
 
 The Toccata font uses one character for the complete crescendo instruction.
