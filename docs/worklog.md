@@ -5,6 +5,21 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Separate ABC meter and duration checks
+
+The ABC benchmark tested two optional restrictions together.
+A measure with an irregular length could hide valid written note lengths.
+A long note can use several valid written notes with ties.
+
+The benchmark now enforces the required checks first.
+It tests each optional restriction separately.
+The change affects test reports only.
+
+In a comparison run of 14,032 combined scores, 217 failed the strict meter check.
+All 217 passed the separate check for written note lengths.
+The previous test reported 18 of these scores as requiring a relaxed duration check.
+The meter result stayed the same.
+
 ## December 31, 2026. Small capitals in printed mode headings
 
 In “Plagal,” the local text reader mistook both Ls for R and the G for C.

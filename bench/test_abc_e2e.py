@@ -348,6 +348,34 @@ def assert_cli_roundtrip(
     assert_roundtrip(parts, parsed_abc, title=title)
 
 
+def _parse_and_measure(
+    abc_text: str, strict_meter: bool, strict_durations: bool, stats: RunnerStats | None,
+) -> tuple[dict, bool, bool]:
+    """Enforce the required checks first. Test each optional restriction separately."""
+    parsed = parse_abc(abc_text, strict_meter=strict_meter, strict_note_durs=strict_durations)
+
+    def passes(meter: bool, durations: bool) -> bool:
+        try:
+            parse_abc(abc_text, strict_meter=meter, strict_note_durs=durations)
+        except AssertionError:
+            return False
+        return True
+
+    # ABC can divide a long note into valid tied notes even when the bar has an irregular length.
+    meter_ok = strict_meter or passes(True, strict_durations)
+    durations_ok = strict_durations or passes(strict_meter, True)
+    if stats is not None:
+        if meter_ok:
+            stats.strict_meter_ok += 1
+        else:
+            stats.strict_meter_relaxed += 1
+        if durations_ok:
+            stats.strict_durs_ok += 1
+        else:
+            stats.strict_durs_relaxed += 1
+    return parsed, meter_ok, durations_ok
+
+
 def validate_abc_outputs(
     abc_path: Path,
     xml_path: Path | None = None,
@@ -369,28 +397,7 @@ def validate_abc_outputs(
     else:
         strict_m, strict_d = _parts_strict_flags(parts)
 
-    # Probe whether strict_meter=True / strict_note_durs=True also pass outright
-    full_strict_m = strict_m
-    full_strict_d = strict_d
-    if not strict_m or not strict_d:
-        try:
-            parse_abc(abc_text, strict_meter=True, strict_note_durs=True)
-            full_strict_m = True
-            full_strict_d = True
-        except AssertionError:
-            pass
-
-    if stats is not None:
-        if full_strict_m:
-            stats.strict_meter_ok += 1
-        else:
-            stats.strict_meter_relaxed += 1
-        if full_strict_d:
-            stats.strict_durs_ok += 1
-        else:
-            stats.strict_durs_relaxed += 1
-
-    parsed = parse_abc(abc_text, strict_meter=strict_m, strict_note_durs=strict_d)
+    parsed, full_strict_m, full_strict_d = _parse_and_measure(abc_text, strict_m, strict_d, stats)
     if xml_path is not None:
         assert_cli_roundtrip(xml_path, hymn_json_path, parsed)
     if use_external:
@@ -2542,22 +2549,7 @@ def _validate_cached_191_dev(stats: RunnerStats, use_external: bool, verbose: bo
             parts, title, names = musicxml_to_parts(xml_path, hj_path if hj_path.exists() else None)
             abc_text = to_abc(parts, title=title, names=names)
             strict_m, strict_d = _parts_strict_flags(parts)
-            full_sm, full_sd = strict_m, strict_d
-            if not strict_m or not strict_d:
-                try:
-                    parse_abc(abc_text, strict_meter=True, strict_note_durs=True)
-                    full_sm, full_sd = True, True
-                except AssertionError:
-                    pass
-            if full_sm:
-                stats.strict_meter_ok += 1
-            else:
-                stats.strict_meter_relaxed += 1
-            if full_sd:
-                stats.strict_durs_ok += 1
-            else:
-                stats.strict_durs_relaxed += 1
-            parsed = parse_abc(abc_text, strict_meter=strict_m, strict_note_durs=strict_d)
+            parsed, _, _ = _parse_and_measure(abc_text, strict_m, strict_d, stats)
             assert_roundtrip(parts, parsed, title=title)
             if use_external:
                 verify_with_verovio(abc_text, parsed)
