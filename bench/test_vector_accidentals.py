@@ -41,6 +41,77 @@ class VectorAccidentalsTest(unittest.TestCase):
         self.assertFalse(any('accidental' in n for n in result['notes'] if not n['ison']))
         self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
 
+    def test_optional_sharp_requires_a_consistent_pitch_and_printed_symbol(self):
+        from scorereader.expression import optional_sharp
+
+        rule = 'The use of C♯ where marked with ♯ is optional.'
+        self.assertEqual(optional_sharp(rule), 'C')
+        self.assertIsNone(optional_sharp('Change D♯. ' + rule))
+        self.assertIsNone(optional_sharp('Sing C. ' + rule))
+        self.assertIsNone(optional_sharp(rule.replace('with ♯', 'with an asterisk')))
+        self.assertIsNone(optional_sharp(rule.replace('optional', 'required')))
+
+    def test_bach_sharp_above_chord_preserves_both_pitches(self):
+        char = dict(text='!', fontname='ABCDEF+Bach', x0=92, x1=97.04, size=15, y0=0, bottom=89,
+                    matrix=(1, 0, 0, 1, 0, 0))
+        signs, _, _ = vector._signs(SimpleNamespace(chars=[char, dict(char, x1=95), dict(char, fontname='Times')]))
+        self.assertEqual(len(signs), 1)
+        result = _page([_sign('head black', 92, 110), _sign('head black', 92, 115), *signs])
+        self.assertEqual(sorted(n['midi'] for n in result['notes']), [67, 71])
+        top, = [n for n in result['notes'] if n.get('accidental_marks')]
+        self.assertEqual((top['step'], top['alter']), ('B', 0))
+        self.assertIn('<accidental-mark placement="above">sharp</accidental-mark>', result['musicxml'])
+        self.assertIn('"^B4 ♯"', to_abc(result['parts']))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+
+    def test_optional_sharp_names_the_lower_pitch_on_later_pages(self):
+        from bench.audit_markings import check_split
+
+        staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=200)
+        signs = [_sign('clef G', 45, 115, 13), _sign('sharp', 92, 90, 4, 16),
+                 _sign('head black', 92, 110), _sign('head black', 92, 115)]
+        stems = [dict(x=98, top=93, bottom=110), dict(x=92, top=115, bottom=132)]
+        for lines, voice, label in [([], 1, '"^G4 ♯"'), (stems, 2, '"^♯"G')]:
+            with self.subTest(voice=voice):
+                result = vector._read([dict(staff)], [dict(s) for s in signs], [], lines, [], [], 'Test',
+                                      optional_sharp='G')
+                note, = [n for n in result['notes'] if n.get('accidental_marks')]
+                self.assertEqual((note['step'], note['voice'], note['alter']), ('G', voice, 0))
+                self.assertIn(label, to_abc(result['parts']))
+                self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+                self.assertEqual(check_split(result['parts'], result['names']), {})
+
+    def test_optional_sharps_in_text_do_not_set_the_key(self):
+        from scorereader import expression
+
+        staff = dict(gap=5, lines=[100, 105, 110, 115, 120], x0=45, x1=600)
+        lines = ['*) In some harmonizations, a G♯ is sung here. The original chant melody does not have a G♯, however.',
+                 'In this arrangement, the use of a G♯ in the places marked with ♯ is optional.']
+        words, signs = [], []
+        for row, text in enumerate(lines):
+            x, y = 46, 141 + 11 * row
+            for token in text.replace('♯', ' ♯ ').split():
+                if token == '♯':
+                    signs.append(_sign('editorial sharp', x - 2, y - 3, 3.36, 10))
+                    x += 4
+                else:
+                    width = len(token) * 5
+                    words.append(dict(text=token, x0=x, x1=x + width, top=y - 10, bottom=y, fontname='Times'))
+                    x += width + 2
+        signs.extend([_sign('clef G', 45, 115, 13), _sign('head black', 86, 110)])
+        result = vector._read([staff], signs, [], [], [], words, 'Test')
+        bar = result['parts'][0][0]
+        self.assertEqual(bar['key'], 0)
+        self.assertNotIn('accidental_marks', bar['notes'][0])
+        note, = bar['markings']
+        self.assertEqual((note['mark'], note['text'], note['placement']), ('performance-note', ' '.join(lines), 'below'))
+        self.assertEqual(expression.normalize(note['text'], direction=True), note['mark'])
+        self.assertEqual(expression.optional_sharp(note['text']), 'G')
+        self.assertIsNone(expression.optional_sharp(note['text'].replace('G♯', 'A♯', 1)))
+        self.assertEqual(check_exports(result['parts'], result['names'], result['musicxml']), {})
+        self.assertIsNone(vector._pitch_footnote(words, signs[1:], [staff]))
+        self.assertIsNone(vector._pitch_footnote(words, signs, [dict(staff, lines=[145, 150, 155, 160, 165])]))
+
     def test_editorial_sharp_between_staves(self):
         staves = [dict(gap=5, lines=[top + i * 5 for i in range(5)], x0=45, x1=200) for top in (100, 147.5)]
         signs = [_sign('clef G', 45, 115, 13), _sign('clef G', 45, 162.5, 13),

@@ -1510,6 +1510,10 @@ def _signs(page) -> tuple[list[dict], list[dict], set[str]]:
             # Sibelius OpusSpecial / OpusSpecialStd puts augmentation dots at U+2122 ('™').
             if text == '\u2122':
                 kind = 'dot'
+            elif (name.split('+')[-1] == 'Bach' and text in ('!', '\uf021')
+                  and abs(sign['wide'] - .336 * sign['size']) < .002 * sign['size']):
+                # This sign gives an option. It cannot set the key or change a written pitch.
+                kind = 'editorial sharp'
             elif 'EngraverFontExtras' in name:
                 # Keep the printed arrow. Its tuning depends on the chant tradition.
                 ch = chr(ord(text) - 0xF000) if len(text) == 1 and 0xF000 <= ord(text) <= 0xF0FF else text
@@ -2067,7 +2071,13 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         endings = vector_endings.brackets(page)
         chars = page.chars
         opening_layout = None
+        optional_sharp = None
         if number > 1:
+            # Read the opening instruction only if a reduced sharp can belong to this page.
+            head_size = max((s['size'] for s in signs if s['kind'] in HEADS), default=0)
+            if any(s['kind'] == 'editorial sharp' or s['kind'] == 'sharp' and s['size'] < .92 * head_size
+                   for s in signs):
+                optional_sharp = _opening_sharp(pdf.pages[0])
             # A choir score can print the part names only on its first system.
             clefs = [s for s in signs if s['kind'].startswith('clef ')]
             order = ''.join(s['kind'][-1] for s in sorted(clefs, key=lambda s: s['y']))
@@ -2098,7 +2108,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
     words = expression.without_markings(words, tempos)
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
                  unmapped_chars=unmapped_chars, page_size=page_size, wedges=wedges, other_marks=other_marks,
-                 opening_layout=opening_layout, endings=endings)
+                 opening_layout=opening_layout, endings=endings, optional_sharp=optional_sharp)
 
 
 def _align_system_staves(sys_clefs: list[str], width: int, ref_clefs: list[str | None]) -> dict[int, int]:
@@ -2292,6 +2302,52 @@ def _pitch_options(words: list[dict], signs: list[dict], staff: dict) -> dict | 
     return None
 
 
+def _pitch_footnote(words: list[dict], signs: list[dict], staves: list[dict]) -> dict | None:
+    """Read a pitch option below the last system. The sharp uses a different font from the words."""
+    staff = staves[-1]
+    edge = staff['lines'][4]
+    symbols = [s for s in signs if s['kind'] == 'editorial sharp' and s['y'] > edge]
+    if not symbols:
+        return None
+    lines = []
+    for sign in sorted(symbols, key=lambda s: s['y']):
+        if not lines or sign['y'] - lines[-1][0]['y'] > .3 * sign['size']:
+            lines.append([])
+        lines[-1].append(sign)
+    for first, second in zip(lines, lines[1:]):
+        if second[0]['y'] - first[0]['y'] > 1.6 * first[0]['size']:
+            continue
+        block, tokens = [], []
+        for row in (first, second):
+            y = row[0]['y']
+            nearby = [w for w in words if edge < w['top'] <= y < w['bottom']]
+            block.extend(nearby)
+            pieces = [(w['x0'], w['text']) for w in nearby] + [(s['x'], '♯') for s in row]
+            tokens.extend(t for _, t in sorted(pieces))
+        text = re.sub(r'([A-G]) ♯', r'\1♯', ' '.join(tokens)).replace('♯ ,', '♯,')
+        if not (step := expression.optional_sharp(text)):
+            continue
+        left, right = min(w['x0'] for w in block), max(w['x1'] for w in block)
+        top, bottom = min(w['top'] for w in block), max(w['bottom'] for w in block)
+        return dict(mark='performance-note', text=text, x=(left + right) / 2, y=(top + bottom) / 2,
+                    box=[left, top, right, bottom], staff=len(staves) - 1, target_x=staff['x1'], after_note=True,
+                    optional_sharp=step)
+    return None
+
+
+def _opening_sharp(page) -> str | None:
+    """Carry an explicit pitch instruction across pages without copying its text to later systems."""
+    if not any(c['fontname'].split('+')[-1] == 'Bach' for c in page.chars) or covered_score(page):
+        return None
+    signs, _, fonts = _signs(page)
+    staves = _staves(_strokes(page)[0], signs)
+    if staves:
+        words, _ = extract_decoded_pdf_words(page, fonts)
+        if cue := _pitch_footnote(words, signs, staves):
+            return cue['optional_sharp']
+    return None
+
+
 def _join_ison_signs(words: list[dict]) -> list[dict]:
     """Join a smaller accidental to a bold pitch letter when the PDF separates the two font sizes."""
     signs = [w for w in words if w['text'] in ('b', '♭', '#', '♯') and 'bold' in (w.get('fontname') or '').lower()]
@@ -2354,12 +2410,12 @@ def _ison_pitch(word, clef, signs) -> dict | None:
     return cue
 
 
-def _editorial_signs(signs, heads, staves, note_pairs) -> None:
+def _editorial_signs(signs, heads, staves, note_pairs, optional_sharp=None) -> None:
     """Keep an accidental above or below a note separate from the prefix that sets its pitch."""
     used = {id(s) for h in heads for s in h.get('local_signs', ())}
     for sign in signs:
         small_flat = sign['kind'] == 'editorial flat'
-        if (not small_flat and sign['kind'] not in ('sharp', 'flat', 'natural')
+        if (not small_flat and sign['kind'] not in ('sharp', 'flat', 'natural', 'editorial sharp')
                 or sign.get('in_key') or sign.get('ison') or id(sign) in used):
             continue
         x, y = sign['x'] + sign['wide'] / 2, sign['y']
@@ -2386,7 +2442,16 @@ def _editorial_signs(signs, heads, staves, note_pairs) -> None:
             candidates.append((rank, event, note, side))
         if candidates:
             _, event, note, side = min(candidates, key=lambda c: c[0])
-            item = dict(mark='flat' if small_flat else sign['kind'], placement=side,
+            mark = sign['kind'].removeprefix('editorial ')
+            if optional_sharp and mark == 'sharp' and side == 'above':
+                # The sign sits above the chord even when the instruction names the lower note.
+                chord = [c for c in candidates
+                         if c[2]['staff'] == note['staff'] and c[2]['step'] == optional_sharp
+                         and c[1].get('onset') == event.get('onset')
+                         and abs(c[2]['x'] - note['x']) < .25 * staves[note['staff']]['gap']]
+                if len(chord) == 1:
+                    _, event, note, side = chord[0]
+            item = dict(mark=mark, placement=side,
                         parentheses=bool(sign.get('parentheses')), x=x, y=y)
             event.setdefault('accidental_marks', []).append(item)
             note['accidental_marks'] = event['accidental_marks']
@@ -3684,7 +3749,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
           unmapped_chars: list[dict] | None = None,
           page_size: tuple[float, float] | None = None, wedges: list[dict] | None = None,
           other_marks: list[dict] | None = None, opening_layout: tuple[float, float] | None = None,
-          endings: list[vector_endings.Bracket] | None = None) -> dict:
+          endings: list[vector_endings.Bracket] | None = None, optional_sharp: str | None = None) -> dict:
     # Stems and bar lines of Encore/Mosaic are signs: a bar line at its origin, a stem as a pile of pieces at the head.
     upright = list(upright)
     has_bar_signs = False
@@ -4130,6 +4195,9 @@ def _read(staves, signs, level, upright, shapes, words, title,
     directions = expression.vector(words, staves, text_dynamics)
     if options := _pitch_options(words, signs, staves[0]):
         directions.append(options)
+    if footnote := _pitch_footnote(words, signs, staves):
+        optional_sharp = footnote.pop('optional_sharp')
+        directions.append(footnote)
     directions.extend(vector_marks.text_breaths(words, staves))
     words = expression.without_markings(words, directions)
     staff_bars: dict[int, list[dict]] = {}
@@ -4649,7 +4717,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
     for bar, staff, dotted in dotted_bars:
         _dotted_half_rest(bar, staff, dotted)
     markings.update_notes(note_pairs)
-    _editorial_signs(signs, heads + grace_heads, staves, note_pairs)
+    _editorial_signs(signs, heads + grace_heads, staves, note_pairs, optional_sharp)
     res_out = {
         'dynamics': timed_marks, 'markings': printed_marks,
         'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names,

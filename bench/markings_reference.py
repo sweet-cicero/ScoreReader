@@ -49,6 +49,7 @@ _OTHER = {
     'NWC2STDA': {'t': 'fermata', 'y': 'fermata', 'I': 'breath-mark', 'd': 'sharp', 'e': 'natural',
                  'f': 'flat', 'a': 'treble', 'b': 'bass', 'i': 'head', 'j': 'head', 'k': 'head'},
     'Sonata': {'♭': 'flat', '♯': 'sharp', '♮': 'natural'},
+    'Bach': {'!': 'sharp'},
 }
 # These subsets use U+FFFD for all glyphs. Advances are in thousandths of an em.
 # For anonymous fonts, require a clef and noteheads before using these values.
@@ -184,6 +185,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
         return 'breath-mark'
     if font == 'Aloisen' and ch == 'Â' and abs(width - 0.265) < 0.002:
         return 'strong-accent'
+    if font == 'Bach' and round(width * 1000) != 336:
+        return None
     if font in _OTHER:
         return _OTHER[font].get(chr(code)) or _OTHER[font].get(ch)
     if font not in _LEGACY_FONTS:
@@ -1060,6 +1063,42 @@ def _ison_letter(x: float, y: float, size: float, spans: list[dict]):
     return None
 
 
+def _named_chord_pitch(head, targets, clefs, spans, page):
+    """Check whether the first page assigns the editorial sharp to a specific chord member."""
+    source = spans
+    if page is not None and getattr(page, 'number', 0):
+        name = getattr(page.parent, 'name', None)
+        if name and 1 in reserved_pages.index().get(Path(name).resolve(), ()):
+            return head
+        source = _visible_spans(page.parent[0])
+    letters = []
+    for run in source:
+        if run.get('type') == 3 or run.get('opacity') == 0:
+            continue
+        for code, _, _, _ in run['chars']:
+            if run['font'] == 'Bach' and code in (33, 0xF021):
+                letters.append('♯')
+            elif run['font'] not in _FONTS:
+                letters.append(chr(code))
+    text = ' '.join(''.join(letters).split())
+    choice = re.search(r'use of an? ([A-G])♯ in the places marked with ♯ is optional\b', text, re.I)
+    if not choice:
+        return head
+    nearby = [c for c in clefs if c['x'] < head['x'] and abs(c['y'] - head['y']) < head['size']]
+    if not nearby:
+        return head
+    clef = min(nearby, key=lambda c: (abs(c['y'] - head['y']), -c['x']))
+    steps = 'CDEFGAB'
+    base = steps.index('G' if clef['mark'] == 'treble' else 'F')
+    for note in targets:
+        if abs(note['x'] - head['x']) > .06 * head['size']:
+            continue
+        places = (clef['y'] - note['y']) * 8 / head['size']
+        if abs(places - round(places)) < .12 and steps[(base + round(places)) % 7] == choice[1].upper():
+            return note
+    return head
+
+
 def _resolve_signs(unclear: list, local: list, keys: list, signs: list, groups: dict, spans: list,
                    origins: dict, page) -> list:
     """Resolve signs that do not precede a regular head at the same pitch."""
@@ -1084,12 +1123,14 @@ def _resolve_signs(unclear: list, local: list, keys: list, signs: list, groups: 
         enclosed = font in ('Maestro', 'Petrucci') and symbol in 'AN['
         key_change = _key_change(sign, signs, clefs, bars)
         small_flat = font == 'Maestro' and symbol == 'i'
-        if enclosed or small_flat or (font == 'Petrucci' and symbol == '#' and not key_change):
+        if enclosed or small_flat or font == 'Bach' or (font == 'Petrucci' and symbol == '#' and not key_change):
             targets = [h for h in groups['head'] if abs(x - h['x']) < 0.3 * size
                        and 0.9 < h['size'] / size < 1.5 and (0.45 < (h['y'] - y) / size < 2
                        or (enclosed and -1.5 < (h['y'] - y) / size < -0.4))]
             if targets:
                 note = min(targets, key=lambda h: abs(h['y'] - y))
+                if len(targets) > 1 and sign['mark'] == 'sharp' and y < note['y']:
+                    note = _named_chord_pitch(note, targets, clefs, spans, page)
                 local.append(dict(sign, target_x=note['x'], target_y=note['y'], editorial=True,
                                   placement='above' if y < note['y'] else 'below'))
                 continue
@@ -1313,6 +1354,7 @@ def _page(spans: list[dict], page=None) -> dict:
     groups = {'head': [], 'treble': [], 'bass': [], 'single-wave': []}
     marks = []
     signs = []
+    prose_signs = []
     origins = {}
     dots = []
     captions = []
@@ -1404,7 +1446,11 @@ def _page(spans: list[dict], page=None) -> dict:
             if mark in _ACCIDENTALS:
                 symbol = chr(code - 0xF000 if 0xF000 <= code < 0xF100 else code)
                 origins[entry['x'], entry['y'], mark] = font, symbol, width
-                if font == 'Maestro' and symbol == 'i':
+                # The Bach sharp sits one eighth of an em above the baseline of the pitch letter.
+                if font == 'Bach' and _in_sentence(x, x + width, y + size / 8, size, font, spans):
+                    prose_signs.append(dict(entry, context='prose'))
+                    continue
+                if font == 'Bach' or (font == 'Maestro' and symbol == 'i'):
                     entry['_editorial'] = True
             if font == 'Maestro' and code in (ord('['), 0xF05B, ord('{'), 0xF07B, 0x201C, 0x39C, 0xF8E5):
                 entry['_parenthesized'] = True
@@ -1445,7 +1491,7 @@ def _page(spans: list[dict], page=None) -> dict:
     local, keys, unclear = _classify_signs(signs, groups['treble'] + groups['bass'], groups['head'])
     unclear = _resolve_signs(unclear, local, keys, signs, groups, spans, origins, page)
     anchors = groups['head'] + groups['treble'] + groups['bass']
-    other = _off_staff_signs(unclear, spans, anchors, marks)
+    other = _off_staff_signs(unclear, spans, anchors, marks) + prose_signs
     if other:
         positions = {(s['x'], s['y'], s['mark']) for s in other}
         unclear = [s for s in unclear if (s['x'], s['y'], s['mark']) not in positions]

@@ -760,6 +760,30 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([m['mark'] for m in row['unclear_accidentals']], ['sharp'])
         self.assertEqual(row['marks'], [dict(mark='natural', x=92.5, y=80, size=20, target_x=97.5, target_y=80)])
 
+    def test_editorial_sharp_over_a_chord_uses_the_named_pitch(self):
+        row = _page([_run('Petrucci', '&', x=20, y=85, width=14),
+                     _run('Petrucci', '#', x=70, y=60, size=15, width=3.54),
+                     _run('Petrucci', 'œ', x=70, y=80), _run('Petrucci', 'œ', x=70, y=85),
+                     _run('Times', 'The use of a G', x=20, y=141.25, size=10),
+                     _run('Bach', '!', x=90, y=140, size=10, width=3.36),
+                     _run('Times', ' in the places marked with ', x=94, y=141.25, size=10),
+                     _run('Bach', '!', x=229, y=140, size=10, width=3.36),
+                     _run('Times', ' is optional.', x=233, y=141.25, size=10)])
+        mark, = row['marks']
+        self.assertEqual((mark['mark'], mark['target_y'], mark['placement']), ('sharp', 85, 'above'))
+        self.assertEqual(len(row['non_note_accidentals']), 2)
+
+    def test_bach_sharp_in_a_chord_and_in_text(self):
+        row = _page([_run('Bach', '!', x=21, y=60, size=15, width=5.04),
+                     _run('Petrucci', 'œ', x=20, y=80), _run('Petrucci', 'œ', x=20, y=85),
+                     _run('Times', 'G', x=40, y=110, size=10), _run('Bach', '!', x=45, y=108.75, size=10, width=3.36)])
+        note, = row['marks']
+        self.assertEqual((note['mark'], note['placement'], note['target_y']), ('sharp', 'above', 80))
+        self.assertTrue(note['editorial'])
+        self.assertEqual(row['non_note_accidentals'][0]['context'], 'prose')
+        self.assertEqual(row['key_accidentals'] + row['unclear_accidentals'], [])
+        self.assertIsNone(_glyph('Bach', ord('!'), .22))
+
     def test_editorial_signs_on_outer_chord_notes(self):
         row = _page([_run('Petrucci', '#', x=20, y=50, width=4),
                      _run('Petrucci', 'œ', x=20, y=75), _run('Petrucci', 'œ', x=20, y=80),

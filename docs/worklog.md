@@ -5,6 +5,25 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Optional sharps above chords
+
+A small sharp above a chord can apply to the lower note.
+The first page can specify the pitch for the full score.
+The reader requires a consistent pitch name in the instruction and one matching note in the chord.
+It keeps the printed pitches and the key unchanged.
+
+The first reference assigned 58 optional sharps to A.
+The printed instructions name F.
+Two more signs apply to G.
+Separate checks of the instructions, clefs, noteheads and beats confirmed all 60 positions.
+The original reference remains available for comparison.
+
+The nine scores contain 57 pages and 10,741 notes.
+Both exports matched all 102 accidentals and 17 directions or note marks against the revised references.
+Against the original accidental list, both matched 42 of 100.
+All 522 key signatures matched.
+The nine instructions now appear separately from the sung words.
+
 ## December 31, 2026. Left angles and waves on single notes
 
 The reader checks a short left angle against the note and an earlier accent.

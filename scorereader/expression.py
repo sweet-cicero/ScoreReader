@@ -298,6 +298,19 @@ def printed_instructions(page) -> list[dict]:
     return words
 
 
+def optional_sharp(text: str) -> str | None:
+    """Return the pitch letter only when the complete instruction names the same pitch each time."""
+    if '♯' not in text or len(text) > 256:
+        return None
+    choice = re.search(r'\buse of (?:an? )?([A-G])♯ (?:in the places |where )marked with ♯ is optional\.?$', text, re.I)
+    if not choice:
+        return None
+    letter = choice[1].upper()
+    # If a pitch lacks its sign, leave the chord unchanged.
+    pitches = re.findall(r'\b[A-G]\b♯?', text)
+    return letter if set(pitches) == {letter + '♯'} else None
+
+
 def repeat_rubric(text: str) -> bool:
     return bool(ending_label(text) or _MARGIN_REPEAT.fullmatch(text) or _NEXT_ENDING.fullmatch(text)
                 or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
@@ -314,7 +327,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'tempo'
     if text.lower() == '(optional)':
         return 'optional' if direction else None
-    if direction and (_SECTION_NOTE.fullmatch(text) or _PERFORMANCE_NOTE.fullmatch(text)):
+    if direction and (_SECTION_NOTE.fullmatch(text) or _PERFORMANCE_NOTE.fullmatch(text) or optional_sharp(text)):
         return 'performance-note'
     if direction and (choice := _SECTION_CHOICE.fullmatch(text)):
         return 'repeat' if choice['sequence'] else 'section-choice'
