@@ -52,3 +52,20 @@ class ScannedModeTest(unittest.TestCase):
                 patch.object(ocr, 'resolve_ocr_languages', return_value=self.languages), \
                 patch('subprocess.run', side_effect=subprocess.TimeoutExpired('tesseract', 15)):
             self.assertEqual(byz_scan._ocr_header_and_lyrics(self.image, self.rows, 1), ('', []))
+
+    def test_small_capitals_in_plagal_headings(self):
+        for text, mode in [('Pracar FourtH MoDe', 'Plagal 4'),
+                           ('Piagai First Mode', 'Plagal 1'),
+                           ('Fourth Mode', 'Tone 4'),
+                           ('Prayer Fourth Mode', 'Tone 4'),
+                           ('Pracar\nFourth Mode', 'Tone 4'),
+                           ('Title Pracar Fourth Mode', 'Tone 4'),
+                           ('Pracar Fourth Mode ends', 'Tone 4')]:
+            with self.subTest(text=text), \
+                    patch.object(ocr, 'program', return_value='tesseract'), \
+                    patch.object(ocr, 'resolve_ocr_languages', return_value=self.languages), \
+                    patch('subprocess.run', return_value=subprocess.CompletedProcess(
+                        [], 0, stdout=f'Title\n{text}\n')):
+                header, lyrics = byz_scan._ocr_header_and_lyrics(self.image, self.rows, 1)
+                self.assertEqual(byz_scan._parse_scan_mode_text(header)[2], mode)
+                self.assertFalse(lyrics)

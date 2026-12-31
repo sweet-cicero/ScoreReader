@@ -1032,7 +1032,14 @@ def _mode_heading(image: np.ndarray, folder: str, program: str, lang: str, data:
                                 env=dict(os.environ, OMP_THREAD_LIMIT='1'))
     except (OSError, subprocess.SubprocessError):
         return ''
-    return (result.stdout or '') if result.returncode == 0 else ''
+    if result.returncode or not result.stdout:
+        return ''
+    # In small capitals, OCR can read both Ls as the same narrow letter and G as C.
+    # Only correct a complete mode heading. Keep the original PDF text and lyrics.
+    return re.sub(
+        r'(?im)^([ \t]*)p([lir1])a[cg]a\2(?=[ \t]+(?:first|second|third|fourth)[ \t]+(?:mode|tone)[ \t]*$)',
+        r'\1Plagal', result.stdout,
+    )
 
 
 def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,

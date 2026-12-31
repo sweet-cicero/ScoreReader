@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Small capitals in printed mode headings
+
+In “Plagal,” the local text reader mistook both Ls for R and the G for C.
+It gave Fourth Mode for a Plagal Fourth Mode heading.
+The correction requires two matching letter shapes and a complete heading on one line.
+It applies only to text from the heading image.
+
+The offline reader matched all 82 printed headings and 92 continuations in the mode comparison.
+On the corrected page, both lyric settings kept all 27 notes and both music exports.
+The 335 pages still matched across the two settings.
+
 ## December 31, 2026. Printed modes on scanned Byzantine pages
 
 When the user disabled lyric recognition, the reader also skipped the printed mode.
