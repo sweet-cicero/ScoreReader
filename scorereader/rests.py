@@ -175,6 +175,74 @@ def piano_entries(layers: dict, plans: dict, pairs: list[tuple[int, int]], rests
                         n['voice'] = 2
 
 
+def _upper_quarter(layers: dict, staff: dict, half: dict, first: float) -> dict | None:
+    """Check the row of a raised half rest for a quarter rest before the entry."""
+    from . import classify
+
+    space = staff['space']
+    center = staff['rows'][2] + half['middle'] * space
+    left, right = round(half['x1'] + 0.5 * space), round(first - space)
+    top, bottom = round(center - 2 * space), round(center + 2 * space)
+    if left < 0 or right <= left or top < 0 or bottom > layers['bare'].shape[0]:
+        return None
+    band = layers['bare'][top:bottom, left:right].astype(np.uint8)
+    if not band.size:
+        return None
+    candidates = []
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(band)[2][1:]:
+        cy = top + y + h / 2
+        if (0.25 * space <= w <= 1.25 * space and 1.2 * space <= h <= 3 * space
+                and abs(cy - center) <= 0.75 * space and 0 < x and x + w < band.shape[1]):
+            candidates.append((int(left + x), int(top + y), int(w), int(h)))
+    if len(candidates) != 1:
+        return None
+    weights = _symnet_weights()
+    if weights is None:
+        return None
+    x, y, w, h = candidates[0]
+    cx, cy = x + w / 2, y + h / 2
+    scores, = classify.classify_points(layers, [(half['staff'], cx, cy)], weights)
+    if not (scores[6] >= 0.90 and sum(scores[:4]) < 0.05):
+        return None
+    return dict(staff=half['staff'], x=cx, x0=x, x1=x + w, top=y, bottom=y + h, kind='quarter',
+                middle=(cy - staff['rows'][2]) / space, length=Fraction(1), neural=True, prob=float(scores[6]))
+
+
+def parallel_rests(layers: dict, staff: dict, columns: list, signs: list[dict],
+                   beats: Fraction | None, detected: list[dict] | None) -> list:
+    """A silent lower voice can have a centered whole rest under two rests in the upper voice."""
+    if (beats not in (None, 4) or len(signs) not in (2, 3) or len(columns) != 1 or not columns[0]
+            or any(n.get('rest') or n['voice'] != 1 or n['length'] != 1 for n in columns[0])):
+        return []
+    first = min(n['x'] for n in columns[0])
+    if any(s.get('dot') or s['x1'] >= first for s in signs):
+        return []
+    blocks = [s for s in signs if s.get('kind') == 'block']
+    if len(blocks) != 2:
+        return []
+    half, whole = sorted(blocks, key=lambda s: s.get('middle', 0))
+    if (not half.get('sits') or half.get('hangs') or half.get('length') != 2 or half.get('middle', 0) > -1.15
+            or not whole.get('hangs') or whole.get('sits') or whole.get('length') != 4
+            or whole.get('middle', 0) < 1.15 or half['x'] >= whole['x']):
+        return []
+    if len(signs) == 3:
+        quarter, = [s for s in signs if s.get('kind') != 'block']
+        if (quarter.get('kind') != 'quarter' or quarter.get('length') != 1 or quarter['x0'] <= half['x1']
+                or abs(quarter.get('middle', 0) - half['middle']) > 0.75):
+            return []
+    else:
+        quarter = _upper_quarter(layers, staff, half, first)
+        if quarter is None:
+            return []
+        if detected is not None:
+            detected.append(quarter)
+
+    def event(rest, voice):
+        return dict(x=rest['x'], voice=voice, length=rest['length'], place=0, head={}, stem_x=None, rest=True)
+
+    return [[event(half, 1), event(whole, 2)], [event(quarter, 1)]]
+
+
 def _entry_symbols(bare, staff, edge, first):
     """Check two small rests before the first note of a handwritten bar."""
     space, rows = staff['space'], staff['rows']

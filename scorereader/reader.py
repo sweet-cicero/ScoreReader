@@ -353,7 +353,9 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
                          bar_beats: Fraction | None = None,
                          meter_changes: list[tuple[float, tuple[int, int, str | None]]] | None = None,
                          printed_photocopy: bool = False,
-                         sibling_bar_beats: dict[int, Fraction] | None = None) -> tuple[list[list[list[dict]]], list[dict]]:
+                         sibling_bar_beats: dict[int, Fraction] | None = None, *,
+                         layers: dict | None = None, detected: list[dict] | None = None,
+                         inherited_meter: bool = False) -> tuple[list[list[list[dict]]], list[dict]]:
     """Inserts shared-column and non-spanned rests into bar plans before build_staff() so onsets advance cleanly.
 
     Returns (updated_plan, leftover_single_voice_rests) where leftover rests overlap another voice's notes,
@@ -394,6 +396,13 @@ def _insert_shared_rests(staff: dict, plan: list[list[list[dict]]], bars: list[f
         cols = bar_map.get(m_idx)
         if cols and len(m_rests) == 1 and _rests_mod.rest_above_ison(cols, m_rests[0], space, bar_beats):
             continue
+        if cols and layers is not None:
+            # A meter from the previous page can belong to another movement.
+            carried = inherited_meter and not any(slot <= m_idx for slot in change_by_bar)
+            opening = _rests_mod.parallel_rests(layers, staff, cols, m_rests, None if carried else bar_beats, detected)
+            if opening:
+                bar_map[m_idx] = opening + cols
+                continue
         bar_events = [ev for col in (cols or []) for ev in col if not ev.get('rest')]
         if not bar_events and sibling_bar_beats and m_idx in sibling_bar_beats:
             sib_b = sibling_bar_beats[m_idx]
@@ -10191,7 +10200,8 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             staff, plans[index], bars[index], staff_rests, space, bar_beats,
             meter_changes=(meter_changes.get(index) if _printed_photocopy_page else None),
             printed_photocopy=_printed_photocopy_page,
-            sibling_bar_beats=_sys_slot_durs.get(int(staff['system'])),
+            sibling_bar_beats=_sys_slot_durs.get(int(staff['system'])), layers=layers, detected=all_rests,
+            inherited_meter=opening_meter is None and meter_before is not None,
         )
         if width == 1:
             plan_with_rests = scan_barlines.retain_recitation(layers['ink'], staff, bars[index], plan_with_rests)

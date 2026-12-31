@@ -5,6 +5,27 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. Rests before a late entry
+
+A review of 4,959 rests on 2,315 scanned pages found three possible cases.
+Two copies of one passage showed the same error.
+The upper voice had a half rest and a quarter rest before a note on beat four.
+The lower voice had a whole rest.
+
+ScoreReader now starts the two voices together.
+If the first pass misses the upper quarter rest, SymNet checks the ink in the same row.
+The model gave the rest a score of 99.7% in each copy.
+The check rejects uncertain symbols, dotted rests and a different printed meter.
+
+| Test in each copy | Old entry | New entry |
+|---|---|---|
+| Page alone | Beat three | Beat four |
+| Page after a three-beat movement | Beat seven | Beat four |
+
+Only the start time of one of the 180 notes changed in each copy.
+The control page kept all 290 notes and four markings.
+A separate example checks the entry and its dynamic in MusicXML and ABC.
+
 ## December 29, 2026. Notehead size on short scores
 
 A short exercise with seven sharps had more thick crossbars than notes.
