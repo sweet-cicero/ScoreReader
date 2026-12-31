@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. Tenor and treble clefs in the same book
+
+One movement used a tenor clef. The next movement started with soprano and alto parts.
+The previous octave shift continued into the upper part on four pages.
+ScoreReader now checks the upper part of a two-staff system for repeated treble clefs with complete tails.
+A single clef or a possible octave mark does not cancel the previous shift.
+
+The five-page comparison covered 935 notes.
+The tenor page kept its original pitches.
+The next 17 upper staves moved 476 notes up one octave.
+The reader and both exports matched all 29 timed marks, including seven corrected pitches.
+Check other books for changes to octave signs.
+
 ## December 30, 2026. Key signatures after a divider
 
 A book can contain movements with different key signatures.

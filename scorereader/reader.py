@@ -855,6 +855,27 @@ def _distinct_filled_heads(one: dict, other: dict, space: float) -> bool:
             and all(0.72 * space <= h['y1'] - h['y0'] + 1 <= 1.4 * space for h in (one, other)))
 
 
+def _carry_octaves(clefs: list[str], previous: list[str] | None, staves: list[dict],
+                   starts: list[dict], width: int) -> None:
+    """Keep an earlier tenor clef unless the new upper part clearly uses ordinary treble clefs."""
+    if not previous or len(previous) != width or 'G8vb' not in previous:
+        return
+    for number, prior in enumerate(previous):
+        if prior != 'G8vb':
+            continue
+        own = [i for i, staff in enumerate(staves) if staff['number'] == number]
+        # A new movement can put the sopranos where the tenors were.
+        # A long tail can include a damaged 8. Require intact tails on at least two systems.
+        if width == 2 and number == 0 and len(own) >= 2 and all(
+            clefs[i] == 'G' and starts[i]['clef'] == 'G' and not starts[i].get('eight')
+            and starts[i]['over'] >= 0 and 0.9 <= starts[i]['under'] < 2 for i in own
+        ):
+            continue
+        for i in own:
+            if clefs[i] == 'G':
+                clefs[i] = 'G8vb'
+
+
 def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before: int | None = None,
               clefs_before: list[str] | None = None, key_hymn: int | None = None, ties_before: list | None = None,
               layers: dict | None = None, meter_before: tuple | None = None) -> dict:
@@ -8079,11 +8100,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
             if marked and len(marked) >= OCTAVE * len(own):
                 for index in own:
                     clefs[index] = 'G8vb'
-    # When the prior page established G8vb on a staff slot, keep G8vb on continuation pages.
-    if clefs_before and len(clefs_before) == width:
-        for index, staff in enumerate(staves):
-            if clefs[index] == 'G' and clefs_before[staff['number']] == 'G8vb':
-                clefs[index] = 'G8vb'
+    _carry_octaves(clefs, clefs_before, staves, begin['starts'], width)
     system_clefs = dict(zip(part_numbers, clefs))
     # The ison's letters over the staves of a chant page, and the breve that a print sets under a letter for the
     # ison's note: it is no note of the melody (scorereader.drone.BREVE).
