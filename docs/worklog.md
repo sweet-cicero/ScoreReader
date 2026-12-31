@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. A dynamic above adjacent whole notes
+
+A scan placed two simultaneous whole notes side by side.
+The nearest head belonged to the lower voice.
+If both voices hold the chord for the same duration, check the position of the dynamic above the chord.
+
+The review covered 1,282 dynamic levels on 2,315 scanned pages.
+Of 28 possible held chords in the book results, one needed the upper voice.
+The change moved the `p` mark from voice 2 to voice 1.
+The 290 notes on the page did not change.
+The reader and both exports matched all 21 timed references.
+Check the other dynamics in the complete books.
+
 ## December 30, 2026. Meter at the end of a page
 
 A page opened in 3/2 and ended in 2/2.

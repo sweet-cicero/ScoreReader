@@ -671,6 +671,16 @@ def _nearest(points: list[_Anchor], symbol: dict, staff: dict, space: float) -> 
             first = min(after, key=lambda p: (p.voice, abs(p.x - x)))
     shared = column(first)
     scan = 'rows' in staff
+    # A print can place simultaneous whole notes side by side.
+    # A level above both heads belongs to the upper voice when both voices hold the same chord.
+    if (scan and symbol['mark'] in LEVELS and symbol['y'] < staff['rows'][0] and first.voice == 2
+            and not first.rest and not first.onset and first.length >= 4):
+        chord = [p for p in points if p.bar == first.bar]
+        if all(not p.rest and not p.onset and p.length == first.length for p in chord):
+            for upper in chord:
+                if (upper.voice == 1 and abs(upper.x - first.x) <= 3 * space
+                        and min(first.x, upper.x) <= x <= max(first.x, upper.x)):
+                    return upper
     # A level under the first moving quarter belongs to that line when the upper voice holds a whole note.
     if (scan and symbol['mark'] in LEVELS and symbol['y'] > staff['rows'][-1] and not first.onset
             and any(p.voice == 1 and not p.rest and p.length == 4 for p in shared)):
