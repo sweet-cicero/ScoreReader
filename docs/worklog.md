@@ -5,6 +5,23 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Printed modes on scanned Byzantine pages
+
+When the user disabled lyric recognition, the reader also skipped the printed mode.
+This changed the music on 118 pages.
+ScoreReader now reads only the heading above the first row when lyric recognition is off.
+If the local text reader cannot read the heading, the existing pitch estimate still applies.
+
+The offline test covered 116 files with 293 scanned pages and 42 other Byzantine pages.
+With lyrics on and off, all 33,991 notes and all 96 reference markings agreed.
+After removal of titles and lyrics, both exports agreed on all 335 pages.
+The previous version also read a decorated initial as a note on one page.
+
+The displayed mode changed on 174 pages.
+A separate check used 82 printed headings and 92 continuations.
+The reader matched 173 modes.
+Both settings missed the word “Plagal” in one decorated heading.
+
 ## December 30, 2026. Instructions on scanned Byzantine pages
 
 Lyric recognition could split a repeat into separate words.

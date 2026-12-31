@@ -1017,20 +1017,46 @@ def _predict_geometric(crops: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.nd
 # ---------------------------------------------------------------------------
 # Stage 4: Decode classified columns -> Byzantine events -> MusicXML
 # ---------------------------------------------------------------------------
+def _mode_heading(image: np.ndarray, folder: str, program: str, lang: str, data: str | None) -> str:
+    """Read only the text above the first row of neumes."""
+    import subprocess
+
+    path = Path(folder) / 'hdr.png'
+    if not cv2.imwrite(str(path), image):
+        return ''
+    command = [program, str(path), 'stdout', '-l', lang, '--psm', '6']
+    if data:
+        command.extend(['--tessdata-dir', data])
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=15,
+                                env=dict(os.environ, OMP_THREAD_LIMIT='1'))
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return (result.stdout or '') if result.returncode == 0 else ''
+
+
 def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
                            use_tesseract: bool = False,
                            language_spec: str | None = None,
                            detected: dict | None = None) -> tuple[str, list[dict]]:
-    """Optionally reads title/mode text (above row 0) and lyric bands (below rows) using Tesseract."""
-    if not use_tesseract or not rows:
+    """Read printed mode headings independently of the option for scanned lyrics."""
+    if not rows:
         return '', []
-    import subprocess
+    bottom = max(0, rows[0].get('y_top', 0) - int(4 * scale))
+    has_heading = bottom >= max(1, int(80 * scale))
+    if not use_tesseract and not has_heading:
+        return '', []
     import tempfile
     from . import ocr as _ocr, scripts as _scripts  # noqa: PLC0415
 
     prog = _ocr.program()
     if not prog:
         return '', []
+    if not use_tesseract:
+        # The mode parser reads English instructions. Do not inspect the lyric bands for a language.
+        _, _, _, data, _ = _ocr.resolve_ocr_languages('eng')
+        with tempfile.TemporaryDirectory() as td:
+            return _mode_heading(clean[:bottom], td, prog, 'eng', data.get('eng')), []
     raw_spec = _scripts.resolve_language(
         language_spec if language_spec is not None else _ocr.setting('OCR_LANGUAGE', _ocr.LANGUAGE),
         default=_ocr.LANGUAGE,
@@ -1123,23 +1149,9 @@ def _ocr_header_and_lyrics(clean: np.ndarray, rows: list[dict], scale: float,
             detected['language'] = eff_lang
         eff_langs = [c for c in eff_lang.split('+') if c] or ['eng']
 
-        # 2. Read header region above row 0 to detect "Tone 4", "Plagal 2", etc.
-        hdr_bot = max(0, rows[0]['y_top'] - int(4 * scale))
-        if hdr_bot >= int(80 * scale):
-            hp = Path(td) / 'hdr.png'
-            cv2.imwrite(str(hp), clean[:hdr_bot, :])
-            hdr_lg = 'eng' if 'eng' in eff_langs else eff_langs[0]
-            hdr_dir = primary_by_code.get(hdr_lg)
-            try:
-                res = subprocess.run(
-                    [prog, str(hp), 'stdout', '-l', hdr_lg, '--psm', '6']
-                    + (['--tessdata-dir', hdr_dir] if hdr_dir else []),
-                    capture_output=True, text=True, timeout=15,
-                    env=dict(os.environ, OMP_THREAD_LIMIT='1'),
-                )
-                header_text = res.stdout or ''
-            except (OSError, subprocess.SubprocessError):
-                pass
+        if has_heading:
+            lang = 'eng' if 'eng' in eff_langs else eff_langs[0]
+            header_text = _mode_heading(clean[:bottom], td, prog, lang, primary_by_code.get(lang))
 
         page_vocab: dict[str, dict[str, str]] = {lg: {} for lg in eff_langs if lg != 'eng'}
         fl_cache: dict[tuple[int, str], list[tuple[str, float, float, float]]] = {}
