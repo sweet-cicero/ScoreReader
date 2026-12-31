@@ -1637,6 +1637,30 @@ def _paired_sharps(layers: dict, starts: list[dict], clefs: list[str]) -> dict[i
     return result
 
 
+def _unsigned_page(layers, rows, book):
+    """Check the printed clefs before a book key replaces a page vote of zero."""
+    if not book or not KEY_SYSTEM or vote_key(rows) or headnet.weights() is None:
+        return False, None
+
+    def visible(row):
+        # A wide clef can contain a damaged sign. A single staff needs a clear gap after the clef.
+        if row['clef'] != 'G' or row['over'] < 0 or row['under'] < 0.9:
+            return False
+        height = 4 + row['over'] + row['under']
+        limit = LOST_CLEF if len(rows) == 1 else max(4, height / 2)
+        return row['wide'] <= limit
+
+    if not any(visible(row) for row in rows):
+        return False, None
+    from . import signature_net
+
+    params = signature_net.weights()
+    if params is None:
+        return False, None
+    readings = signature_net.predict(layers, params)
+    return signature_net.book_context(layers['staves'], rows, readings, book, KEY_SYSTEM)
+
+
 def _confirm_signature(layers, rows, keys, key, book):
     """Check a printed signature only if the book overrules the page vote."""
     if book is None or key != book or not KEY_SYSTEM or len(rows) < 2:
@@ -1667,6 +1691,10 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
     or more, and a treble staff when it is not."""
     staves = layers['staves']
     starts = [read_start(layers, index) for index in range(len(staves))]
+    local, sections = _unsigned_page(layers, starts, key_hymn)
+    if local:
+        # Let the local detectors check for signs that touch the clef.
+        key_before = key_hymn = None
     key = page_key(starts, vote_key(starts, key_before), key_hymn)
     # Fallback for handwritten key signatures touching the clef (swallowed inside clef x0..x1):
     # when rule voting returns 0, scan the narrow clef-tail zone with offline AccNet for strong consensus (-1, +1, +2).
@@ -1998,6 +2026,8 @@ def read_starts(layers: dict, key_before: int | None = None, clefs_before: list[
         for i, start in enumerate(starts):
             keys[i], clefs[i] = start['key'], start['clef']
             ends[i] = max(start['end'], (start.get('time') or {}).get('x1', 0))
+    if sections is not None:
+        key, keys = sections[0], sections
     # The model can confirm a key. It does not locate the first note.
     confirmed = _confirm_signature(layers, starts, keys, key, key_hymn)
     if confirmed != keys and len(set(confirmed)) == 1:

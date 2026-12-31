@@ -2266,7 +2266,7 @@ def run_tier3(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
         p = run_cli(['hymn', str(pdf_3p_3v), '--pages', '1,2', '--out', str(out), '--tesseract', '--abc', '--name', 'Combo3'])
         assert p.returncode == 0, p.stderr
         abc = (out / 'Combo3.abc').read_text(encoding='utf-8')
-        assert '[M:3/4]' in abc and 'K:G' in abc, f'missing meter change / voted key:\n{abc}'
+        assert '[M:3/4]' in abc and '[K:G]' in abc, f'missing meter or key change:\n{abc}'
         w_lines = [ln for ln in abc.splitlines() if ln.startswith('w: ')]
         assert w_lines in (
             [
@@ -2284,9 +2284,19 @@ def run_tier3(stats: RunnerStats, use_external: bool, tmp_dir: Path) -> None:
             out / 'Combo3.abc', out / 'Combo3.musicxml', out / 'Combo3.hymn.json',
             use_external=use_external, force_strict=True,
         )
-        _assert_parsed(parsed, voices=1, bars=4, min_notes=8, meter=(4, 4, None), key=1)
-        assert parsed['voices']['P1']['bars'][2]['time'] == (3, 4, None)
-        return '--pages 1,2 + [M:3/4] + K:G + 3v'
+        _assert_parsed(parsed, voices=1, bars=4, min_notes=8, meter=(4, 4, None), key=0)
+        # The first page has no sharps. The second page starts with one sharp and a new meter.
+        bars = parsed['voices']['P1']['bars']
+        assert [bar['key'] for bar in bars] == [0, 0, 1, 1]
+        assert [bar['time'] for bar in bars] == [(4, 4, None)] * 2 + [(3, 4, None)] * 2
+        for page, fifths in ((1, 0), (2, 1)):
+            name = f'Combo3-p{page}'
+            local, _, _ = validate_abc_outputs(
+                out / f'{name}.abc', out / f'{name}.musicxml', use_external=False, force_strict=True,
+            )
+            assert local['header']['K'] == fifths
+            assert [bar['key'] for bar in local['voices']['P1']['bars']] == [fifths, fifths]
+        return '--pages 1,2 + [M:3/4] + K:C to K:G + 3v'
 
     def t3_4_degraded_photocopy_2p_satb_2v() -> str:
         pdf_deg = render_musicxml_pages_to_pdf([satb_p1, satb_p2], t3_dir / 'satb_photo_2p.pdf', degrade_fn=degrade_photocopy, seed=88)

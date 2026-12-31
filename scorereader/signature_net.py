@@ -1,7 +1,7 @@
 """Count sharps and flats at the start of a scanned staff.
 
 The network sees a strip that starts just before the left staff edge.
-It returns a sequence of blank, sharp, or flat predictions. Zero signs give no evidence for a key change.
+It returns a sequence of blank, sharp, or flat predictions. Check a blank result against the clef and the other staves.
 """
 from __future__ import annotations
 
@@ -68,6 +68,51 @@ def predict(layers: dict, params: dict) -> list[int | None]:
                 np.maximum(x, 0, out=x)
         result.extend(decode(row) for row in x[:, 0].argmax(axis=2))
     return result
+
+
+def _transition(staves, rows, readings, book):
+    """Check for one change between a signed passage and a passage without a key signature."""
+    signs = set(readings) - {0}
+    if len(signs) != 1 or None in signs:
+        return None
+    sign, = signs
+    systems = [s['system'] for s in staves]
+    printed = [r['key'] for r in rows]
+    if readings[-1] == sign:
+        # The model must see the new key on every staff. Check one sign sequence per system.
+        cut = readings.index(sign)
+        if (2 <= cut <= len(rows) - 2 and systems[cut - 1] != systems[cut]
+                and not any(printed[:cut]) and all(k == sign for k in readings[cut:])
+                and all(k in (0, sign) for k in printed[cut:])):
+            confirmed = {systems[i] for i in range(cut, len(rows)) if printed[i] == sign}
+            if confirmed == set(systems[cut:]):
+                return readings
+
+    # A chant can repeat the time signature at each new phrase.
+    # The model can read the first common time symbol as another flat.
+    if readings[0] == printed[0] == book and len(set(systems)) == len(rows):
+        cut = next((i for i, k in enumerate(printed) if k != book), len(rows))
+        if (not any(printed[cut:]) and readings[cut:].count(0) >= 2
+                and sum(bool(row.get('time')) for row in rows[cut:]) >= 2):
+            return printed
+    return None
+
+
+def book_context(staves: list[dict], rows: list[dict], readings: list[int | None],
+                 book: int, tolerance: float) -> tuple[bool, list[int] | None]:
+    """Decide whether to read the page independently. Return staff keys for a confirmed change of movement."""
+    if readings.count(None) * 2 >= len(rows):
+        return False, None
+    split = _transition(staves, rows, readings, book)
+    if split is not None:
+        return True, split
+    votes = readings.count(book)
+    if votes >= 2 and rows[0]['key'] == book:
+        return False, None
+    visible = any(row['key'] == book and row['miss'] <= tolerance for row in rows)
+    if votes == len(rows) or (votes * 2 >= len(rows) and visible):
+        return False, None
+    return True, None
 
 
 def confirm(staves: list[dict], rows: list[dict], keys: list[int], readings: list[int | None],

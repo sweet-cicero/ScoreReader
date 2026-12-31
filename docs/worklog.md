@@ -5,6 +5,28 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. Printed keys that disagree with the book
+
+A book can repeat one key across many songs and use another key in a short movement.
+When the book suggests a key and the page has no clear vote, compare the staff openings with the local model.
+Keep the book key if the printed signs support it.
+Require agreement between the two detectors before a change within the page.
+
+The review selected 117 difficult pages with 794 staff openings.
+The earlier book results matched 163 of the 744 legible openings.
+The new recognition check matched all 744.
+It changed 86 pages in 24 files and kept the same clefs.
+Of 50 unclear openings outside the percentage, nine changed.
+Three additional development pages changed.
+The complete book check used 55 files and 201 pages.
+Both exports matched all 1,278 legible openings.
+The check excluded 89 unclear openings.
+
+One generated test used the book key for the first page of a two-page selection.
+The original score starts with no sharps and adds one sharp on the second page.
+The earlier reader wrote one sharp on both pages.
+The test now checks the key and meter in each measure and the key in both page files.
+
 ## December 30, 2026. A dynamic above adjacent whole notes
 
 A scan placed two simultaneous whole notes side by side.
