@@ -185,6 +185,17 @@ The copy check uses PyMuPDF to compare PDF pages with conflicting labels.
 It reports conflicts for unique marks at identical coordinates on pages with identical rendered images.
 Review each conflict against the printed score. The check keeps both labels unchanged.
 
+To check for small differences in the print, add `--similar` to the copy check.
+This option also reports possible conflicts with `"review": true`.
+Both pages must have the same set of labeled symbols and text.
+Each symbol must have one matching position within half a PDF point on each axis.
+At 144 dpi, at least 99% of each page’s ink must be within two pixels of ink on the other page.
+
+Check the printed notes, barlines, and words before you use these results.
+Similar pages can have different music.
+The command returns a nonzero status for exact conflicts and for possible conflicts that need review.
+The check does not change the accuracy counts.
+
 For tempo or note marks, use the corresponding reference file in both argument positions.
 Use `--pitch-reference` for accidentals. The audit excludes accidentals from `--mark-reference`.
 

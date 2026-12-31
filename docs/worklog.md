@@ -5,6 +5,23 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Review conflicting labels on similar PDF pages
+
+Small differences in the printed positions can hide a conflict between reference labels.
+The optional `--similar` check compares the ink on both pages and the locations of the supplied symbols.
+It reports possible conflicts separately. The original check and all accuracy counts stay the same.
+
+The comparison covered 150,847 reference labels.
+The original check found three pairs of conflicting labels on identical page images.
+The new check found two additional pairs for review.
+One pair assigns the same printed `pp` to different staves.
+The other pair has different timing for a sharp. One version has an additional quarter note before the sharp.
+
+A trial moved a centered dynamic to the upper entry when the lower staff held a chord.
+In 607 digital pages with 2,510 levels, this changed two copies of one passage.
+It recovered one partial label and lost one timed match in both exports.
+The reader keeps its previous assignment. All 2,481 fully timed levels in this check still match.
+
 ## December 31, 2026. Separate ABC meter and duration checks
 
 The ABC benchmark tested two optional restrictions together.
