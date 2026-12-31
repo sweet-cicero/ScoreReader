@@ -2179,6 +2179,28 @@ def paired_whole_time(layers: dict, starts: list[dict], ends: list[float]) -> No
         ends[i] = max(ends[i], sign['x1'])
 
 
+def closing_meter(parts: list[list[dict]], opening: tuple | None) -> tuple | None:
+    """Carry a repeated time signature into the next page after a meter change.
+
+    The last change must agree across at least two parts. Require the same evidence at one earlier measure.
+    A single uncertain change can otherwise affect all pages that follow it.
+    """
+    changes = {}
+    for part in parts:
+        for i, bar in enumerate(part):
+            if bar.get('time') is not None:
+                changes.setdefault(i, []).append(bar['time'])
+    if not changes:
+        return opening
+    final = changes[max(changes)]
+    candidate = final[0]
+    if candidate == opening or len(final) < 2 or any(t != candidate for t in final):
+        return opening
+    if sum(len(row) >= 2 and all(t == candidate for t in row) for row in changes.values()) >= 2:
+        return candidate
+    return opening
+
+
 def page_meter(layers: dict, starts: list[dict], times: dict[int, list[dict]],
                ends: list[float]) -> tuple[tuple[int, int, str | None] | None, dict[int, list[tuple[float, tuple[int, int, str | None]]]]]:
     """Determines the opening meter of a page (voted across System 0 staves) and any mid-page meter changes.

@@ -10936,7 +10936,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     out_key = keys[-1] if (keys and len(keys) >= 3 and keys[-1] == keys[-2] == keys[-3]) else key
     return {'musicxml': musicxml(parts, title, names), 'parts': parts, 'names': names, 'notes': notes, 'part_notes': part_notes, 'title': title,
             'staves': len(staves), 'systems': len({staff['system'] for staff in staves}), 'key': out_key, 'clefs': clefs, 'layers': layers,
-            'meter': effective_meter, 'opening_meter': opening_meter,
+            'meter': _meter_mod.closing_meter(parts, effective_meter), 'opening_meter': opening_meter,
             'system_clefs': [system_clefs[number] for number in sorted(system_clefs)],
             'ties_out': outgoing(heads, part_numbers, parts),
             'heads': heads, 'note_signs': found, 'starts': begin['starts'], 'ends': ends, 'bars': bars, 'signs': symbols['signs'],

@@ -5,6 +5,21 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 30, 2026. Meter at the end of a page
+
+A page opened in 3/2 and ended in 2/2.
+The reader used 3/2 on the next page. It assigned a `pp` mark to voice 2. The reference specified voice 1.
+Use the closing meter if two or more parts confirm it at two or more measures.
+Keep a time signature that the next page supplies.
+
+The comparison covered 2,065 scanned pages in books with multiple pages.
+Of the 14 pages that received a different meter, eight had their own time signatures.
+Separate checks covered the other six pages and 1,257 notes.
+The reader and both exports matched 43 timed marks.
+These include one correction in each of two copies.
+One more reference lacked a complete assignment.
+Check the meter and note lengths again in the combined scores.
+
 ## December 30, 2026. Tenor and treble clefs in the same book
 
 One movement used a tenor clef. The next movement started with soprano and alto parts.
