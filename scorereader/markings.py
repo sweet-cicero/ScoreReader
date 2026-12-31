@@ -115,8 +115,10 @@ DIRECTIONS = {
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
 }
 _DIRECTION_MARKS = frozenset(DIRECTIONS) | {'metronome'}
-ARTICULATIONS = frozenset({'staccato', 'accent', 'strong-accent', 'tenuto', 'breath-mark', 'breath-mark-upbow', 'caesura'})
-ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement'})
+ARTICULATIONS = frozenset({'staccato', 'accent', 'left-angle', 'strong-accent', 'tenuto',
+                           'breath-mark', 'breath-mark-upbow', 'caesura'})
+ORNAMENTS = frozenset({'trill-mark', 'mordent', 'inverted-mordent', 'turn', 'inverted-turn', 'tremblement',
+                       'single-wave'})
 ACCIDENTALS = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
 ACCIDENTAL_ALTERS = {name: alter for alter, name in ACCIDENTALS.items()}
 # The arrow gives a tuning direction. Keep the base pitch if the score gives no interval.

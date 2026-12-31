@@ -24,7 +24,8 @@ from bench.markings_reference import (
     _ENDING_TITLE, _ENGLISH_TEMPO, _FONTS, _glyph, _staccato_rows, _subset_fonts, _visible_spans,
 )
 
-_NOTE_MARKS = {'accent', 'strong-accent', 'staccato', 'tenuto', 'fermata', 'breath-mark', 'caesura', 'trill', 'turn', 'mordent'}
+_NOTE_MARKS = {'accent', 'strong-accent', 'staccato', 'tenuto', 'fermata', 'breath-mark', 'caesura',
+               'trill', 'turn', 'mordent', 'single-wave'}
 _LEVELS = {'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'sfz'}
 _TEMPO = {word.replace(' ', '-') for word in _ENGLISH_TEMPO} | {
     'metronome', 'adagio', 'allegro', 'allegretto', 'andante', 'andantino',

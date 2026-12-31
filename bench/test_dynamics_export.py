@@ -434,14 +434,17 @@ class DynamicsExport(unittest.TestCase):
         abc, root = self.check_score([[bar]])
         self.assertIn('!breath!!fermata!z4', abc)
         articulations = root.findall('.//articulations/*')
-        self.assertEqual({n.tag for n in articulations}, ARTICULATIONS - {'breath-mark-upbow'})
+        self.assertEqual({n.tag for n in articulations},
+                         (ARTICULATIONS - {'breath-mark-upbow', 'left-angle'}) | {'other-articulation'})
+        self.assertEqual([n.text for n in articulations if n.tag == 'other-articulation'], ['<'])
         self.assertEqual([n.text for n in articulations if n.tag == 'breath-mark'].count('upbow'), 1)
         self.assertEqual([n.get('type') for n in articulations if n.tag == 'strong-accent'], ['up'])
         self.assertIn('[r:"upbow1"]', abc)
         self.assertIn('!marcato!', abc)
         self.assertEqual({n.tag for n in root.findall('.//ornaments/*')},
-                         (ORNAMENTS - {'tremblement'}) | {'other-ornament'})
-        self.assertEqual(root.find('.//other-ornament').get('smufl'), 'ornamentTremblementCouperin')
+                         (ORNAMENTS - {'tremblement', 'single-wave'}) | {'other-ornament'})
+        self.assertCountEqual([(n.text, n.get('smufl')) for n in root.findall('.//other-ornament')],
+                              [('Tremblement', 'ornamentTremblementCouperin'), ('~', None)])
         self.assertEqual(len(root.findall('.//note/rest')), 1)
 
     def test_inverted_hold_on_a_chord_and_a_rest(self):

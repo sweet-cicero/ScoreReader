@@ -5,6 +5,20 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Left angles and waves on single notes
+
+The reader checks a short left angle against the note and an earlier accent.
+It rejects a hairpin with arms of equal length.
+The reader checks the wave above a note for nearby digits.
+A wave between tempo numbers does not indicate an ornament.
+MusicXML and ABC keep each sign and its position above or below the note.
+
+The checks found one left angle and two waves on three digital pages.
+Both exports matched the signs in the original and separate voices.
+In all, the check covered 74 music pages with 12,571 notes.
+Both exports matched all 40 timed directions and note marks.
+Eight other marks have more than one possible assignment.
+
 ## December 31, 2026. Holds in a separate music font
 
 Some scores store upright and inverted fermatas in a separate PDF font.

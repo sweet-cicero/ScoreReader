@@ -14,6 +14,17 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_wave_between_tempo_digits_and_above_a_note(self):
+        wave = _run('Maestro', '\uf07e', x=18, y=70, width=5.72)
+        note = _run('Maestro', 'œ', x=18, y=92)
+        mark, = _page([wave, note])['marks']
+        self.assertEqual(mark['mark'], 'single-wave')
+        for digit in ('7', '\uf037', '\ue087'):
+            mark = _run('Maestro', digit, x=26, y=70)
+            self.assertFalse(any(m['mark'] == 'single-wave' for m in _page([mark, wave, note])['marks']))
+        numbers = [_run('Maestro', 'º', x=12, y=70), _run('Maestro', '∞', x=25, y=70)]
+        self.assertFalse(_page([wave, note, *numbers])['marks'])
+
     def test_separate_fermata_font(self):
         clef = _run('Petrucci', '&', x=5, y=100)
         note = _run('Petrucci', 'œ', x=30, y=95)

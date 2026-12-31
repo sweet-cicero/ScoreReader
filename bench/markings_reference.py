@@ -191,6 +191,8 @@ def _glyph(font: str, code: int, width: float) -> str | None:
     if code in (0xF0CF, 0xF0FA, 0xF0F6):
         return 'head'
     if font == 'Maestro':
+        if ch == '~' and abs(width - .286) < .001:
+            return 'single-wave'
         if ch == 'O' and abs(width - 0.300) < 0.002:
             return 'head'
         if ch == '\ufffd':
@@ -1308,7 +1310,7 @@ def _tempo_word(run, size, font, spans, tempos):
 
 
 def _page(spans: list[dict], page=None) -> dict:
-    groups = {'head': [], 'treble': [], 'bass': []}
+    groups = {'head': [], 'treble': [], 'bass': [], 'single-wave': []}
     marks = []
     signs = []
     origins = {}
@@ -1448,6 +1450,14 @@ def _page(spans: list[dict], page=None) -> dict:
         positions = {(s['x'], s['y'], s['mark']) for s in other}
         unclear = [s for s in unclear if (s['x'], s['y'], s['mark']) not in positions]
     marks.extend(_staccato_rows(dots, groups['head']))
+    for wave in groups['single-wave']:
+        x, y, size = wave['x'], wave['y'], wave['size']
+        if any(abs(x - u) < .8 * size and abs(y - v) < .15 * size
+               and (chr(c) in 'º¡™£¢∞§¶•ª0123456789' or 0xF030 <= c <= 0xF039 or 0xE080 <= c <= 0xE089)
+               for row in spans for c, _, (u, v), _ in row['chars']):
+            continue
+        if any(abs(x - h['x']) < .25 * size and 0 < h['y'] - y < 2 * size for h in groups['head']):
+            marks.append(wave)
     marks.extend(_printed_carets(page, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
             'key_accidentals': keys, 'unclear_accidentals': unclear, **({'non_note_accidentals': other} if other else {})}

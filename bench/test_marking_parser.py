@@ -170,6 +170,23 @@ class MarkingParserTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(AssertionError):
                 assert_abc_markings([[bar]], parse_abc(abc.replace(f'"_{text}"', f'"^{text}"')))
 
+    def test_single_wave(self):
+        note = _note(0, 1, 1, 'D', 4, ornaments=['single-wave'], mark_placement={'single-wave': 'above'})
+        abc, xml = self.check_score(dict(key=0, clef='G', notes=[note]))
+        self.assertIn('"^~"', abc)
+        self.assertIn('<other-ornament placement="above">~</other-ornament>', xml)
+        with self.assertRaises(AssertionError):
+            assert_abc_markings([[dict(notes=[note])]], parse_abc(abc.replace('"^~"', '')))
+
+    def test_left_angle_on_a_single_note(self):
+        note = _note(0, 1, 1, 'E', 4, articulations=['left-angle'], mark_placement={'left-angle': 'below'})
+        abc, xml = self.check_score(dict(key=0, clef='G', notes=[note]))
+        self.assertIn('"_<"', abc)
+        self.assertIn('<other-articulation placement="below">&lt;</other-articulation>', xml)
+        self.assertNotIn('<wedge', xml)
+        with self.assertRaises(AssertionError):
+            assert_abc_markings([[dict(notes=[note])]], parse_abc(abc.replace('"_<"', '"^<"')))
+
     def test_chord_rest_and_grace(self):
         marks = dict(articulations=['accent', 'tenuto', 'staccato'], ornaments=sorted(ORNAMENTS))
         bar = dict(key=1, clef='G', notes=[
@@ -184,7 +201,10 @@ class MarkingParserTest(unittest.TestCase):
         self.assertEqual(xml.count('<fermata/>'), 2)
         self.assertIn('<other-ornament smufl="ornamentTremblementCouperin">Tremblement</other-ornament>', xml)
         self.assertIn('"^Tremblement"', abc)
-        for name in (ARTICULATIONS | ORNAMENTS) - {'tremblement', 'strong-accent', 'breath-mark-upbow'}:
+        self.assertIn('<other-ornament>~</other-ornament>', xml)
+        self.assertIn('"^~"', abc)
+        for name in (ARTICULATIONS | ORNAMENTS) - {'tremblement', 'single-wave', 'strong-accent',
+                                                       'breath-mark-upbow', 'left-angle'}:
             self.assertIn(f'<{name}/>', xml)
 
     def test_explicit_accidentals(self):

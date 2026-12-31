@@ -730,9 +730,10 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                             for label in _tempo_labels(text):
                                 markings.append(dict(mark='metronome', onset=pos, text=label,
                                                      placement='above' if annotation[1] == '^' else 'below'))
-                        elif text in ('//', 'Tremblement'):
-                            mark = 'caesura' if text == '//' else 'tremblement'
-                            target = articulations if text == '//' else ornaments
+                        elif text in ('//', '<', 'Tremblement', '~'):
+                            mark = {'//': 'caesura', '<': 'left-angle', 'Tremblement': 'tremblement',
+                                    '~': 'single-wave'}[text]
+                            target = ornaments if text in ('Tremblement', '~') else articulations
                             target.append(mark)
                             symbol_sides[len(events), mark] = 'above' if annotation[1] == '^' else 'below'
                         elif word_mark(text):
@@ -1082,7 +1083,7 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                         f'Unmatched parentheses remark in {b_content!r}.')
                     events[index].setdefault('mark_parentheses', []).append(mark)
                 for (index, mark), side in symbol_sides.items():
-                    if mark not in ('caesura', 'tremblement'):
+                    if mark not in ('caesura', 'left-angle', 'tremblement', 'single-wave'):
                         side = side_overrides.pop((index, mark), side)
                     if side:
                         events[index].setdefault('mark_placement', {})[mark] = side
@@ -2281,10 +2282,14 @@ def musicxml_to_parts(xml_path: Path | TextIO, hymn_json_path: Path | None = Non
                         tags = []
                         for node in el.findall(f'notations/{group}/*'):
                             mark = node.tag
+                            if mark == 'other-articulation' and node.text == '<':
+                                mark = 'left-angle'
                             if mark == 'breath-mark' and node.text == 'upbow':
                                 mark = 'breath-mark-upbow'
                             if mark == 'other-ornament' and node.get('smufl') == 'ornamentTremblementCouperin':
                                 mark = 'tremblement'
+                            if mark == 'other-ornament' and node.text == '~':
+                                mark = 'single-wave'
                             if node.get('placement'):
                                 symbols.setdefault('mark_placement', {})[mark] = node.get('placement')
                             tags.append(mark)

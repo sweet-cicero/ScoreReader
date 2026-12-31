@@ -439,7 +439,7 @@ _ABC_SYMBOLS = {
     'trill-mark': '!trill!', 'mordent': '!lowermordent!', 'inverted-mordent': '!uppermordent!',
     'turn': '!turn!', 'inverted-turn': '!invertedturn!',
 }
-_ANNOTATED_SYMBOLS = {'caesura': '//', 'tremblement': 'Tremblement'}
+_ANNOTATED_SYMBOLS = {'caesura': '//', 'left-angle': '<', 'tremblement': 'Tremblement', 'single-wave': '~'}
 
 
 def _remark(text: str) -> str:

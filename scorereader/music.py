@@ -2535,9 +2535,13 @@ def _notations_xml(note: dict, chord: bool = False, ties: tuple | list = ()) -> 
                 placement = f' placement="{side}"' if side else ''
                 if name == 'breath-mark-upbow':
                     tags.append(f'<breath-mark{placement}>upbow</breath-mark>')
+                elif name == 'left-angle':
+                    tags.append(f'<other-articulation{placement}>&lt;</other-articulation>')
                 elif name == 'strong-accent':
                     direction = 'down' if side == 'below' else 'up'
                     tags.append(f'<strong-accent type="{direction}"{placement}/>')
+                elif name == 'single-wave':
+                    tags.append(f'<other-ornament{placement}>~</other-ornament>')
                 elif name == 'tremblement':
                     tags.append(f'<other-ornament{placement} smufl="ornamentTremblementCouperin">'
                                 'Tremblement</other-ornament>')

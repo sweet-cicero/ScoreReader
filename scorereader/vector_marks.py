@@ -176,6 +176,38 @@ def _drawn_accents(lines, heads):
     return found
 
 
+def _left_angles(lines, heads, marks):
+    """Keep a short, left-pointing angle on one note opposite an earlier accent."""
+    accents = [m for m in marks if m['mark'] == 'accent']
+    if not accents:
+        return
+    upper, lower = [], []
+    for line in lines:
+        points = line.get('pts', ())
+        if len(points) != 2 or not line.get('stroke'):
+            continue
+        (x, y), (end, tip) = sorted(points)
+        width = end - x
+        if 4 < width < 11 and .04 * width < abs(tip - y) < .6 * width:
+            (upper if y > tip else lower).append((x, y, end, tip))
+    for x, y, end, top in upper:
+        width = end - x
+        for start, base, right, bottom in lower:
+            # The ends of a short crescendo line up. The two strokes here have different lengths.
+            if (abs(start - x) > .1 * width or abs(base - y) > .14 * width
+                    or not .3 < abs(right - end) < .2 * width
+                    or not .35 * width < bottom - top < .85 * width):
+                continue
+            cx, cy = (x + start + end + right) / 4, (y + top + base + bottom) / 4
+            if not any(2 * width < cx - a['x'] < 24 * width and abs(a['y'] - cy) < .4 * width for a in accents):
+                continue
+            if any(.3 * head['size'] < width < .5 * head['size']
+                   and abs(head['x'] + .5 * head['wide'] - cx) < .4 * width
+                   and .5 * width < abs(head['y'] - cy) < 5 * width for head in heads if head.get('size')):
+                yield cx, cy
+                break
+
+
 def text_breaths(words: list[dict], staves: list[dict]) -> list[dict]:
     """Some scores use a large bold comma just above the top staff line."""
     marks = []
@@ -272,7 +304,7 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
             text = chr(code - 0xF000)
         meter_comma = font == 'FinaleMaestro' and code == 0xE096
         if (not symbols and not meter_comma and code not in _SMUFL and code not in _COMBINED and font not in _OTHER
-                and text not in _SONATA and text not in ('.', '*', '≤')):
+                and text not in _SONATA and text not in ('.', '*', '≤', '~')):
             continue
         y = float(char['bottom'] - (char['matrix'][5] - char['y0']))
         size = float(char['size'])
@@ -284,6 +316,16 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         sign = symbols.pop((char['x0'], y, width), None)
         if sign:
             add(sign['kind'][7:], x, y, sign.get('symbol_font', font), size)
+        elif font == 'Maestro' and text == '~' and abs(width / size - .286) < .001:
+            # Keep the printed wave. The same sign can separate two metronome speeds.
+            if (any(abs(h['x'] + h['wide'] / 2 - x) < .25 * size and .3 * size < h['y'] - y < 1.8 * size
+                    for h in heads)
+                    and not any(abs(cx - x) < size and abs(cy - y) < .2 * size for cx, cy in digits)
+                    and not any(len(c['text']) == 1 and c['text'] in 'º¡™£¢∞§¶•ª'
+                                and abs(c['x0'] - x) < size
+                                and abs(c['bottom'] - (c['matrix'][5] - c['y0']) - y) < .2 * size
+                                for c in page.chars)):
+                add('single-wave', x, y, font, size)
         elif meter_comma:
             # A meter comma above the staff can indicate a breath after a note.
             if (abs(width / size - .165) < .002
@@ -322,4 +364,6 @@ def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list
         add('strong-accent', x, y, '', 0)
     for sign in symbols.values():
         add(sign['kind'][7:], sign['x'] + sign['wide'] / 2, sign['y'], '', sign.get('size', 0))
+    for x, y in _left_angles(getattr(page, 'lines', ()), heads, marks):
+        add('left-angle', x, y, '', 0)
     return marks

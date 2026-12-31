@@ -15,6 +15,17 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_wave_above_a_note_and_in_a_tempo_range(self):
+        head = dict(kind='head black', x=28, y=122, wide=6)
+        for ch in ('~', '\uf07e'):
+            wave = _glyph(ch, .28545)
+            self.assertEqual(_read([wave], [head]), ['single-wave'])
+            self.assertFalse(_read([wave], [dict(head, x=50)]))
+            self.assertFalse(_read([_glyph('º', .2, 24), wave, _glyph('∞', .2, 36)], [head]))
+            self.assertFalse(_read([dict(wave, fontname='Petrucci')], [head]))
+            for digit in ('7', '\uf037', '\ue087'):
+                self.assertNotIn('single-wave', _read([wave, _glyph(digit, .2, 36)], [head]))
+
     def test_separate_fermata_font(self):
         head = dict(kind='head half', x=30, y=110, wide=6)
         upper = _glyph('\uf055', .662, font='CIDFont+F2')
@@ -25,6 +36,28 @@ class VectorMarksTest(unittest.TestCase):
         self.assertTrue(marks[1]['fermata_inverted'])
         self.assertFalse(_read([upper]))
         self.assertFalse(_read([dict(upper, fontname='Wingdings'), dict(lower, x1=89)], [head]))
+
+    def test_drawn_left_angle_below_the_last_note_of_a_phrase(self):
+        head = dict(kind='head black', x=107, y=88, size=20, wide=6)
+        accent = dict(kind='symbol accent', x=34, y=116, wide=8)
+        top = dict(pts=[(114, 113), (106, 116)], stroke=True, linewidth=.8)
+        bottom = dict(pts=[(106, 116.5), (114.5, 117.5)], stroke=True, linewidth=.8)
+
+        def read(lines, signs):
+            page = SimpleNamespace(lines=lines, chars=[])
+            return [m for m in detect(page, set(), signs) if m['mark'] == 'left-angle']
+
+        angle, = read([top, bottom], [head, accent])
+        self.assertAlmostEqual(angle['x'], 110, delta=.5)
+        self.assertAlmostEqual(angle['y'], 116, delta=1)
+        self.assertFalse(read([top, bottom], [head]))
+        self.assertFalse(read([top, bottom], [accent]))
+        self.assertFalse(read([top, bottom], [head, dict(accent, y=130)]))
+        self.assertFalse(read([top, dict(bottom, stroke=False)], [head, accent]))
+        # A hairpin with arms of equal length has its own duration.
+        self.assertFalse(read([top, dict(bottom, pts=[(106, 116), (114, 119)])], [head, accent]))
+        long = [dict(top, pts=[(106, 116), (118, 113)]), dict(bottom, pts=[(106, 116), (119, 119)])]
+        self.assertFalse(read(long, [dict(head, x=109, size=28), accent]))
 
     def test_breath_above_a_sustained_lower_voice(self):
         from scorereader.markings import attach
