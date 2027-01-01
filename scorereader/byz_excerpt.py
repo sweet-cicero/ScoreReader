@@ -90,7 +90,8 @@ def read(chars: list[dict], words: list[dict], grey: np.ndarray, sx: float, sy: 
             if lyrics and lyrics[-1]['text'].endswith('-') and word['text'].isalpha():
                 word = dict(word, text='-' + word['text'])
             lyrics.append(word)
-    words[:] = [w for w in words if w not in band] + lyrics
+    # The direction reader needs the first two words before it assigns the lyrics.
+    words[:] = [w for w in words if w not in band[2:]] + lyrics
     cues = [c for c in chars if c['fontname'].endswith('BZIson') and abs(c['top'] - top) < size]
     vou = _vou(grey, cues[0], sx, sy) if len(cues) == 1 else None
     return Excerpt(left * sx, right * sx, (top + 0.5 * size) * sy, size * sy, vou)

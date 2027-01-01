@@ -1034,7 +1034,8 @@ def normalize_lyric(text: str, fontname: str = '') -> str:
     if fontname:
         # EZOmega prints a blank at the WinAnsi code for ƒ and a short extender at the code for Ì.
         if fontname.rsplit('+', 1)[-1] == 'EZOmega':
-            s = s.replace('Ì', '_')
+            # Some PDF text maps keep the original byte for the WinAnsi space glyph.
+            s = s.replace('Ì', '_').replace('\x83', 'ƒ')
             if 'ƒ' in s:
                 s = re.sub(r'ƒ+', ' ', s).strip()
                 s = re.sub(r' *([-–—_]) *', r'\1', s)

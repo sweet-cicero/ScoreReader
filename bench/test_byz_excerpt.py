@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from bench.audit_markings import check_exports, check_split
-from scorereader import byz_excerpt, byz_scan, byzantine
+from scorereader import byz_excerpt, byz_repeats, byz_scan, byzantine
 
 
 class ByzantineExcerptTest(unittest.TestCase):
@@ -40,7 +40,9 @@ class ByzantineExcerptTest(unittest.TestCase):
         self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
         seg['excerpt'] = self.read()
         self.assertTrue(byz_scan.is_byzantine_image(self.grey, seg))
-        self.assertEqual([w['text'] for w in self.words], ['sing-', '-ing', 'praise', 'a-', '-gain'])
+        lyrics, marks = byz_repeats.read(self.words, [dict(y=290)], [dict(row=0, x0=300)])
+        self.assertEqual([w['text'] for w in lyrics], ['sing-', '-ing', 'praise', 'a-', '-gain'])
+        self.assertEqual([m['text'] for m in marks], ['Alternate version:'])
         self.row['yc'] = 500
         self.assertFalse(byz_scan.is_byzantine_image(self.grey, seg))
         self.row['yc'] = 290

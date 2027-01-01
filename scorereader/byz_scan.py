@@ -1820,6 +1820,36 @@ def _viterbi_phrase(step_probs: np.ndarray, start_pc: int, target_pc: int,
     return seq
 
 
+def _closing_durations(row: dict) -> bool:
+    """Find a klasma and a dipli when the last two columns share part of a neume."""
+    cols = row.get('cols', ())
+    if len(cols) < 2 or 'row_mask' not in row:
+        return False
+    (left, end), (start, right) = cols[-2:]
+    width = end - left
+    if not (0 <= start - end < 0.1 * width and 0.45 * width < right - start < 0.8 * width):
+        return False
+    mask = row['row_mask'][:, left:right]
+    stats = cv2.connectedComponentsWithStats(mask)[2][1:]
+    parts = [p for p in stats.tolist() if p[4] > 0.003 * width ** 2]
+    # The long horizontal stroke fixes the reference height.
+    strokes = [y for x, y, w, h, _ in parts if x < 0.08 * width and w >= 0.9 * width and h < 0.2 * width]
+    if len(strokes) != 1:
+        return False
+    level, = strokes
+    shapes = [(x / width, (y - level) / width, w / width, h / width) for x, y, w, h, _ in parts]
+    if not (any(0.4 < x < 0.8 and -0.5 < y < -0.15 and 0.22 < w < 0.55 and h < 0.22 for x, y, w, h in shapes)
+            and any(x < 0.5 and x + w > 1.05 and 0.08 < y < 0.28 and h > 0.18 for x, y, w, h in shapes)
+            and any(x > 1 and -0.2 < y < 0.04 and 0.32 < w < 0.6 and 0.18 < h < 0.4 for x, y, w, h in shapes)):
+        return False
+    dots = sorted((x, y, w, h) for x, y, w, h in shapes
+                  if x > 1.1 and 0.2 < y < 0.47 and 0.06 < w < 0.16 and 0.05 < h < 0.15)
+    if len(dots) != 2:
+        return False
+    (x, y, w, h), (u, v, a, c) = dots
+    return 1.2 * w < u - x < 2.4 * w and abs(y - v) < 0.3 * h and abs(w - a) + abs(h - c) < 0.5 * w
+
+
 def _klasma_below(crop: np.ndarray) -> bool:
     """Find a short curved duration sign below a petasti."""
     size = crop.shape[0]
@@ -2335,6 +2365,13 @@ def read_byzantine_image(grey: np.ndarray, title: str = '', state_before: dict |
         steps = s_cls  # tuple of int deltas
         t_id = int(np.argmax(time_p[idx]))
         t_kind = TIME_CLASSES[t_id] if time_p[idx, t_id] >= 0.40 else 'none'
+        if (steps == (-1,) and t_kind in ('none', 'dipli') and len(rows[ri]['cols']) >= 2
+                and x0 == rows[ri]['cols'][-1][0]
+                and events and events[-1]['row'] == ri and events[-1]['melisma_cont']
+                and events[-1]['x0'] == rows[ri]['cols'][-2][0] and _closing_durations(rows[ri])):
+            t_kind = 'dipli'
+            if events[-1]['length'] == 1:
+                events[-1]['length'] = Fraction(2)
         if steps == (-1,) and x0 in rows[ri].get('apli', ()):
             t_kind = 'klasma'
         if (steps in ((1, 1), (0, 1)) and t_kind in ('none', 'gorgon') and 'row_mask' in rows[ri]

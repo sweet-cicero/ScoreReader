@@ -5,6 +5,28 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Byzantine alternate melodies and beat lengths
+
+The reader checks a heading before it assigns words to a melody.
+It separates an alternate version from a sung phrase.
+It keeps a printed hold when a compound sign divides the last beat.
+It also keeps punctuation with the previous sung syllable.
+
+A sequential check covered 7,648 Byzantine pages in 2,590 files.
+The set includes 293 scanned pages.
+The reader and both exports matched all 2,248 labeled directions.
+The references include 53 more section choices and three more instructions.
+The check found no extra directions.
+The 1,058,775 notes give the size of this check.
+The direction references do not verify every note.
+
+The comparison with the previous package found 109 changed pages.
+Separate checks verified 91 duration changes in 42 groups and six other holds.
+They also verified 489 spacing codes, two punctuation marks and two restored sung words.
+One book switches from a scan to a digital page.
+The sequential check carried the previous mode to four notes on that page.
+The automatic book reader still needs a separate check of this transition.
+
 ## December 31, 2026. Page cues on scanned music with printed PDF text
 
 A PDF can contain a scanned staff and separate text below it.

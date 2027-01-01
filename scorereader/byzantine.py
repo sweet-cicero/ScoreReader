@@ -1403,8 +1403,13 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[last_i]['length'] += Fraction(3)
             if 'argon' in times:
                 events[last_i]['length'] += Fraction(1)
-            # Gorgon + parestigmene/hapli (e.g. EZ 'S'+':', Neanes E0F0+E0D2) on the same note = dotted-right gorgon (0.5 + 1.5)!
-            if 'gorgon' in times and ('parestigmene' in times or 'hapli' in times) and not has_antikenoma:
+            # On these compounds the gorgon divides the previous beat and the first note.
+            # The hapli extends the second note. Preserve any hold on the previous beat.
+            first_pair = family == 'Neanes' and cd in (0xE082, 0xE023, 0xF009, 0xE025)
+            if first_pair and len(emitted_indices) == 2 and 'gorgon' in times and 'hapli' in times:
+                events[last_i]['length'] += Fraction(1)
+            # Both signs on a single note give a dotted gorgon.
+            elif 'gorgon' in times and ('parestigmene' in times or 'hapli' in times) and not has_antikenoma:
                 times = [t for t in times if t not in ('gorgon', 'parestigmene', 'hapli')] + ['gorgon_dot_r']
             elif 'hapli' in times and 'gorgon' not in times and 'parestigmene' not in times and not has_antikenoma:
                 events[last_i]['length'] += Fraction(1)
@@ -1447,7 +1452,12 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                 events[first_i]['length'] = Fraction(1, 2)
             elif 'gorgon_dot_r' in times:
                 if first_i > 0:
-                    events[first_i - 1]['length'] = Fraction(1, 2)
+                    # The dotted gorgon divides the last beat. Keep the two beats from a dipli.
+                    previous = events[first_i - 1]
+                    if previous['length'] >= 3:
+                        _shorten_for_gorgon(previous)
+                    else:
+                        previous['length'] = Fraction(1, 2)
                 events[first_i]['length'] = Fraction(3, 2)
             elif ('digorgon_triplet' in times or 'digorgon_left' in times) and len(emitted_indices) == 2:
                 # The preceding note and both notes of the compound share the last beat.
@@ -1483,7 +1493,7 @@ def _attach_modifiers_and_emit(rows: list[dict], family: str, init_dia: int, ini
                     events[emitted_indices[1]]['length'] = Fraction(1, 2)
                     events[emitted_indices[2]]['length'] = Fraction(1, 2)
                 elif len(emitted_indices) == 2:
-                    first_half = (family == 'Neanes' and cd in (0xE082, 0xE023, 0xF009, 0xE025)) or \
+                    first_half = first_pair or \
                                  (family == 'EZ' and ((fn == 'EZPsaltica' and cd in (0x6F, 0x29, 0x5F)) or (fn == 'EZSpecialI' and cd in (0x47, 0x4F))))
                     if first_half and first_i > 0:
                         previous = events[first_i - 1]
@@ -1623,6 +1633,7 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
     for ev in events:
         by_row.setdefault(ev['row'], []).append(ev)
 
+    previous = None
     for row_idx, row in enumerate(rows):
         row_evs = [ev for ev in by_row.get(row_idx, []) if not ev.get('melisma_cont')]
         if not row_evs:
@@ -1690,6 +1701,13 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
         for wd in rwords:
             raw = wd['text'].strip()
             clean = raw.strip('-–—_*†‡§')
+            # The punctuation at the end of a lyric extender belongs to the previous syllable.
+            if raw.startswith('_') and clean in (',', '.', ':', ';', '!', '?'):
+                if previous and previous['row'] >= row_idx - 1 and not previous['lyric'].endswith(clean):
+                    previous['lyric'] += clean
+                    verse, _, syllable = previous['lyrics_all'][0]
+                    previous['lyrics_all'] = [(verse, previous['lyric'], syllable)]
+                continue
             if not clean:
                 continue
             wmid = (wd['x0'] + wd['x1']) / 2
@@ -1711,6 +1729,7 @@ def _attach_lyrics(events: list[dict], rows: list[dict], words: list[dict]) -> N
                 trail = raw.endswith(('-', '–', '—'))
                 syl_type = 'middle' if (lead and trail) else ('begin' if trail else ('end' if lead else 'single'))
                 ev['lyrics_all'] = [(1, clean, syl_type)]
+                previous = ev
 
 
 def _final_pitch_cue(rows: list[dict], events: list[dict], directions: list[dict]) -> bool:

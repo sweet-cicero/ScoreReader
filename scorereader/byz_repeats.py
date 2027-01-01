@@ -242,6 +242,49 @@ def _printed_title(text, words):
     return text
 
 
+def _alternate(phrase, words, rows, events):
+    """Place a tune label at its first neume or an instruction after a response."""
+    first = phrase[0]
+    height = first['bottom'] - first['top']
+    left = first['x0']
+    # An inline label ends before the first sung word.
+    if len(phrase) >= 2 and phrase[1]['text'].lower() == 'version:':
+        phrase = phrase[:2]
+    text = ' '.join(w['text'] for w in phrase)
+    if text.startswith('['):
+        if not text.endswith(']'):
+            phrase += sorted((w for w in words if w['x0'] >= left - height
+                              and 0.6 * height < w['bottom'] - first['bottom'] < 1.6 * height),
+                             key=lambda w: w['x0'])
+        text = re.sub(r'(?<=\[) | (?=\])', '', ' '.join(w['text'] for w in phrase))
+        if expression.normalize(text, direction=True) != 'performance-note':
+            return None
+        top, bottom = _bounds(phrase)
+        prior = next((e['row'] for e in reversed(events) if rows[e['row']]['y'] <= bottom), None)
+        if prior is None or top - rows[prior]['y'] > 3 * height:
+            return None
+        right = max(w['x1'] for w in phrase)
+        return dict(mark='performance-note', text=text, staff=prior, placement='below',
+                    x=(left + right) / 2, y=(top + bottom) / 2, box=[left, top, right, bottom])
+    if text.startswith('* '):
+        text = '*' + text[2:]
+    if len(phrase) == 1 or not expression.version_title(text):
+        return None
+    top, bottom = _bounds(phrase)
+    right = phrase[-1]['x1']
+    y = (top + bottom) / 2
+    for i, event in enumerate(events):
+        row = event['row']
+        dy = rows[row]['y'] - y
+        inline = (text.lower().endswith(' version:') and -3 * height <= dy <= height
+                  and event.get('x0', left) >= right - height)
+        if inline or 0 < dy < 10 * height:
+            return dict(mark='section-choice', text=text, staff=row, _event=i,
+                        placement='below' if inline else 'above',
+                        x=(left + right) / 2, y=y, box=[left, top, right, bottom])
+    return None
+
+
 def _instructions(words, rows, events):
     """Read page turns and repeat instructions. Include a second line with a title or alternate ending."""
     if not events:
@@ -251,17 +294,48 @@ def _instructions(words, rows, events):
         yield dict(turn, placement='below')
     for word in words:
         key = expression._key(word['text'].rstrip('.')).split(' ')[0]
-        if not (key == 'continue' or key in expression._ENDING_STARTS
+        if not (key in ('continue', 'alternate', 'alternative', 'deacon', 'priest') or key in expression._ENDING_STARTS
                 or key in ('once', 'repeat', 'twice', 'thrice', 'two', 'three', 'four', 'five', 'then', 'sung', '3rd', 'third')
                 or word['text'].lower().startswith(('(on', '(at', '(with', 'and repeat:'))):
             continue
         height = word['bottom'] - word['top']
         line = sorted((w for w in words if abs(w['bottom'] - word['bottom']) <= 0.32 * height),
                       key=lambda w: w['x0'])
+        if key in ('alternate', 'alternative'):
+            # Overprinted labels can contain repeated words and repeated letters at the same position.
+            clean = []
+            for item in line:
+                if clean and abs(item['x0'] - clean[-1]['x0']) < 0.1 * height:
+                    prior, current = clean[-1]['text'], item['text']
+                    if prior == current or current[::2] == current[1::2] == prior:
+                        continue
+                    if prior[::2] == prior[1::2] == current:
+                        clean.pop()
+                clean.append(item)
+            if not any(w is word for w in clean):
+                continue
+            line = clean
         start = line.index(word)
         if start and line[start - 1]['text'] in ('(', '[', '*'):
             start -= 1
         phrase = line[start:]
+        if key in ('deacon', 'priest'):
+            text = ' '.join(w['text'] for w in phrase)
+            if not expression._SPOKEN_CALL.fullmatch(text):
+                continue
+            top, bottom = _bounds(phrase)
+            left, right = phrase[0]['x0'], phrase[-1]['x1']
+            for i, event in enumerate(events):
+                row = event['row']
+                if 0 < rows[row]['y'] - bottom < 8 * height:
+                    yield dict(mark='performance-note', text=text, staff=row, _event=i, placement='above',
+                               x=(left + right) / 2, y=(top + bottom) / 2, box=[left, top, right, bottom])
+                    break
+            continue
+        if key in ('alternate', 'alternative'):
+            if choice := _alternate(phrase, words, rows, events):
+                yield choice
+                continue
         # A cue beside the first syllable applies to the neumes directly above it.
         inline = (not start and len(line) > 1 and word['text'].endswith(':')
                   and expression.ending_label(word['text']) and line[1]['x0'] - word['x1'] > height)

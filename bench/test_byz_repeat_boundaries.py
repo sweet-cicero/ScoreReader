@@ -10,6 +10,21 @@ from scorereader import byzantine, byz_repeats, byz_scan, byz_tempo
 
 
 class RepeatBoundaryTest(unittest.TestCase):
+    def test_duration_signs_on_two_close_notes(self):
+        ink = np.zeros((110, 175), dtype=np.uint8)
+        row = dict(row_mask=ink, cols=[(12, 102), (103, 158)])
+        # The klasma is above the rising pair. The final descending sign has two dots below it.
+        ink[46:56, 12:102] = 1
+        ink[60:84, 40:117] = 1
+        ink[21:31, 68:99] = 1
+        ink[39:62, 118:156] = 1
+        ink[71:79, 134:143] = 1
+        self.assertFalse(byz_scan._closing_durations(row))
+        ink[71:79, 150:159] = 1
+        self.assertTrue(byz_scan._closing_durations(row))
+        ink[21:31, 68:99] = 0
+        self.assertFalse(byz_scan._closing_durations(row))
+
     def test_dot_below_the_apostrophos_between_two_pairs(self):
         ink = np.zeros((115, 290), dtype=np.uint8)
         for x, y, width, height in [(0, 22, 26, 23), (28, 22, 26, 23), (63, 20, 45, 26),

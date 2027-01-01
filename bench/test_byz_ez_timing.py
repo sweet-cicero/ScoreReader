@@ -44,6 +44,10 @@ class EZTimingTest(unittest.TestCase):
             with self.subTest(group=group):
                 self._check(_events([group], ['!S', '0k']), [Fraction(3, 2), Fraction(1, 2), 3], 0, 5)
 
+    def test_dipli_before_a_dotted_gorgon(self):
+        events = _events(['1k', '!:S', '0'])
+        self._check(events, [Fraction(5, 2), Fraction(3, 2), 1], 0, 5)
+
     def test_hapli_with_antikenoma_inside_a_phrase(self):
         self._check(_events(['!:}', '!S', '1', '1']), [Fraction(3, 2), Fraction(1, 2), 1, 1], 0, 4)
 

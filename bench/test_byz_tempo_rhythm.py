@@ -79,6 +79,19 @@ class TempoRhythmTest(unittest.TestCase):
         notes = _events('EZ', [0x31, ('EZSpecialI', 0x47, 8), ('EZSpecialI', 0x67, 0), 0x30])
         self._check(notes, [Fraction(1, 3)] * 3 + [1])
 
+    def test_hapli_on_the_last_note_of_a_compound(self):
+        half = Fraction(1, 2)
+        for code in (0xE023, 0xE082, 0xF009, 0xE025):
+            gorgon = [] if code == 0xE025 else [('Neanes', 0xE0F0, 0)]
+            for hold, beats in (([], 1), ([('Neanes', 0xE0D0, 0)], 2)):
+                with self.subTest(code=code, beats=beats):
+                    notes = _events('Neanes', [0xE001, *hold, code, *gorgon, ('Neanes', 0xE0D2, 0)])
+                    self._check(notes, [beats - half, half, 2])
+
+    def test_single_note_keeps_a_dotted_gorgon(self):
+        notes = _events('Neanes', [0xE001, 0xE021, ('Neanes', 0xE0F0, 0), ('Neanes', 0xE0D2, 0)])
+        self._check(notes, [Fraction(1, 2), Fraction(3, 2)])
+
     def test_dotted_digorgon_does_not_start_a_bar(self):
         notes = _events('EZ', [0x30, 0x31, ('EZSpecialI', 0x47, 8), ('EZSpecialI', 0x2E, 0), 0x30])
         self._check(notes, [1, Fraction(1, 2), Fraction(1, 4), Fraction(1, 4), 1])

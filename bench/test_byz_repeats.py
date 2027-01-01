@@ -41,6 +41,23 @@ class ByzantineRepeatTest(unittest.TestCase):
         for name in ('', 'Times', 'Music', 'OtherEZOmega'):
             self.assertEqual(normalize_lyric('ƒ', name), 'ƒ')
 
+    def test_blank_character_in_ezomega(self):
+        from scorereader.scripts import normalize_lyric
+
+        self.assertEqual(normalize_lyric('\x83a\x83\x83men\x83', 'ABC+EZOmega'), 'a men')
+        self.assertEqual(normalize_lyric('a\x83-\x83men', 'EZOmega'), 'a-men')
+        self.assertEqual(normalize_lyric('a\x83b', 'Times'), 'a\x83b')
+
+    def test_punctuation_on_a_lyric_extender(self):
+        for x, y in [(63, 83), (13, 143)]:
+            words = [dict(_word('Sing___', 20, 83), fontname='EZOmega'),
+                     dict(_word('___,', x, y), fontname='EZOmega'),
+                     dict(_word('now', 85, 143), fontname='EZOmega')]
+            events = [dict(row=j, x0=u, cx=u + 10) for j, u in ((0, 20), (0, 63), (1, 13), (1, 85))]
+            byzantine._attach_lyrics(events, [dict(y=50), dict(y=110)], words)
+            self.assertEqual([e.get('lyric') for e in events], ['Sing,', None, None, 'now'])
+            self.assertEqual(events[0]['lyrics_all'], [(1, 'Sing,', 'single')])
+
     def test_spacing_before_a_hyphen_keeps_the_initial_on_its_note(self):
         font = 'ABCDEF+EZOmega'
         initial = dict(text='A', fontname='XYZ+ATHONITE', x0=20, x1=65, top=31, bottom=90)
@@ -333,6 +350,60 @@ class ByzantineRepeatTest(unittest.TestCase):
                 self.assertEqual((mark['text'], mark['_event'], mark['staff'], mark['placement']),
                                  (text, 2, 1, 'above'))
                 self.assertEqual(byz_repeats.read(words, rows, events[:2]), (words, []))
+
+    def test_alternate_label_with_repeated_layers(self):
+        line = [_word('Alternate', 50, 105), _word('melody:', 74, 105)]
+        overprint = [_word(''.join(c * 2 for c in text), x + 0.25, 105.25)
+                     for text, x in [('Alternate', 50), ('melody:', 74)]]
+        lyrics, marks = byz_repeats.read(line + overprint + [w.copy() for w in line],
+                                        [dict(y=150)], [dict(row=0)])
+        self.assertEqual(lyrics, [])
+        self.assertEqual([m['text'] for m in marks], ['Alternate melody:'])
+
+    def test_spoken_call_before_a_melody(self):
+        rows = [dict(y=50), dict(y=118)]
+        events = [dict(row=0, x0=18), dict(row=0, x0=52), dict(row=1, x0=78)]
+        text = 'Deacon: With strength!'
+        words = [_word(t, 22 * i, 86) for i, t in enumerate(text.split())]
+        lyrics, marks = byz_repeats.read(words, rows, events)
+        cue, = marks
+        self.assertEqual(lyrics, [])
+        self.assertEqual((cue['mark'], cue['text'], cue['_event'], cue['placement']),
+                         ('performance-note', text, 2, 'above'))
+        self.assertFalse(byz_repeats.read(words[1:], rows, events)[1])
+
+    def test_alternate_melody_and_inline_text(self):
+        rows = [dict(y=50), dict(y=118)]
+        events = [dict(row=0, x0=18), dict(row=0, x0=52), dict(row=1, x0=78)]
+        for text in ('Alternate Melody:', 'Alternate popularized version:', '*Alternate text:'):
+            words = [_word(t, 22 * i, 85) for i, t in enumerate(text.split())]
+            lyrics, marks = byz_repeats.read(words, rows, events)
+            mark, = marks
+            self.assertEqual(lyrics, [])
+            self.assertEqual((mark['mark'], mark['text'], mark['_event'], mark['placement']),
+                             ('section-choice', text, 2, 'above'))
+        cue = [_word('Alternative', 5, 135), _word('version:', 31, 135)]
+        lyric = _word('sing', 80, 135)
+        lyrics, marks = byz_repeats.read(cue + [lyric], rows, events)
+        mark, = marks
+        self.assertEqual(lyrics, [lyric])
+        self.assertEqual((mark['text'], mark['_event'], mark['placement']), ('Alternative version:', 2, 'below'))
+        self.assertEqual(byz_repeats.read([_word('Alternate', 15, 73), _word('lyrics', 37, 73)],
+                                          rows, events)[1], [])
+
+    def test_instruction_after_a_refrain(self):
+        from scorereader import expression
+
+        words = [_word('sing', 5, 65)]
+        words += [_word(w, 50 + 22 * j, 65) for j, w in enumerate(['[', 'Alternate', 'the', 'two', '"short', 'verses"'])]
+        words += [_word(w, 50 + 22 * j, 77) for j, w in enumerate(['refrains', 'throughout', 'the', 'litany]'])]
+        lyrics, marks = byz_repeats.read(words, [dict(y=50), dict(y=100)], [dict(row=0), dict(row=1)])
+        self.assertEqual(lyrics, words[:1])
+        mark, = marks
+        self.assertEqual(mark['staff'], 0)
+        self.assertNotIn('_event', mark)
+        self.assertEqual(mark['text'], '[Alternate the two "short verses" refrains throughout the litany]')
+        self.assertEqual(expression.normalize(mark['text'], direction=True), 'performance-note')
 
     def test_inline_final_cue_and_prose(self):
         rows = [dict(y=60), dict(y=135)]
