@@ -1230,7 +1230,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     # A head whose stem the scan lost.
     heads += gone_stems(layers, heads, orphans, symbols['marks'])
     # The loops of a turn can look like a detached notehead above a downward stem.
-    ornament_marks = ornaments.detect(dict(layers, grey=grey), staves)
+    ornament_marks, ornament_boxes = ornaments.locate(dict(layers, grey=grey), staves)
     turns = [m for m in ornament_marks if m['mark'] in ('turn', 'inverted-turn')]
     candidates = orphans
     if turns:
@@ -9526,6 +9526,7 @@ def read_page(grey: np.ndarray, places: list[dict], title: str = '', key_before:
     _symbols_mod.restore_unison_stems(layers, heads, bars)
     _symbols_mod.handwritten_cadence(layers, heads, holds, bars)
     heads = articulations.without_dot_stems(heads, staves, width, layers['bare'])
+    heads = ornaments.without_symbol_heads(layers['ink'], staves, heads, ornament_boxes)
     heads.extend(_meter_mod.quarters_after_change(layers, heads, times, bars, all_rests))
     heads.extend(_symbols_mod.wide_whole_chords(layers, heads, bars, all_rests))
     from . import paired_notes, scan_barlines

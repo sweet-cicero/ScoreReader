@@ -34,7 +34,7 @@ _WORDS = ('Allegro', 'Andante', 'Moderato', 'ritardando', 'accelerando', 'a temp
 _ALTER = {'sharp': 1, 'natural': 0, 'flat': -1}
 
 
-def _score(group: str, marks: dict[int, str]) -> str:
+def _score(group: str, marks: dict[int, str], *, pitch: str = 'C5', stem: str = 'down') -> str:
     notes = []
     alter = 0
     for beat in range(7):
@@ -62,8 +62,8 @@ def _score(group: str, marks: dict[int, str]) -> str:
             notes.append(f'<direction placement="{side}"><direction-type>{direction}</direction-type></direction>')
         if notation:
             notation = f'<notations>{notation}</notations>'
-        notes.append(f'<note><pitch><step>C</step><alter>{alter}</alter><octave>5</octave></pitch>'
-                     f'<duration>1</duration><type>quarter</type>{accidental}<stem>down</stem>{notation}</note>')
+        notes.append(f'<note><pitch><step>{pitch[0]}</step><alter>{alter}</alter><octave>{pitch[1]}</octave></pitch>'
+                     f'<duration>1</duration><type>quarter</type>{accidental}<stem>{stem}</stem>{notation}</note>')
     return ('<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Voice</part-name>'
             '</score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>1</divisions>'
             '<time><beats>7</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef>'
@@ -130,8 +130,8 @@ def render(score: str, font: str, *, short: bool = False) -> np.ndarray:
 
 
 class EngravedMarkingsTest(unittest.TestCase):
-    def check(self, font, group, marks):
-        score = _score(group, marks)
+    def check(self, font, group, marks, *, pitch='C5', stem='down'):
+        score = _score(group, marks, pitch=pitch, stem=stem)
         source = musicxml_to_parts(io.StringIO(score))[0]
         grey = render(score, font)
         staves = drawn_check.find_staves(grey)
@@ -158,6 +158,16 @@ class EngravedMarkingsTest(unittest.TestCase):
         signs = _xml_signs(score)
         self.assertEqual(_xml_signs(xml), signs)
         self.assertEqual(_abc_signs(parsed), {(p, b, None, t): v for (p, b, _, t), v in signs.items()})
+
+    def test_marks_near_the_top_line(self):
+        from tools.verovio_synth import SMUFL_FONTS
+
+        # The top line can separate a note or a long stem from the symbol above it.
+        for font in SMUFL_FONTS:
+            for pitch, stem, group in (('G4', 'up', 'articulations'), ('E5', 'down', 'articulations'),
+                                       ('E5', 'down', 'ornaments')):
+                with self.subTest(font=font, pitch=pitch, group=group):
+                    self.check(font, group, _GROUPS[group], pitch=pitch, stem=stem)
 
     def test_sforzando_without_lyrics(self):
         from tools.verovio_synth import SMUFL_FONTS

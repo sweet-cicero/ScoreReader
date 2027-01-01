@@ -25,6 +25,34 @@ def _read(grey: np.ndarray) -> list[dict]:
 
 
 class OrnamentTest(unittest.TestCase):
+    def test_separate_ornament_above_a_downstem(self):
+        from scorereader.ornaments import without_symbol_heads
+
+        ink = np.zeros((200, 340), np.uint8)
+        staff = dict(rows=[80, 100, 120, 140, 160], space=20)
+        box = (100, 40, 140, 75)
+        up = dict(direction='up', x=130, end=40)
+        down = dict(direction='down', x=110, end=160)
+        note = dict(staff=0, cx=120, cy=90, stems=[up, down], tails=dict(up=0, down=1))
+        loop = dict(staff=0, cx=112, cy=65, stems=[down])
+        peak = dict(staff=0, cx=118, cy=53, stems=[up])
+        ink[40:75, 115:132] = 1
+        ink[90:160, 110] = 1
+
+        def read(*heads):
+            return without_symbol_heads(ink, [staff], list(heads), [box])
+
+        self.assertEqual(read(loop, peak), [loop, peak])
+        # Keep an independent stem and any real stem that crosses the gap.
+        ink[75:90, 130] = 1
+        self.assertEqual(read(note, loop), [note, loop])
+        self.assertEqual(note['stems'], [up, down])
+        ink[75:90, 130] = 0
+        chord = dict(loop, stems=[dict(direction='down', x=102, end=145)])
+        self.assertEqual(read(note, loop, peak, chord), [note, chord])
+        self.assertEqual(note['stems'], [down])
+        self.assertEqual(note['tails'], dict(down=1))
+
     def test_hard_chromatic_fthora_below_the_note(self):
         from fractions import Fraction
 

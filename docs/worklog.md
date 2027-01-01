@@ -5,6 +5,23 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Ornaments above a high note
+
+A symbol above the staff can resemble another note or an upward stem.
+The reader keeps the bounds of each recognized ornament, segno and coda.
+It checks for a clear gap above the staff and a real downward stem below the symbol.
+It keeps an independent stem and a stroke that crosses the gap.
+
+Two printed exercises had extra voices at the top of the staff.
+The reader now keeps all seven notes and all seven signs in each exercise.
+The check includes a connected stroke and an independent stem.
+
+A separate test used three note positions, five fonts and 21 groups of generated exercises.
+The previous reader passed 306 of 315 pages.
+The articulation and ornament changes passed all 315 pages and all 540 marks.
+The comparison checked the notes, the marks and the two exports.
+These generated pages are separate from the hymn results.
+
 ## December 31, 2026. Staccato dots and tenutos above the staff
 
 The reader checks for a gap and a narrow vertical stroke under a staccato dot or a tenuto.

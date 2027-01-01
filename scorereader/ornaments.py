@@ -118,8 +118,16 @@ def _ledger_head(ink: np.ndarray, staves: list[dict], x: float, y: float,
 
 def detect(layers: dict, staves: list[dict]) -> list[dict]:
     """Return the mark name and the center of each mark in clean page coordinates."""
+    return locate(layers, staves)[0]
+
+
+_Box = tuple[int, int, int, int]
+
+
+def locate(layers: dict, staves: list[dict]) -> tuple[list[dict], list[_Box]]:
+    """Keep the symbol bounds for note recognition. Export only the mark names and positions."""
     if not staves:
-        return []
+        return [], []
     space = layers['space']
     # At low resolution, the threshold for faint staff lines can fill the loops of a turn.
     if space < 18 and 'grey' in layers:
@@ -128,13 +136,13 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
         ink = np.asarray(layers['ink'], dtype=np.uint8)
     boxes = list(_boxes(ink, staves, space))
     if not boxes:
-        return []
+        return [], []
     names, ratios, features = _templates()
     xs, ys, widths, heights, gaps, vectors = zip(*boxes)
     aspects = np.asarray(widths) / np.asarray(heights)
     scores = cv2.gemm(np.stack(vectors), features, 1, None, 0, flags=cv2.GEMM_2_T)
     scores -= 0.30 * np.abs(np.log(aspects[:, None] / ratios))
-    result = []
+    result, bounds = [], []
     for i, j in enumerate(scores.argmax(axis=1)):
         mark = str(names[j])
         gap = gaps[i]
@@ -161,4 +169,44 @@ def detect(layers: dict, staves: list[dict]) -> list[dict]:
             if mark == 'mordent' and _ledger_head(ink, staves, xs[i], ys[i], widths[i], heights[i], gap):
                 continue
             result.append({'x': xs[i], 'y': ys[i], 'mark': mark})
-    return sorted(result, key=lambda m: m['x'])
+            left = round(xs[i] - widths[i] / 2)
+            top = round(ys[i] - heights[i] / 2)
+            bounds.append((left, top, left + widths[i], top + heights[i]))
+    return sorted(result, key=lambda m: m['x']), bounds
+
+
+def without_symbol_heads(ink: np.ndarray, staves: list[dict], heads: list[dict], bounds: list[_Box]) -> list[dict]:
+    """Exclude the loops and strokes of a separate symbol above a note with a downward stem."""
+    remove = set()
+    for left, top, right, bottom in bounds:
+        def inside(stem):
+            x, tip = stem.get('x'), stem.get('end')
+            return x is not None and tip is not None and left <= x < right and top <= tip < bottom
+
+        for index, staff in enumerate(staves):
+            line, sp = staff['rows'][0], staff['space']
+            if not 0 < line - bottom < 0.6 * sp:
+                continue
+            # A continuous stem through this band can belong to another voice.
+            gap = ink[bottom:round(line), left:right]
+            if not gap.size or gap.any(axis=1).all():
+                continue
+            column = [h for h in heads if h['staff'] == index and left <= h['cx'] < right]
+            for note in column:
+                if not line <= note['cy'] < line + sp:
+                    continue
+                stems = note.get('stems', ())
+                down = {s['x'] for s in stems if s['direction'] == 'down' and s.get('x') is not None}
+                if not down:
+                    continue
+                if len(stems) == 2 and any(s['direction'] == 'up' and inside(s) for s in stems):
+                    note['stems'] = [s for s in stems if s['direction'] == 'down']
+                    note.get('tails', {}).pop('up', None)
+                # The reader can attach a loop to the same stem as the note below it.
+                for head in column:
+                    if not top <= head['cy'] < bottom or abs(head['cx'] - note['cx']) >= 0.8 * sp:
+                        continue
+                    if all(inside(s) or (s['direction'] == 'down' and s.get('x') in down)
+                           for s in head.get('stems', ())):
+                        remove.add(id(head))
+    return [h for h in heads if id(h) not in remove] if remove else heads
