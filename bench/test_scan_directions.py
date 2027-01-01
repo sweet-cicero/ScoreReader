@@ -26,6 +26,14 @@ class ScanDirectionsTest(unittest.TestCase):
     def read(self, page, clear=(), existing=None):
         return scan_directions._combine(page, clear, self.staves, 10, self.grey, existing or [])
 
+    def test_pitch_option_in_both_ocr_passes(self):
+        text = 'Tone 5 (may be pitched in D minor, up a third)'
+        words = [_word(t, 24 + 47 * i) for i, t in enumerate(text.split())]
+        cue, = self.read(words, words)
+        self.assertEqual((cue['mark'], cue['text'], cue['staff'], cue['target_x']), ('pitch-cue', text, 0, 10))
+        self.assertFalse(self.read(words[:-1]))
+        self.assertFalse(self.read(words, existing=[cue]))
+
     def test_printed_no_breath_under_a_broken_slur(self):
         from bench.audit_markings import check_exports, check_split
         from scorereader import markings

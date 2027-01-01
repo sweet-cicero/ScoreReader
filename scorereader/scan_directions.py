@@ -95,6 +95,105 @@ def no_breaths(grey, staves):
                        y=top + (y + base) / 2, target_x=left + start)
 
 
+def _verse_number(grey, word, words):
+    """Read one verse number after a colon. The first digit can drop out of the text row."""
+    import cv2
+    import numpy as np
+    from . import ocr
+
+    right = round(word['x1'])
+    top, bottom = round(word['top']), round(word['bottom'])
+    height = bottom - top
+    following = [w for w in words if 0 <= w['x0'] - right < 3 * height
+                 and abs(w['top'] + w['bottom'] - top - bottom) < height]
+    if following:
+        first = min(following, key=lambda w: w['x0'])
+        if re.fullmatch(r'[1-9]\.?', first['text']):
+            return first['text'], first['x1']
+        return None
+    pad = round(height * 0.4)
+    x0 = right + pad
+    y0 = max(0, top - pad)
+    image = grey[y0:bottom + pad, x0:right + 4 * height]
+    if not image.size:
+        return None
+    boxes = cv2.connectedComponentsWithStats((image < 180).astype(np.uint8))[2][1:].tolist()
+    digits = [(x, w) for x, y, w, h, area in boxes if .65 * height < h < 1.3 * height
+              and .18 * height < w < height and area > .1 * height ** 2]
+    if len(digits) != 1:
+        return None
+    x, w = digits[0]
+    crop = image[:, max(0, x - pad):x + w + 2 * pad]
+    try:
+        found = ocr._line(cv2.resize(crop, None, fx=1.5, fy=1.5), lang='eng')
+    except OSError:
+        return None
+    if len(found) == 1:
+        text, _, end, confidence = found[0]
+        if confidence >= 65 and re.fullmatch(r'[1-9]\.?', text):
+            return text, x0 + max(0, x - pad) + end / 1.5
+    return None
+
+
+def verse_singers(grey, staves, words):
+    """Keep each singer name with the number of its verse under the opening staff."""
+    for word in words:
+        if word['text'].lower() not in ('all:', 'women:', 'men:'):
+            continue
+        left, top, base = word['x0'], word['top'], word['bottom']
+        y = (top + base) / 2
+        for i, staff in enumerate(staves):
+            space = (staff['rows'][4] - staff['rows'][0]) / 4
+            if not (space >= 6 and .55 * space < base - top < 2.1 * space
+                    and 0 <= left - staff['x0'] < 6 * space
+                    and space < y - staff['rows'][4] < 9 * space):
+                continue
+            if i + 1 < len(staves) and base >= staves[i + 1]['rows'][0]:
+                continue
+            if number := _verse_number(grey, word, words):
+                digit, end = number
+                yield dict(mark='verse-singers', text=word['text'] + ' ' + digit, staff=i,
+                           x=(left + end) / 2, y=y, target_x=staff['x0'], placement='below',
+                           box=[left, top, end, base])
+            break
+
+
+def singer_headings(staves, words):
+    """Read a group name over a verse. A second cue can bring all singers in later."""
+    headings = []
+    for word in sorted(words, key=lambda w: w['x0']):
+        text = word['text']
+        if text not in ('All:', 'Women:', 'Men:', 'Women', 'Men'):
+            continue
+        x0, x1, top, bottom = (word[k] for k in ('x0', 'x1', 'top', 'bottom'))
+        height = bottom - top
+        if not text.endswith(':'):
+            suffix = next((w for w in words if w['text'] == '(unison)' and 0 <= w['x0'] - x1 < height
+                           and abs(w['top'] - top) < 0.5 * height), None)
+            if suffix is None:
+                continue
+            text += ' (unison)'
+            x1 = suffix['x1']
+        x, y = (x0 + x1) / 2, (top + bottom) / 2
+        for i, staff in enumerate(staves):
+            rows = staff.get('rows') or staff['lines']
+            space = (rows[4] - rows[0]) / 4
+            if (staff.get('number', 0) or not .75 * space < height < 2.5 * space
+                    or not space < rows[0] - y < 8.5 * space or bottom >= rows[0]
+                    or not staff['x0'] - space < x0 < x < staff['x1']):
+                continue
+            opening = x0 < staff['x0'] + 1.5 * space
+            if not opening and not (text == 'All:' and any(
+                    h['staff'] == i and h['text'] in ('Women:', 'Men:') for h in headings)):
+                continue
+            if not any(h['staff'] == i and h['text'] == text and abs(h['x'] - x) < space for h in headings):
+                headings.append(dict(mark=expression.normalize(text, direction=True), text=text, staff=i,
+                                     x=x, y=y, placement='above', target_x=staff['x0'] if opening else x,
+                                     box=[x0, top, x1, bottom]))
+            break
+    return headings
+
+
 def _margin_colon(stats, right, top, bottom, space):
     """Return the right edge of two aligned dots after the last letter."""
     dots = sorted((y + h / 2, x + w / 2, x + w) for x, y, w, h, area in stats.tolist()
@@ -332,7 +431,7 @@ def _continued(ink, word):
             and any(x < h and y > 0.6 * h and w > 2 * h and k < 0.3 * h for x, y, w, k, _ in parts))
 
 
-def _line(words, index, word):
+def _line(words, index, word, *, limit=8):
     line = [word]
     for j in range(index + 1, len(words)):
         part = words[j]
@@ -342,7 +441,7 @@ def _line(words, index, word):
         if (gap >= -0.24 * word.h and abs(part.center - word.center) <= 0.52 * word.h
                 and 0.43 * word.h <= part.h <= 1.65 * word.h):
             line.append(part)
-            if len(line) == 8:
+            if len(line) == limit:
                 break
     return line
 
@@ -675,6 +774,26 @@ def _numbered_ensembles(words, staves, space, existing):
             prior.update(cue)
 
 
+def _pitch_options(words, staves, existing):
+    for i, word in enumerate(words):
+        if word.text.lower() != 'tone':
+            continue
+        line = _line(words, i, word, limit=18)
+        for j, token in enumerate(line):
+            if token.confidence < 40:
+                break
+            if not token.text.endswith(')'):
+                continue
+            row = line[:j + 1]
+            text = ' '.join(w.text for w in row)
+            box = [word.x, min(w.y for w in row), token.x + token.w, max(w.y + w.h for w in row)]
+            if cue := expression.tone_pitch(text, box, staves):
+                if not any(m['mark'] == 'pitch-cue' and m.get('staff') == cue['staff'] and m.get('text') == text
+                           for m in existing):
+                    yield cue
+            break
+
+
 def _combine(page, clear, staves, space, grey, existing):
     page = _without_rit(page, space)
     vocabulary = {w.text for w in (*page, *clear) if w.confidence > 60}
@@ -685,12 +804,18 @@ def _combine(page, clear, staves, space, grey, existing):
         marks.extend(_sung_counts(words, staves, space, existing + marks, grey))
         marks.extend(_section_repeats(words, staves, space, existing + marks))
         marks.extend(_numbered_ensembles(words, staves, space, existing + marks))
+        marks.extend(_pitch_options(words, staves, existing + marks))
     return marks
 
 
-def read(grey, staves, space, existing, exe):
+def read(grey, staves, space, existing, exe, *, line_words=()):
     if not staves or not grey.size or space <= 0:
         return []
     page = _words(grey, exe)
     clear = _words(_clear_staves(grey, staves, space), exe)
-    return _combine(page, clear, staves, space, grey, existing)
+    marks = _combine(page, clear, staves, space, grey, existing)
+    # A clef or slur can join a heading in one of the three text passes.
+    labels = [dict(text=w.text, x0=w.x, x1=w.x + w.w, top=w.y, bottom=w.y + w.h)
+              for w in (*page, *clear) if w.confidence >= 60]
+    marks.extend(singer_headings(staves, [*line_words, *labels]))
+    return marks

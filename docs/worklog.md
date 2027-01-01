@@ -5,6 +5,22 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Singer instructions and opening staves in scans
+
+The reader can assign two verse numbers to the same chord.
+It checks a missing number against the printed image.
+It keeps the words of a unison instruction together.
+It also checks the second pitch option when two OCR passes overlap.
+
+A title above the first verse could cause the reader to add a staff.
+The revised layout check preserves a partly erased staff.
+The comparison covered 379 pages.
+All 339 development pages and all 38 evaluation pages kept their layouts.
+One additional page changed from seven staves to six.
+The printed C sharp is on a ledger line of the third staff.
+The earlier label put the C sharp on the fourth staff.
+The original and revised labels remain separate.
+
 ## December 31, 2026. Byzantine alternate melodies and beat lengths
 
 The reader checks a heading before it assigns words to a melody.

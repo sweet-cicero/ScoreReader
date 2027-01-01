@@ -3898,6 +3898,7 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
     if exe and layers.get('grey') is not None:
         from itertools import chain
 
+        directions.extend(scan_directions.verse_singers(layers['grey'], staves, words))
         navigation = scan_navigation.read(layers['grey'], staves, layers['space'], words, layers.get('ending_captions'))
         for mark in chain(_highlighted_counts(layers['grey'], staves, layers['space']), navigation):
             if mark.get('section_repeat'):
@@ -3931,7 +3932,8 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                     break
         directions.extend(beats)
         if layers.get('grey') is not None:
-            directions.extend(scan_directions.read(layers['grey'], staves, layers['space'], directions, exe))
+            directions.extend(scan_directions.read(layers['grey'], staves, layers['space'], directions, exe,
+                                                   line_words=words))
             for mark in directions:
                 if mark['mark'] == 'repeat' and ending_label(mark.get('text', '')):
                     scan_navigation.align_ending(layers['grey'], staves[mark['staff']], mark)

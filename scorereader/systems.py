@@ -508,7 +508,7 @@ def lost_staves(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) 
         reach = int(LOST_SHIFT * space)
         best = None
         for shift in range(-reach, reach + 1):
-            covers = []
+            covers, strokes = [], []
             for line in range(5):
                 rows = np.round(base + distance(first, second, line) * space + shift).astype(int)
                 inside = (rows >= 1) & (rows < height - 1)
@@ -517,10 +517,24 @@ def lost_staves(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) 
                     break
                 hit = dash[rows[inside] - 1, xs[inside]] | dash[rows[inside], xs[inside]] | dash[rows[inside] + 1, xs[inside]]
                 covers.append(float(hit.mean()))
+                strokes.append(hit)
             if covers and (best is None or sum(covers) > best[0]):
-                best = (sum(covers), shift, covers)
-        if best is None or sum(cover >= LOST_LINES[0] for cover in best[2]) < LOST_LINES[1]:
+                best = (sum(covers), shift, covers, strokes)
+        if best is None:
             return 0.0, None
+        ruled = [j for j, cover in enumerate(best[2]) if cover >= LOST_LINES[0]]
+        if len(ruled) < LOST_LINES[1]:
+            return 0.0, None
+        if anchor is staves[0] and second < first and len(ruled) == 2 and ruled[1] == ruled[0] + 1:
+            # Large title letters can imitate two adjacent staff lines above an opening verse.
+            # Require a continuous stroke across three spaces. Each sample covers two pixels.
+            for j in ruled:
+                edges = np.flatnonzero(np.diff(np.r_[0, best[3][j], 0]))
+                lengths = edges[1::2] - edges[::2]
+                if np.any(2 * lengths >= 3 * space):
+                    break
+            else:
+                return 0.0, None
         lines = [[[point[0], round(line_y(anchor['lines'][0], point[0]) + distance(first, second, line) * space + best[1], 2)]
                   for point in anchor['lines'][0]] for line in range(5)]
         staff = {'left': anchor['left'], 'right': anchor['right'], 'space': space, 'lines': lines, 'lost': True}
