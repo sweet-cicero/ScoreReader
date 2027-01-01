@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Repeat instructions and the spoken response
+
+The reader accepts a comma before the last item in a list of repeat numbers.
+A repeat sign can confirm a singer instruction beside an arranger name.
+If a double bar crosses the speaker name, the response starts after that bar.
+
+A separate review found 36 printed instructions on 31 digital pages.
+The first check found 33 of these instructions.
+Three repeat instructions were missing, and one spoken cue started a measure early.
+The new check covered 105 instructions on 86 pages, including all 36 from the review.
+The reader, MusicXML and ABC matched all 105.
+These additional references remain separate from the original benchmark.
+
 ## December 31, 2026. Byzantine mode across a scan and a digital page
 
 The automatic book reader can prepare a digital page before it reads the preceding scan.

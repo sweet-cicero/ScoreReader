@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bench.test_abc_roundtrip import _note, assert_abc_markings, musicxml_to_parts, parse_abc
+from bench.test_abc_roundtrip import _note, assert_abc_markings, assert_marking_roundtrip, musicxml_to_parts, parse_abc
 from scorereader import expression, markings
 from scorereader.abc_export import to_abc
 from scorereader.music import direction_text, musicxml
@@ -261,6 +261,32 @@ def test_spoken_call_is_separate_from_the_sung_response(lines):
     assert_abc_markings([[bar]], parse_abc(to_abc([[bar]]), strict_meter=False))
 
 
+@pytest.mark.parametrize('edges,expected', [([190, 193], 1), ([190], 0), ([240, 243], 0), ([190, 203], 0)])
+def test_spoken_call_across_a_double_bar(edges, expected):
+    staff = dict(_STAVES[0], barlines=[50, *edges, 480])
+    words = _words(['Deacon: With strength!'], 72)
+    cue, = expression.vector(words, [staff])
+    # The held chord is closer to the first word than the new phrase.
+    bars = [dict(key=0, clef='G', notes=[dict(_note(0, 4, 1, 'A', 4), x=x)]) for x in (145, 210)]
+    record, = markings.attach([staff], {0: bars}, [cue])
+    assert (record['bar'], record['onset']) == (expected, 0)
+    assert_abc_markings([bars], parse_abc(to_abc([bars]), strict_meter=False))
+    restored = musicxml_to_parts(io.StringIO(musicxml([bars])))[0]
+    assert_marking_roundtrip([bars], restored)
+
+
+def test_singer_passes_and_credit_above_the_same_staff():
+    text = 'Choir: 1st, 2nd, & 4th time'
+    words = _words([text], 70)
+    credit = dict(text='Arranger', x0=358, x1=402, top=70, bottom=80)
+    staff = dict(_STAVES[0], barlines=[167, 171], repeat_edges=[(171, 'repeat_forward')])
+    cue, = expression.vector([*words, credit], [staff])
+    assert (cue['mark'], cue['text']) == ('repeat', text)
+    assert cue['target_x'] > 171
+    assert expression.without_markings([*words, credit], [cue]) == [credit]
+    assert not expression.vector([*words, credit], [dict(staff, repeat_edges=[])])
+
+
 def test_spoken_call_to_the_right_of_a_short_staff():
     staff = dict(_STAVES[0], x1=150)
     cue, = expression.vector(_words(['Priest:', 'With strength!'], 100), [staff])
@@ -452,7 +478,9 @@ def test_a_verse_number_can_separate_the_pitch_from_the_psalm_reference():
 
 @pytest.mark.parametrize('text,role', [('Choir:', 'choir'), ('CHORUS:', 'choir'), ('clergy:', 'clergy'),
                                         ('People:', 'people'), ('Choir and People:', 'choir'), ('3. Trio:', 'trio'),
-                                        ('Choir: (Refrain)', 'choir'), ('Choir: 1st, 2nd & 4th time', 'repeat')])
+                                        ('Choir: (Refrain)', 'choir'), ('Choir: 1st, 2nd & 4th time', 'repeat'),
+                                        ('Choir: 1st, 2nd, & 4th time', 'repeat'),
+                                        ('Clergy: 2nd, 4th, and 6th times', 'repeat')])
 def test_singer_label_with_a_colon(text, role):
     row = [dict(w, x0=58 + i * 31, x1=86 + i * 31) for i, w in enumerate(_words([text], 80))]
     cue, = expression.vector(row, _STAVES)

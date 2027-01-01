@@ -14,7 +14,7 @@ _ENSEMBLE = re.compile(
 _SINGER_LABEL = re.compile(r'(?:[1-9]\. )?(?:(choir)(?: and People)?|(clergy|trio|people|chorus)):(?: \(refrain\))?', re.I)
 _PASS_NUMBER = r'(?:1st|2nd|3rd|[4-9]th)'
 _SINGER_PASSES = re.compile(
-    rf'(?:choir|clergy): {_PASS_NUMBER}(?:, {_PASS_NUMBER})* (?:&|and) {_PASS_NUMBER} times?', re.I)
+    rf'(?:choir|clergy): {_PASS_NUMBER}(?:(?:, {_PASS_NUMBER})+,?)? (?:&|and) {_PASS_NUMBER} times?', re.I)
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items() if mark not in ENSEMBLE_CUES}
 _NAMES.update({
     'with vigor; rhythm strongly marked (but not too fast!)': 'with-vigor-rhythm-strongly-marked',
@@ -2251,8 +2251,17 @@ def _spoken_call(rows, index, staves):
                 continue
             # A translation over the closing barline follows the last note.
             closing = beside or (text.endswith(']') and abs(right - staff['x1']) < 2 * height)
-            return dict(mark='performance-note', text=text, staff=i, x=x, y=y, box=[left, top, right, bottom],
-                        target_x=staff['x1'] if closing else max(staff['x0'], left), final_release=closing)
+            cue = dict(mark='performance-note', text=text, staff=i, x=x, y=y, box=[left, top, right, bottom],
+                       target_x=staff['x1'] if closing else max(staff['x0'], left), final_release=closing)
+            if not closing:
+                # A double bar under the speaker name separates the response from the preceding chord.
+                space = (lines[4] - lines[0]) / 4
+                edges = sorted(e for e in staff.get('barlines', ()) if left < e <= first['x1'])
+                for a, b in zip(edges, edges[1:]):
+                    if 0 < b - a < 2 * space and b < staff['x1'] - space:
+                        cue.update(target_x=b, before_note=True)
+                        break
+            return cue
     return None
 
 
@@ -2361,7 +2370,10 @@ def _singer_label(row, start, end, text, staves):
                 and .75 * space < lines[0] - y < 7.5 * space and x < staff['x1']):
             continue
         if end < len(row) and row[end]['x0'] - right < 12 * space:
-            continue
+            # A singer instruction above the repeat sign can share a line with the arranger name.
+            if role != 'repeat' or not any(kind == 'repeat_forward' and abs(left - edge) < space
+                                           for edge, kind in staff.get('repeat_edges', ())):
+                continue
         if -11 * space < left - staff['x0'] < 13 * space:
             target = staff['x0']
         else:
