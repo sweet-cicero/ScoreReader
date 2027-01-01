@@ -110,8 +110,10 @@ def _staff(staves: list[dict], symbol: dict) -> tuple[int, str, float] | None:
             continue
         distance = abs(y - lines[2]) / space
         limit = 18 if repeat or ('staff' in symbol and symbol.get('text')) else 12
-        if symbol['mark'] == 'performance-note' and i == len(staves) - 1 and side == 'below':
-            limit = 46
+        if (symbol['mark'] == 'performance-note'
+                and (i == len(staves) - 1 and side == 'below' or side == 'above' and symbol.get('staff') == i)):
+            # An accidental legend can share the footer with the page number.
+            limit = 48
         # A page turn can appear in the footer, well below the last line of lyrics.
         if symbol.get('page_turn') and symbol['mark'] == 'proceed' and i == len(staves) - 1 and side == 'below':
             # The destination arrow can follow a full block of spoken text.

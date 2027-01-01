@@ -231,6 +231,56 @@ def text_breaths(words: list[dict], staves: list[dict]) -> list[dict]:
     return marks
 
 
+def pointers(chars: list[dict], staves: list[dict], signs: list[dict]) -> list[dict]:
+    """Keep groups of asterisks and arrows as printed directions."""
+    glyphs = []
+    for c in chars:
+        if c['text'] not in ('*', '\uf02a', '\uf0e8') or c['size'] <= 0:
+            continue
+        size = c['size']
+        width = (c['x1'] - c['x0']) / size
+        font = c['fontname'].split('+')[-1]
+        if font == 'Maestro' and c['text'] in ('*', '\uf02a') and abs(width - .432) < .001:
+            text, offset = '❉', .195
+        elif font == 'Wingdings' and c['text'] == '\uf0e8' and abs(width - 1.067) < .003:
+            text, offset = '➔', .36
+        else:
+            continue
+        y = c['bottom'] - (c['matrix'][5] - c['y0']) - offset * size
+        glyphs.append((y, c['x0'], c['x1'], size, text))
+    groups = []
+    for y, left, right, size, text in sorted(set(glyphs), key=lambda g: (g[1], g[0])):
+        for index, (py, x0, x1, height, prior) in enumerate(groups):
+            if prior[0] == text and abs(y - py) < .15 * height and abs(left - x1) < .18 * height:
+                groups[index] = (min(py, y), x0, right, height, prior + text)
+                break
+        else:
+            groups.append((y, left, right, size, text))
+    marks = []
+    for y, left, right, size, text in groups:
+        arrow = text[0] == '➔'
+        x = (left + right) / 2
+        mark = dict(mark='proceed' if arrow else 'performance-note', text=text, x=x, y=y)
+        if arrow:
+            # An alternate line can follow a continuation arrow on the same page.
+            rows = [i for i, staff in enumerate(staves) if staff['lines'][4] < y
+                    and staff['x0'] + .7 * (staff['x1'] - staff['x0']) < x <= staff['x1'] + size]
+            if not rows:
+                continue
+            i = rows[-1]
+            mark.update(staff=i, target_x=staves[i]['x1'], after_note=True)
+        elif y > staves[-1]['lines'][4] + 2 * size:
+            mark.update(staff=len(staves) - 1, target_x=staves[-1]['x1'], after_note=True)
+        else:
+            # An asterisk beside an editorial accidental refers to the same note.
+            nearby = [s['x'] + s['wide'] / 2 for s in signs if s.get('parentheses') and s['kind'] == 'sharp'
+                      and abs(s['y'] - y) < .4 * size and abs(s['x'] + s['wide'] / 2 - x) < size]
+            if len(nearby) == 1:
+                mark['target_x'] = nearby[0]
+        marks.append(mark)
+    return marks
+
+
 def detect(page, music_fonts: set[str], signs: list[dict] | None = None) -> list[dict]:
     """Return symbol centers in PDF points from the upper left corner of the page."""
     marks = []

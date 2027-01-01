@@ -170,6 +170,16 @@ class MarkingParserTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(AssertionError):
                 assert_abc_markings([[bar]], parse_abc(abc.replace(f'"_{text}"', f'"^{text}"')))
 
+    def test_asterisks_and_continuation_arrows(self):
+        bar = dict(key=0, clef='G', notes=[_note(0, 1, 1, 'D', 4)], markings=[
+            dict(mark='performance-note', text='❉❉', voice=1, onset=0, placement='above'),
+            dict(mark='proceed', text='➔➔➔', voice=1, onset=1, placement='below')])
+        abc, xml = self.check_score(bar)
+        self.assertIn('"^❉❉"', abc)
+        self.assertIn('"_➔➔➔"', abc)
+        self.assertIn('>❉❉</words>', xml)
+        self.assertIn('>➔➔➔</words>', xml)
+
     def test_single_wave(self):
         note = _note(0, 1, 1, 'D', 4, ornaments=['single-wave'], mark_placement={'single-wave': 'above'})
         abc, xml = self.check_score(dict(key=0, clef='G', notes=[note]))

@@ -912,7 +912,31 @@ def _cff_text_glyph_map(fobj: dict, is_type0: bool = False) -> dict[int, str]:
     return out
 
 
-def _ttf_text_glyph_map(fobj: dict, is_type0: bool = False, fname: str = '') -> dict[int, str]:
+# The embedded ToUnicode table can assign a dollar sign to a double t.
+# Identify the printed characters by the TrueType outline, independent of the word.
+_TEXT_LIGATURES = {'0b8793a946f60fd19ffb11040525': 'tt'}
+
+
+def _ttf_advance(raw: bytes, tables: dict[str, tuple[int, int]], glyph: int) -> float | None:
+    """Get the horizontal advance in em units. Ignore incomplete font metrics."""
+    import struct
+
+    def unsigned(name, index):
+        start, length = tables.get(name, (0, 0))
+        if index + 2 <= length and start + index + 2 <= len(raw):
+            return struct.unpack_from('>H', raw, start + index)[0]
+
+    units = unsigned('head', 18)
+    count = unsigned('hhea', 34)
+    if units and count:
+        advance = unsigned('hmtx', 4 * min(glyph, count - 1))
+        if advance:
+            return advance / units
+    return None
+
+
+def _ttf_text_glyph_map(fobj: dict, is_type0: bool = False, fname: str = '',
+                        code32_widths: dict[str, float] | None = None) -> dict[int, str]:
     """Pure-Python TrueType (`FontFile2`) text glyph decoder for subset / stripped-`ToUnicode` fonts."""
     import re
     import struct
@@ -1097,6 +1121,17 @@ def _ttf_text_glyph_map(fobj: dict, is_type0: bool = False, fname: str = '') -> 
                         for k in range(c1 - c0 + 1):
                             known_tu[c0 + k] = u0 + k
 
+    if not is_type0 and offs and 'palatinolinotype' in fname.lower():
+        import hashlib
+
+        for code, gid in seq_c2g.items():
+            if known_tu.get(code) != ord('$') or not _has_contour(gid):
+                continue
+            start = tabs['glyf'][0]
+            blob = raw[start + offs[gid]:start + offs[gid + 1]]
+            if letters := _TEXT_LIGATURES.get(hashlib.sha256(blob).hexdigest()[:28]):
+                gid_to_uni[gid] = letters
+
     # Fallback GID -> Unicode tables for un-renumbered full/subset TrueType fonts
     if not gid_to_uni:
         if (nglyphs == 1328 and _is_empty_contour(561)
@@ -1148,10 +1183,15 @@ def _ttf_text_glyph_map(fobj: dict, is_type0: bool = False, fname: str = '') -> 
     else:
         c2g = seq_c2g
 
+    if code32_widths is not None and 32 in c2g and c2g[32] == c2g.get(0xf020):
+        if width := _ttf_advance(raw, tabs, c2g[32]):
+            code32_widths[fname] = width
     return {code: gid_to_uni[gid] for code, gid in c2g.items() if gid in gid_to_uni}
 
 
-def _text_font_char_maps(page, music_fonts: set[str]) -> dict[str, tuple[dict[int, str], str | None, bool]]:
+def _text_font_char_maps(
+        page, music_fonts: set[str], code32_widths: dict[str, float] | None = None,
+) -> dict[str, tuple[dict[int, str], str | None, bool]]:
     """Builds `{fontname: ({raw_code: unicode_str}, base_codec, has_tounicode)}` for non-music text fonts from
     `/Encoding /Differences`, embedded CFF `FontFile3`, and embedded TrueType `FontFile2` tables."""
     out: dict[str, tuple[dict[int, str], str | None, bool]] = {}
@@ -1222,7 +1262,8 @@ def _text_font_char_maps(page, music_fonts: set[str]) -> dict[str, tuple[dict[in
         if not (is_legacy_slavonic_font(fname) or is_legacy_romanian_font(fname) or is_legacy_greek_font(fname)):
             cmap.update(_cff_text_glyph_map(fobj, is_type0=is_type0))
             if not cmap:
-                cmap.update(_ttf_text_glyph_map(fobj, is_type0=is_type0, fname=fname))
+                cmap.update(_ttf_text_glyph_map(fobj, is_type0=is_type0, fname=fname,
+                                                code32_widths=code32_widths))
         elif is_type0 and not has_tu and is_legacy_greek_font(fname):
             # Type0 SymbolGreek without ToUnicode: unfold GIDs 3..97 -> ASCII 32..126 before word-level SymbolGreek decode
             cmap.update(_ttf_text_glyph_map(fobj, is_type0=True, fname=fname))
@@ -1248,7 +1289,8 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
     from pdfplumber.utils import extract_words as _extract_words
 
     mfonts = set(music_fonts or ())
-    tmaps = _text_font_char_maps(page, mfonts)
+    code32_widths: dict[str, float] = {}
+    tmaps = _text_font_char_maps(page, mfonts, code32_widths)
     decoded_chars: list[dict] = []
     unmapped_chars: list[dict] = []
 
@@ -1268,12 +1310,17 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
             continue
 
         f_codec = None
+        raw_space = False
         if fname in tmaps:
             cmap, f_codec, has_tu = tmaps[fname]
-            # A subset font can reuse glyph index 32 for a letter. Keep a decoded word separator.
-            if cmap and txt != ' ':
+            # In a symbolic TrueType subset, raw code 32 can print a letter or punctuation.
+            # Keep a decoded space unless the font confirms the same glyph at U+F020.
+            raw_space = (txt == ' ' and not has_tu and f_codec is None and 32 in cmap
+                         and cmap[32] == cmap.get(0xf020))
+            if cmap and (txt != ' ' or raw_space):
                 needs_map = (
                     not has_tu
+                    or (txt == '$' and cmap.get(ord('$')) == 'tt')
                     or '(cid:' in txt
                     or any('\ue000' <= c <= '\uf8ff' or ord(c) < 0x20 for c in txt)
                 )
@@ -1283,7 +1330,8 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
                         mapped = cmap.get(rc)
                         if mapped is None and 0xF000 <= rc <= 0xF0FF:
                             mapped = cmap.get(rc - 0xF000)
-                        if mapped is not None:
+                        # WinAnsi 133 represents an ellipsis. The font can map it to a control character.
+                        if mapped is not None and not (f_codec == 'cp1252' and txt == '…' and mapped == '\x85'):
                             txt = mapped
 
         if is_legacy_slavonic_font(fname):
@@ -1305,6 +1353,10 @@ def extract_decoded_pdf_words(page, music_fonts: set[str] | None = None) -> tupl
         if not txt:
             continue
         c_new = dict(char, text=txt) if txt != char.get('text') else char
+        # A subset can give punctuation the default width of a missing glyph in the PDF.
+        if (raw_space and txt != ' ' and fname in code32_widths and char.get('upright')
+                and (size := char.get('size', 0)) > 0):
+            c_new['x1'] = min(char['x1'], char['x0'] + code32_widths[fname] * size)
         decoded_chars.append(c_new)
 
     if not decoded_chars:
@@ -2104,6 +2156,7 @@ def read_pdf_page(path, number: int, title: str = '') -> dict | None:
         staves.sort(key=lambda staff: staff['lines'][0])
     tempos = metronome.vector(chars, music_fonts, staves)
     other_marks.extend(tempos)
+    other_marks.extend(vector_marks.pointers(chars, staves, signs))
     other_marks.extend(expression.vector(instructions, staves))
     words = expression.without_markings(words, tempos)
     return _read(staves, signs, level, _uprights(upright), shapes, words, title,
@@ -2392,10 +2445,15 @@ def _ison_bar(cue, plan, edges, gap):
     return target
 
 
-def _ison_pitch(word, clef, signs) -> dict | None:
+def _ison_pitch(word, clef, signs, opening=()) -> dict | None:
     """The letter of a pitch can use a text font and its sign can use a music font."""
     x = (word['x0'] + word['x1']) / 2
     cue = letter_mark(word['text'], x, clef)
+    if cue and cue.get('unison') and opening:
+        # A wide unison label can start over the first note and end far to its right.
+        first = opening[0][0]['x']
+        if word['x0'] <= first < x and (len(opening) == 1 or word['x1'] < opening[1][0]['x']):
+            cue['x'] = first
     if not cue or len(word['text']) != 1:
         return cue
     for sign in signs:
@@ -4189,10 +4247,12 @@ def _read(staves, signs, level, upright, shapes, words, title,
     dynamic_marks = vector_dynamics.glyphs(signs) + text_dynamics + (wedges or [])
     words = vector_dynamics.level_words(words, dynamic_marks)
     for staff in staves:
+        # Use the printed double bars to locate refrain cues before lyric assignment.
+        staff['barlines'] = bars[staff['index']]
         if repeats[staff['index']]:
             staff['repeat_edges'] = sorted(repeats[staff['index']])
     heading_words = words
-    directions = expression.vector(words, staves, text_dynamics)
+    directions = expression.vector(words, staves, text_dynamics, page_size=page_size)
     if options := _pitch_options(words, signs, staves[0]):
         directions.append(options)
     if footnote := _pitch_footnote(words, signs, staves):
@@ -4433,7 +4493,7 @@ def _read(staves, signs, level, upright, shapes, words, title,
                 for word in words:
                     if id(word) not in ison_word_ids:
                         continue
-                    mark = _ison_pitch(word, clef, ison_signs)
+                    mark = _ison_pitch(word, clef, ison_signs, plan[0])
                     if mark is None or not staff['x0'] - gap <= mark['x'] <= staff['x1'] \
                             or not -LETTERS[1] * gap <= staff['top'] - word['bottom'] <= LETTERS[0] * gap:
                         continue

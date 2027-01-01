@@ -349,6 +349,19 @@ def test_whole_chord_in_one_line():
     assert not vector._whole_chord_in_line(plan, single)
 
 
+def test_unison_label_covers_only_the_first_note_after_the_refrain():
+    first, second = _event(96, -6, 99), _event(134, -4, 137)
+    bar = [[first], [second]]
+    word = dict(text='Un.', x0=94, x1=114)
+    cue = vector._ison_pitch(word, 'G', [], bar)
+    assert cue['unison'] and cue['x'] == first['x']
+    assert vector._ison_pitch(dict(word, x0=98), 'G', [], bar)['x'] == 106
+    assert vector._ison_pitch(dict(word, text='E'), 'G', [], bar)['x'] == 104
+    second['x'] = 111
+    assert vector._ison_pitch(word, 'G', [], bar)['x'] == 104
+    assert vector._ison_pitch(word, 'G', [], [])['x'] == 104
+
+
 def test_ison_letter_at_the_last_note_of_the_pickup():
     first, second = _event(110, -2, 113), _event(147, -2, 150)
     plan = [[[first]], [[second]]]

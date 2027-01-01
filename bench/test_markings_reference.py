@@ -14,6 +14,16 @@ def _run(font, text, x=0, y=80, width=5, size=20):
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_music_font_references(self):
+        note = _run('Maestro', 'œ', x=120, y=105)
+        top = _run('Maestro', '*', x=115, y=80, width=8.64)
+        next_sign = _run('Maestro', '*', x=125, y=79.7, width=8.64)
+        bottom = _run('Wingdings', '\uf0e8', x=135, y=145, width=21.34)
+        marks = _page([note, next_sign, top, top, bottom])['marks']
+        self.assertCountEqual([(m['mark'], m['text']) for m in marks],
+                              [('performance-note', '❉❉'), ('proceed', '➔')])
+        self.assertFalse(_page([top, bottom])['marks'])
+
     def test_wave_between_tempo_digits_and_above_a_note(self):
         wave = _run('Maestro', '\uf07e', x=18, y=70, width=5.72)
         note = _run('Maestro', 'œ', x=18, y=92)

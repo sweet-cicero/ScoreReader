@@ -5,6 +5,27 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Printed directions above and below digital staves
+
+The reader checks the words and their position near the staff.
+It uses the first words of the next page as a cue at the last release.
+It keeps instructions for singers, refrains, pitch changes and alternate versions separate from sung text.
+It also checks the drone part when a heading is close to a pitch letter.
+
+The added digital references cover 5,234 pages in 2,596 files.
+The reader and both exports matched 5,930 of 5,936 timed marks.
+All 4,255 page cues matched.
+Six refrain captions on pages with embedded images remain open in this check.
+One more printed instruction had no matching label.
+The comparison also found two long instructions at the last release.
+The previous reader put them on the first beat.
+
+A separate check covered nine scores with changed notes, words or timing.
+The check included 3,450 notes on 25 pages and 45 printed drone cues.
+All 30 directions on the selected pages matched.
+Both voice settings passed the page and combined export checks.
+The mixed score required a second pass for its Byzantine pages.
+
 ## December 31, 2026. Optional sharps above chords
 
 A small sharp above a chord can apply to the lower note.

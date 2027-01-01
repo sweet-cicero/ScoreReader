@@ -15,6 +15,22 @@ def _read(chars, signs=None):
 
 
 class VectorMarksTest(unittest.TestCase):
+    def test_melody_pointers_and_continuation_arrows(self):
+        from scorereader.vector_marks import pointers
+
+        staff = dict(lines=[120, 125, 130, 135, 140], x0=5, x1=220)
+        top = [_glyph('*', .432, 60), _glyph('\uf02a', .432, 69)]
+        lower = [dict(_glyph('\uf0e8', 1.065, 150 + i * 21.30, 'Wingdings'), bottom=180) for i in range(3)]
+        # The writer can paint a sign twice or print the right sign slightly higher.
+        top = [top[0], dict(top[1], bottom=109.6), top[0]]
+        marks = pointers(top + lower, [staff], [])
+        self.assertEqual([(m['mark'], m['text']) for m in marks],
+                         [('performance-note', '❉❉'), ('proceed', '➔➔➔')])
+        self.assertTrue(marks[1]['after_note'])
+        self.assertEqual(marks[1]['staff'], 0)
+        self.assertFalse(pointers([dict(top[0], fontname='Petrucci'), _glyph('*', .28),
+                                   dict(lower[0], x0=10, x1=31.34)], [staff], []))
+
     def test_wave_above_a_note_and_in_a_tempo_range(self):
         head = dict(kind='head black', x=28, y=122, wide=6)
         for ch in ('~', '\uf07e'):

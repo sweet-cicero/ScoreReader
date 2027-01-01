@@ -17,6 +17,407 @@ _STAVES = [dict(x0=20, x1=500, lines=[100, 110, 120, 130, 140])]
 
 
 class ExpressionTest(unittest.TestCase):
+    def test_pitch_option_starts_at_the_first_note_of_the_next_staff(self):
+        first = dict(_STAVES[0], system=0)
+        second = dict(first, lines=[252, 262, 272, 282, 292], system=1)
+        title = 'Tone 3 (May be pitched in A minor,'
+        option = 'up a third)'
+        text = title + ' ' + option
+        words = [_word(title, 24, 210, 187), _word(option, 24, 226, 70), _word('Editor', 418, 226)]
+        cue, = expression.vector(words, [first, second])
+        self.assertEqual((cue['staff'], cue['target_x'], cue['text']), (1, 20, text))
+        self.assertEqual(expression.normalize(text, direction=True), 'pitch-cue')
+        self.assertEqual(expression.without_markings(words, [cue]), words[-1:])
+        self.assertFalse(expression.vector(words[:1], [first, second]))
+        self.assertFalse(expression.vector([_word('Tone 3 (see page 4)', 23)], [first]))
+
+    def test_pitch_option_uses_the_first_sung_chord_after_a_rest(self):
+        staff = dict(_STAVES[0], system=0, number=0, rows=_STAVES[0]['lines'])
+        del staff['lines']
+        cue = expression.tone_pitch('Tone 4 (May be transposed up a 4th)', [20, 65, 240, 80], [staff])
+        notes = [dict(x=105, onset=1, length=2, voice=1, midi=65), dict(x=104, onset=1, length=2, voice=2, midi=62)]
+        bar = dict(notes=notes, rests=[dict(onset=0, length=1, voice=1, x=72)], key=0, clef='G', system=0)
+        mark, = markings.attach([staff], {0: [bar]}, [cue])
+        self.assertEqual((mark['voice'], mark['onset']), (1, 1))
+
+    def test_accidental_legend_between_the_page_number_and_credit(self):
+        legend = '(Notes or Accidentals in parentheses indicate other options)'
+        words = [_word('3', 2, 590, 6), _word(legend, 48, 590, 306), _word('Credit', 415, 590)]
+        staff = dict(_STAVES[0], system=0, number=0)
+        cues = expression.vector(words, [staff])
+        bar = dict(notes=[dict(x=50, onset=0, length=1, voice=1, midi=62)], key=0, clef='G', system=0)
+        mark, = markings.attach([staff], {0: [bar]}, cues)
+        self.assertEqual((mark['text'], mark['onset']), (legend, 1))
+
+    def test_editorial_notes_retain_their_prefix_and_share_the_last_release(self):
+        from bench.audit_markings import check_exports, check_split
+
+        first = 'PERFORMANCE NOTE: The first line may be pitched a step lower.'
+        second = 'NOTE: May be sung a half-step higher.'
+        words = [_word('PERFORMANCE', 20, 188, 86), _word('NOTE:', 108, 188, 34),
+                 _word(first[18:], 145, 188, 228), _word(second, 20, 216, 223), _word('Page 1', 420, 216)]
+        staff = dict(_STAVES[0], system=0, number=0)
+        cues = expression.vector(words, [staff])
+        self.assertEqual([c['text'] for c in cues], [first, second])
+        self.assertEqual(expression.without_markings(words, cues), words[-1:])
+        notes = [dict(x=70, onset=0, length=2, voice=1, step='D', alter=0, octave=4, midi=62)]
+        bar = dict(notes=notes, key=0, clef='G', system=0)
+        attached = markings.attach([staff], {0: [bar]}, cues)
+        self.assertEqual([(c['onset'], c['placement']) for c in attached], [(2, 'below'), (2, 'below')])
+        self.assertEqual(check_exports([[bar]], {}), {})
+        self.assertEqual(check_split([[bar]], {}), {})
+        heading, = expression.vector(words[:2], [staff])
+        self.assertEqual((heading['mark'], heading['text']), ('performance-note', 'PERFORMANCE NOTE'))
+        self.assertFalse(heading.get('after_note'))
+        self.assertFalse(expression.vector([_word('NOTE: First edition.', 27, 199)], [staff]))
+
+    def test_ellipsis_in_a_windows_font_is_not_a_line_break(self):
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        chars = [dict(text=c, x0=353 + i * 5, x1=358 + i * 5, top=169, bottom=179, doctop=169,
+                      fontname='Times', size=10, upright=True) for i, c in enumerate('[Next…]')]
+        maps = {'Times': ({133: chr(133)}, 'cp1252', False)}
+        with patch.object(vector, '_text_font_char_maps', return_value=maps):
+            words, _ = vector.extract_decoded_pdf_words(SimpleNamespace(chars=chars))
+        cue, = expression.vector(words, _STAVES)
+        self.assertEqual(cue['text'], '[Next…]')
+
+    def test_catchword_preserves_alternatives_but_omits_the_underline(self):
+        words = [_word('[Send', 335, 175, 43), _word('us', 385, 171, 18), _word('me', 386, 185, 18),
+                 _word('p', 411, 175, 9), _word('eace…', 420, 175, 50), _word(']', 470, 175, 4),
+                 _word('___', 418, 177, 20)]
+        cue, = expression.vector(words, _STAVES)
+        self.assertEqual(cue['text'], '[Send us/me peace…]')
+        self.assertEqual(expression.without_markings(words, [cue]), [])
+
+    def test_pronunciation_note_and_page_cue_share_the_last_release(self):
+        note = '* Pronounced: SO - la'
+        cue = '[Next line…]'
+        words = [_word('*', 28, 167, 7), _word('Pronounced:', 39, 167, 75),
+                 _word('SO', 119, 167, 18), _word('-', 141, 167, 5),
+                 _word('la', 151, 167, 12), _word(cue, 385, 167, 100)]
+        marks = expression.vector(words, _STAVES)
+        self.assertCountEqual([(m['mark'], m['text']) for m in marks],
+                              [('performance-note', note), ('proceed', cue)])
+        for m in marks:
+            self.assertEqual((m['staff'], m['target_x'], m['placement']), (0, 500, 'below'))
+            self.assertTrue(m['after_note'])
+            self.assertEqual(expression.normalize(m['text'], direction=True), m['mark'])
+        self.assertFalse(expression.without_markings(words, marks))
+
+    def test_font_change_can_split_a_pronunciation_note(self):
+        words = [_word('*', 27, 174, 6), _word('Pronounced:', 33, 174, 75),
+                 _word('“', 112, 174, 5), _word('AX', 117, 174, 18), _word('-', 138, 174, 6),
+                 _word('is”', 144, 174, 13), _word('[Continue…]', 374, 167, 106)]
+        note, = [m for m in expression.vector(words, _STAVES) if m['mark'] == 'performance-note']
+        self.assertEqual(note['text'], '*Pronounced: “AX -is”')
+
+    def test_page_note_and_cue_use_the_same_voice_after_a_late_attack(self):
+        words = [_word('* Pronounced: SO - la', 28, 167, 150), _word('[Next line…]', 385, 167, 100)]
+        symbols = expression.vector(words, _STAVES)
+        staff = dict(_STAVES[0], gap=10, system=0, number=0)
+        notes = [dict(x=90, onset=0, length=2, voice=1), dict(x=90, onset=0, length=1, voice=2),
+                 dict(x=395, onset=1, length=1, voice=2)]
+        marks = markings.attach([staff], {0: [dict(notes=notes, key=0, clef='F')]}, symbols)
+        self.assertCountEqual([(m['mark'], m['onset'], m['voice']) for m in marks],
+                              [('proceed', 2, 1), ('performance-note', 2, 1)])
+
+    def test_pronunciation_in_a_narrow_column_beside_the_last_staff(self):
+        staff = dict(_STAVES[0], x1=298)
+        words = [_word('sung', 90, 100), _word('* Pronounced:', 321, 100, 88),
+                 _word('AH - la,', 341, 116, 69), _word('OH - la.', 341, 132, 61)]
+        note, = expression.vector(words, [staff])
+        self.assertEqual(note['text'], '* Pronounced: AH - la, OH - la.')
+        self.assertEqual(note['target_x'], 298)
+        self.assertEqual(expression.without_markings(words, [note]), words[:1])
+        bar = dict(notes=[dict(x=77, onset=0, length=2, voice=1)])
+        event, = markings.attach([dict(staff, gap=10)], {0: [bar]}, [note])
+        self.assertEqual((event['onset'], event['placement']), (2, 'below'))
+        self.assertEqual(event['y'], note['y'])
+
+
+    def test_pronunciation_footnote_outside_the_printed_page(self):
+        hidden = _word('* Pronounced: SO - la', 34, 575, 176)
+        printed = _word('* Pronounced: DO - re', 34, 190, 176)
+        self.assertFalse(expression.vector([hidden], _STAVES, page_size=(550, 500)))
+        note, = expression.vector([hidden, printed], _STAVES, page_size=(550, 500))
+        self.assertEqual(note['text'], printed['text'])
+
+    def test_footnote_ends_with_the_words_quarter_note(self):
+        first = _word('* Pronounced as one syllable, from the first to', 25, 165, 289)
+        tail = _word('the last quarter', 26, 180, 80)
+        note, = expression.vector([first, tail, _word('note', 112, 180), _word('only.', 138, 180)], _STAVES)
+        self.assertTrue(note['text'].endswith('the last quarter note only.'))
+
+    def test_usage_and_pronunciation_notes_occupy_separate_columns(self):
+        words = [_word('* Pronounced:', 25, 165, 80), _word('PR', 111, 165, 17),
+                 dict(_word('¢', 128, 165, 5), fontname='XYZABC+MerriamWebsterItalic'),
+                 _word('NOTE:', 313, 165, 40), _word('This setting is used to sing', 357, 165, 132),
+                 _word('songs only.', 329, 182, 94)]
+        marks = expression.vector(words, _STAVES)
+        self.assertEqual([m['text'] for m in marks],
+                         ['* Pronounced: PRǐ', 'NOTE: This setting is used to sing songs only.'])
+        self.assertTrue(all(m['mark'] == 'performance-note' for m in marks))
+        self.assertFalse(expression.vector([_word('pronounced', 22, 168, 83)], _STAVES))
+
+    def test_footer_keeps_two_notes_separate_from_a_credit(self):
+        note = '* This melody is always sung at a slow pace.'
+        second = '** Optional: Both voices sing the melody.'
+        credit = _word('* Copyright 2002', 27, 215, 125)
+        words = [_word(note, 27, 166, 240), _word(second, 23, 184, 250),
+                 _word('[Start again…]', 375, 171, 107), credit]
+        marks = expression.vector(words, _STAVES)
+        self.assertEqual([m['text'] for m in marks if m['mark'] == 'performance-note'], [note, second])
+        self.assertEqual(expression.without_markings(words, marks), [credit])
+        self.assertFalse(expression.vector([_word(note, 22, 78, 230)], _STAVES))
+        self.assertIsNone(expression.normalize(note))
+
+    def test_printed_punctuation_and_underline_in_a_footer(self):
+        label = '[“The next word’s s_o_n_g.]'
+        raw = label.encode('cp1252').decode('latin1')
+        cue, = expression.vector([_word(raw, 280, 173, 208)], _STAVES)
+        self.assertEqual(cue['text'], '[“The next word’s song.]')
+
+    def test_ligature_with_an_incorrect_pdf_character_map(self):
+        import struct
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        tables = {
+            b'head': bytes(52), b'maxp': bytes(4) + struct.pack('>H', 2),
+            b'loca': struct.pack('>3H', 0, 0, 2), b'glyf': b'font',
+            b'cmap': (struct.pack('>HHHHIHHH', 0, 1, 1, 0, 12, 0, 262, 0)
+                      + bytes(36) + bytes([1]) + bytes(219)),
+        }
+        offset = 12 + 16 * len(tables)
+        data = bytearray(struct.pack('>IH6x', 0, len(tables)))
+        for tag, table in tables.items():
+            data.extend(struct.pack('>4s4xII', tag, offset, len(table)))
+            offset += len(table)
+        data.extend(b''.join(tables.values()))
+        stream = SimpleNamespace(get_data=lambda: bytes(data))
+        tu = SimpleNamespace(get_data=lambda: b'1 beginbfrange <24><24><0024> endbfrange')
+        font = dict(FontDescriptor=dict(FontFile2=stream), ToUnicode=tu)
+        name = 'ABCDEF+PalatinoLinotype-Bold'
+        chars = [dict(text=c, x0=355 + i * 5, x1=360 + i * 5, top=169, bottom=179, doctop=169,
+                      fontname=name, size=10, upright=True) for i, c in enumerate('le$er')]
+        page = SimpleNamespace(chars=chars)
+        self.assertNotIn(36, vector._ttf_text_glyph_map(font, fname=name))
+        with patch.object(vector, '_TEXT_LIGATURES', {'795ea3efa43d0872b63bf0067be9': 'tt'}):
+            mapping = vector._ttf_text_glyph_map(font, fname=name)
+        self.assertEqual(mapping[36], 'tt')
+        with patch.object(vector, '_text_font_char_maps', return_value={name: (mapping, None, True)}):
+            words, _ = vector.extract_decoded_pdf_words(page)
+        self.assertEqual(words[0]['text'], 'letter')
+
+    def test_catchword_without_an_ellipsis_must_end_near_the_right_margin(self):
+        for text in ('[new words]', '[new words,', '[first phrase . . .]', '[passage . . .}', '[ with joy. ]'):
+            mark, = expression.vector([_word(text, 355, 185, 129)], _STAVES)
+            self.assertEqual((mark['text'], mark['mark']), (text, 'proceed'))
+            self.assertEqual(expression.normalize(text, direction=True), 'proceed')
+        for label in ('[some text]', '[Refrain]', '[Ps. 1:2]', '[Verse 2]', '[7]', '[incomplete'):
+            self.assertFalse(expression.vector([_word(label, 360, 185, 122)], _STAVES))
+        for x, y in [(292, 184), (350, 518)]:
+            self.assertFalse(expression.vector([_word('[new words]', x, y, 110)], _STAVES))
+        for text, mark in [('[rit.]', 'ritardando'), ('[a tempo]', 'a-tempo'), ('[Repeat this line…]', 'repeat')]:
+            self.assertEqual(expression.normalize(text, direction=True), mark)
+
+    def test_printed_bracket_does_not_hide_an_abc_barline(self):
+        from bench.test_abc_roundtrip import _split_bar_chunks
+
+        for cue in ('[new phrase...', '[ending...}', '[a | b]', '[e.g. :||: ]'):
+            text = f'"_{cue}"'
+            bar = f'C {text}'
+            self.assertEqual(_split_bar_chunks(bar + ' |]'), (False, [(bar, '|]')]))
+        with self.assertRaisesRegex(AssertionError, 'Missing closing barline'):
+            _split_bar_chunks('C "_[missing..."')
+        with self.assertRaisesRegex(AssertionError, 'Disallowed'):
+            _split_bar_chunks('C :||: D |]')
+        with self.assertRaisesRegex(AssertionError, 'Unclosed'):
+            _split_bar_chunks('C "_[missing... |]')
+
+    def test_catchword_at_the_bottom_right_uses_the_final_release(self):
+        from bench.audit_markings import check_exports, check_split
+
+        staff = dict(_STAVES[0], system=0, number=0)
+        page = _word('3', 243, 178)
+        words = [page, _word('[', 363, 178, 7), _word('Next', 375, 178, 33), _word('line…]', 414, 178, 49)]
+        cue, = expression.vector(words, [staff])
+        self.assertEqual((cue['text'], cue['mark']), ('[ Next line…]', 'proceed'))
+        self.assertEqual(expression.without_markings(words, [cue]), [page])
+        notes = [dict(x=82, onset=0, length=1, voice=1, step='D', alter=0, octave=4, midi=62)]
+        rests = [dict(x=418, onset=1, length=2, voice=1)]
+        bar = dict(notes=notes, rests=rests, key=0, clef='G', system=0)
+        mark, = markings.attach([staff], {0: [bar]}, [cue])
+        self.assertEqual((mark['onset'], mark['placement']), (3, 'below'))
+        self.assertEqual(check_exports([[bar]], {}), {})
+        self.assertEqual(check_split([[bar]], {}), {})
+
+    def test_catchword_needs_footer_position_and_visible_words(self):
+        text = '[Next line...]'
+        self.assertFalse(expression.vector([_word(text, 24, 178, 103)], _STAVES))
+        self.assertFalse(expression.vector([_word(text, 384, 118, 103)], _STAVES))
+        self.assertFalse(expression.vector([_word('[Verse 2]', 384, 178, 82)], _STAVES))
+        self.assertFalse(expression.vector([_word('[...]', 384, 178, 51)], _STAVES))
+        other = dict(_STAVES[0], lines=[220, 230, 240, 250, 260])
+        self.assertFalse(expression.vector([_word(text, 384, 178, 103)], [*_STAVES, other]))
+        for cue in (text, '[Next line...}', '[Next line ...', '[ “Next line…” ]', '[Next line… ____ ]'):
+            mark, = expression.vector([_word(cue, 365, 192, 127)], _STAVES)
+            self.assertEqual(mark['text'], cue)
+            self.assertEqual(expression.normalize(cue, direction=True), 'proceed')
+            self.assertIsNone(expression.normalize(cue))
+
+    def test_refrain_footnote_and_ending_heading_have_separate_targets(self):
+        first = dict(_STAVES[0], system=0, number=0)
+        second = dict(first, x0=180, lines=[244, 254, 264, 274, 284], system=1)
+        words = [_word('The above may be sung as a refrain', 20, 185, 195),
+                 _word('to verses of Psalm 5 [6:1', 20, 201, 123), _word('‐', 146, 201, 6),
+                 _word('3].', 154, 201, 14), _word('At the end we sing:', 20, 217, 108)]
+        cues = expression.vector(words, [first, second])
+        self.assertEqual([c['text'] for c in cues],
+                         ['The above may be sung as a refrain to verses of Psalm 5 [6:1‐3].', 'At the end we sing:'])
+        note = dict(x=250, onset=0, length=2, voice=1, midi=62)
+        bar = dict(notes=[note], key=0, clef='G', system=0)
+        marks = markings.attach([first, second], {0: [bar], 1: [dict(bar, system=1)]}, cues)
+        self.assertEqual([(m['staff'], m['onset'], m['placement']) for m in marks],
+                         [(0, 2, 'below'), (1, 0, 'above')])
+        self.assertFalse(expression.vector(words[-1:], [first]))
+
+    def test_ending_on_the_next_page_and_a_choice_of_versions(self):
+        entry = "(Other versions may be sung at the director's discretion.)"
+        turn = 'At the end we sing the triple response, on the following page.'
+        words = [_word(entry, 24, 69, 320), _word('At the end we sing the triple', 65, 228, 160),
+                 _word('response', 228, 228, 47), _word(', on the following page.', 276, 228, 135)]
+        first, last = expression.vector(words, _STAVES)
+        self.assertEqual((first['mark'], first['text'], first['target_x']), ('performance-note', entry, 20))
+        self.assertEqual((last['mark'], last['text'], last['target_x']), ('proceed', turn, 500))
+        self.assertEqual(expression.normalize(turn, direction=True), 'proceed')
+        self.assertIsNone(expression.normalize('At the end of the day.', direction=True))
+
+    def test_alternate_version_after_a_double_barline(self):
+        staff = dict(_STAVES[0], system=0, number=0)
+        words = [_word('NOTE: The first part', 288, 42, 123), _word('Title', 28, 51),
+                 _word('may be sung instead of this', 309, 60, 166), _word('longer version.', 309, 78, 91)]
+        cue, = expression.vector(words, [staff])
+        self.assertEqual(cue['text'], 'NOTE: The first part may be sung instead of this longer version.')
+        bars = [dict(notes=[dict(x=x, onset=0, length=4, voice=1, midi=62)], system=0, key=0, clef='G')
+                for x in (85, 260, 357)]
+        mark, = markings.attach([staff], {0: bars}, [cue])
+        self.assertEqual((mark['bar'], mark['onset']), (2, 0))
+
+    def test_refrain_beside_the_lyrics_of_a_short_system(self):
+        first = dict(_STAVES[0], system=0, number=0, x1=302)
+        lower = dict(first, number=1, lines=[230, 240, 250, 260, 270])
+        text = 'May be sung as a refrain to verses of Psalm 40.'
+        words = [_word('word', 246, 187), _word(text, 320, 187, 219)]
+        note, = expression.vector(words, [first, lower])
+        self.assertEqual((note['staff'], note['text'], note['after_note']), (0, text, True))
+        self.assertEqual(expression.without_markings(words, [note]), words[:1])
+
+    def test_optional_accidentals_apply_to_the_previous_system(self):
+        first = 'Accidentals in parentheses are optional.'
+        second = 'They are cancelled within the same bar.'
+        staves = [dict(_STAVES[0], system=0), dict(_STAVES[0], lines=[280, 290, 300, 310, 320], system=1)]
+        words = [_word(first, 155, 190, 278), _word(second, 155, 206, 256)]
+        cue, = expression.vector(words, staves)
+        self.assertEqual((cue['text'], cue['staff'], cue['after_note']), (first + ' ' + second, 0, True))
+
+    def test_tempo_instruction_applies_only_after_a_numbered_verse(self):
+        from bench.audit_markings import check_exports, check_split
+
+        first = '(NOTE: The choir responds "Sing" after each of the following verses'
+        second = 'of Psalm 90 is chanted by the Priest. Following verse 4, do the ritard at the end of the Refrain.)'
+        words = [_word(first, 23, 50, 340), _word(second, 27, 66, 400), _word('Verse 1', 35, 104, 48)]
+        st = dict(_STAVES[0], lines=[306, 316, 326, 336, 346], system=0, number=0)
+        note, = expression.vector(words, [st])
+        self.assertEqual((note['mark'], note['text']), ('performance-note', first + ' ' + second))
+        self.assertEqual(expression.without_markings(words, [note]), words[2:])
+        self.assertEqual(expression.normalize(note['text'], direction=True), 'performance-note')
+        notes = [dict(x=70, onset=0, length=1, voice=1, step='D', alter=0, octave=4, midi=62)]
+        bar = dict(notes=notes, key=0, clef='G', system=0)
+        cue, = markings.attach([st], {0: [bar]}, [note])
+        self.assertEqual((cue['onset'], cue['staff'], cue['placement']), (0, 0, 'above'))
+        self.assertEqual(check_exports([[bar]], {}), {})
+        self.assertEqual(check_split([[bar]], {}), {})
+
+    def test_response_after_spoken_verses_belongs_to_the_next_system(self):
+        first = dict(_STAVES[0], system=0)
+        second = dict(first, lines=[452, 462, 472, 482, 492], system=1)
+        text = ('After each of the following stichoi, which can be read or chanted, '
+                'sing the Refrain of the Troparion below:')
+        words = [_word(text, 27, 185, 412), _word('Verse', 28, 210), _word('Refrain', 31, 430, 54)]
+        a, b = expression.vector(words, [first, second])
+        self.assertEqual([(m['mark'], m['staff']) for m in (a, b)], [('performance-note', 1), ('refrain', 1)])
+        self.assertEqual(expression.vector(words[:2], [first]), [])
+        self.assertEqual(expression.vector(words[:2], [first, dict(second, number=1)]), [])
+        self.assertEqual(expression.vector([_word('After singing', 27, 75, 90)], [first]), [])
+
+    def test_numbered_refrain_at_a_new_system(self):
+        from bench.audit_markings import check_exports, check_split
+
+        first = dict(_STAVES[0], system=0, number=0)
+        second = dict(first, system=1, lines=[240, 250, 260, 270, 280])
+        words = [_word('Refrain', 22, 212, 44), _word('3', 69, 212, 10)]
+        cue, = expression.vector(words, [first, second])
+        self.assertEqual((cue['text'], cue['staff'], cue['target_x']), ('Refrain 3', 1, 20))
+        self.assertEqual(expression.normalize(cue['text'], direction=True), 'refrain')
+        notes = [dict(x=76, onset=1, length=1, voice=1, step='C', alter=0, octave=4, midi=60)]
+        rests = [dict(x=42, onset=0, length=1, voice=1)]
+        bars = [dict(notes=notes, rests=rests, system=1, key=0, clef='G')]
+        result, = markings.attach([first, second], {0: [], 1: bars}, [cue])
+        self.assertEqual((result['bar'], result['onset'], result['placement']), (0, 0, 'above'))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
+    def test_refrain_in_the_margin_of_an_indented_system(self):
+        staff = dict(_STAVES[0], x0=70, system=0, number=0)
+        cue, = expression.vector([_word('Refrain:', 10, width=40)], [staff])
+        bar = dict(notes=[dict(x=111, onset=0, length=1, voice=1)], system=0)
+        result, = markings.attach([staff], {0: [bar]}, [cue])
+        self.assertEqual((result['staff'], result['onset'], result['x']), (0, 0, 30))
+
+    def test_system_number_before_a_refrain_heading(self):
+        cue, = expression.vector([_word('2', 22, width=8), _word('Refrain', 38, width=44)], _STAVES)
+        self.assertEqual(cue['text'], 'Refrain')
+
+    def test_refrain_heading_keeps_the_verse_range_and_the_tone(self):
+        for phrase in ('Refrain on verses from Psalm 20:', 'Refrain (Odes 2-6)',
+                       'Refrain - Tone 4', 'Alternate Refrain:', 'Ode 7, Refrain 2',
+                       'Refrain 3: Before the Katavasia of the 6th Ode.'):
+            with self.subTest(phrase=phrase):
+                row = [_word(t, 28 + i * 30, width=26) for i, t in enumerate(phrase.split())]
+                row.append(_word('Editor', 432))
+                cue, = expression.vector(row, _STAVES)
+                self.assertEqual(cue['text'], phrase)
+                self.assertEqual(expression.normalize(phrase, direction=True), 'refrain')
+                self.assertEqual(expression.without_markings(row, [cue]), row[-1:])
+
+    def test_refrain_heading_above_a_metronome_mark(self):
+        row = [_word('Traditional', 28, width=70), _word('Refrain', 102, width=38)]
+        tempo = dict(mark='metronome', box=[116, 73, 156, 95], y=85, target_x=28)
+        words = expression.without_markings(row, [tempo])
+        self.assertEqual(words, row)
+        cue, = expression.vector(words, _STAVES)
+        self.assertEqual(cue['text'], 'Traditional Refrain')
+
+    def test_refrain_heading_and_repeat_have_separate_boxes(self):
+        row = [_word(t, 28 + i * 40, width=36) for i, t in enumerate(('Refrain', '-', 'Sing', 'twice'))]
+        heading, repeat = expression.vector(row, _STAVES)
+        self.assertEqual((heading['text'], repeat['text']), ('Refrain', 'Sing twice'))
+        self.assertLess(heading['box'][2], repeat['box'][0])
+        for text in ('Traditional Refrain in English', 'Refrain - Tone 30', 'Refrain to avoid'):
+            words = [_word(t, 28 + i * 30, width=26) for i, t in enumerate(text.split())]
+            self.assertEqual(expression.vector(words, _STAVES), [])
+
+    def test_refrain_in_the_text_is_not_a_heading(self):
+        title = _word('Refrain', 30, 73, 44)
+        for words in ([dict(title, text='refrain')], [title, _word('from', 79)],
+                      [_word('No', 5), title], [_word('Refrain:', 350)], [_word('Refrain:', 22, 166)]):
+            self.assertEqual(expression.vector(words, _STAVES), [])
+        self.assertEqual(expression.vector([title], [dict(_STAVES[0], number=1)]), [])
+        self.assertEqual(expression.vector([title], [dict(x0=20, x1=500, rows=_STAVES[0]['lines'])]), [])
+
     def test_doxology_directions_include_the_following_instructions(self):
         from bench.audit_markings import check_exports, check_split
 
@@ -128,6 +529,65 @@ class ExpressionTest(unittest.TestCase):
                             [dict(w, top=180, bottom=194) for w in words]):
                     self.assertFalse(expression.vector(bad, group))
                 self.assertFalse(expression.vector(words, [dict(group[0], number=1)]))
+
+    def test_alternate_melody_labels(self):
+        from bench.audit_markings import check_exports, check_split
+
+        for text in ('Alternate melody:', '(Alternate version)', '(variations)', 'Alternative voicing*',
+                     'Alternate melody-for the third time', 'Alternate Melodies', 'Alternate Troparion - Tone 3',
+                     '*ALTERNATIVE VOICING (Melody in alto)', 'Alternate melody by A. Smith (translation)'):
+            with self.subTest(text=text):
+                cue, = expression.vector([_word(text, 161, 53, 160)], _STAVES)
+                self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('section-choice', text, 20))
+                self.assertEqual(expression.normalize(text, direction=True), 'section-choice')
+        bars = [dict(notes=[dict(x=x, voice=1, onset=0, length=1, step='D', octave=4, midi=62, alter=0)],
+                     key=0, clef='G') for x in (120, 330)]
+        words = [_word('Alternate', 283, 76, 46)]
+        cue, = expression.vector(words, _STAVES)
+        placed, = markings.attach(_STAVES, {0: bars}, [cue])
+        self.assertEqual((placed['staff'], placed['bar'], placed['onset']), (0, 1, 0))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+        self.assertFalse(expression.vector([_word('Alternate', 45), _word('verses', 70)], _STAVES))
+        self.assertEqual(expression.normalize('Alternate Ending', direction=True), 'repeat')
+
+    def test_alternate_version_beside_a_staff(self):
+        staff = dict(_STAVES[0], x0=109)
+        words = [_word('Alternate', 24, 104, 62), _word('Version:', 24, 119, 54)]
+        cue, = expression.vector(words, [staff])
+        self.assertEqual((cue['text'], cue['staff'], cue['target_x']), ('Alternate Version:', 0, 109))
+        self.assertLess(cue['target_y'], staff['lines'][2])
+        self.assertEqual(list(expression._version_headings([words[:1]], [staff])), [])
+        self.assertFalse(expression.without_markings(words, [cue]))
+
+    def test_printed_performance_advice(self):
+        from bench.audit_markings import check_exports, check_split
+
+        options = ['(When two or more priests are serving.', 'If there are many priests, sing slowly.)']
+        footnote = '(By the law of attraction, the G in these places is only slightly sharped.)'
+        words = [_word('12', 23, 76), _word(options[0], 68, 57, 222), _word(options[1], 68, 76, 230),
+                 _word(footnote, 45, 190, 379)]
+        cues = expression.vector(words, _STAVES)
+        self.assertEqual(expression.without_markings(words, cues), words[:1])
+        bar = dict(notes=[dict(x=163, onset=0, length=3, voice=1, step='G', octave=4, midi=67, alter=0)],
+                   key=0, clef='G')
+        marks = markings.attach(_STAVES, {0: [bar]}, cues)
+        self.assertEqual([(m['text'], m['placement'], m['onset']) for m in marks],
+                         [(' '.join(options), 'above', 0), (footnote, 'below', 3)])
+        self.assertEqual(check_exports([[bar]], {}), {})
+        self.assertEqual(check_split([[bar]], {}), {})
+        self.assertFalse(expression.vector([words[1]], _STAVES))
+        self.assertFalse(expression.vector([_word('* alternate words', 95, 76)], _STAVES))
+
+    def test_moving_ison_advice(self):
+        first = 'The easiest way to sing this is to hold a steady ison on a D throughout.'
+        last = 'Alternatively, the indicated moving ison can be sung in addition to the low D as a 2'
+        words = [_word(first, 33, 188, 390), _word(last, 33, 204, 411),
+                 _word('nd', 445, 203, 7), _word('drone.', 454, 204, 31)]
+        cue, = expression.vector(words, _STAVES)
+        self.assertEqual(cue['text'], first + ' ' + last + 'nd drone.')
+        self.assertTrue(cue['after_note'])
+        self.assertFalse(expression.vector(words[:1], _STAVES))
 
     def test_performance_note_below_the_numbered_sections(self):
         from bench.audit_markings import check_exports, check_split
@@ -667,6 +1127,69 @@ class ExpressionTest(unittest.TestCase):
             self.assertEqual([(m['voice'], m['onset']) for m in result], [(1, 0)] * len(directions))
             self.assertEqual(check_exports([bars], {}), {})
             self.assertEqual(check_split([bars], {}), {})
+
+    def test_symbol_subset_uses_its_printed_glyph_at_code_32(self):
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        for raw, glyph, expected in [('Refrain ', ':', 'Refrain:'), ('gi e', 'v', 'give')]:
+            chars = [dict(fontname='ABCDEF+Text', size=10, text=c, x0=30 + 4 * i, x1=34 + 4 * i,
+                          top=75, bottom=85, upright=True, doctop=75) for i, c in enumerate(raw)]
+            maps = {'ABCDEF+Text': ({32: glyph, 0xf020: glyph}, None, False)}
+            with patch.object(vector, '_text_font_char_maps', return_value=maps):
+                words, _ = vector.extract_decoded_pdf_words(SimpleNamespace(chars=chars))
+            self.assertEqual([w['text'] for w in words], [expected])
+
+    def test_use_the_true_width_of_a_colon_at_code_32(self):
+        import struct
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        def read_width(metrics):
+            # The symbol table maps U+F020 to glyph 1. The Unicode table identifies it as a colon.
+            tables = {
+                b'maxp': bytes(4) + struct.pack('>H', 2),
+                b'head': bytes(18) + struct.pack('>H', 1000),
+                b'hhea': bytes(34) + struct.pack('>H', 2),
+                b'hmtx': metrics,
+                b'cmap': (struct.pack('>HHHHIHHI', 0, 2, 3, 0, 20, 3, 1, 32)
+                          + struct.pack('>6H', 6, 12, 0, 0xf020, 1, 1)
+                          + struct.pack('>6H', 6, 12, 0, 58, 1, 1)),
+            }
+            offset = 12 + 16 * len(tables)
+            data = bytearray(struct.pack('>IH6x', 0, len(tables)))
+            for tag, table in tables.items():
+                data.extend(struct.pack('>4s4xII', tag, offset, len(table)))
+                offset += len(table)
+            data.extend(b''.join(tables.values()))
+            stream = SimpleNamespace(get_data=lambda: bytes(data))
+            name = 'ABCDEF+Text'
+            font = dict(BaseFont=name, Subtype='TrueType', FontDescriptor=dict(FontFile2=stream))
+            obj = SimpleNamespace(resources=dict(Font={'R1': font}))
+            chars = [dict(text=c, x0=35 + 4 * i, x1=39 + 4 * i, top=75, bottom=85, upright=True,
+                          fontname=name, size=10, doctop=75) for i, c in enumerate('Refrain ')]
+            chars[-1]['x1'] = 71
+            words, _ = vector.extract_decoded_pdf_words(SimpleNamespace(page_obj=obj, chars=chars))
+            self.assertEqual(words[0]['text'], 'Refrain:')
+            self.assertEqual(chars[-1]['x1'], 71)
+            return words[0]['x1']
+
+        self.assertEqual(read_width(struct.pack('>4H', 800, 0, 250, 0)), 65.5)
+        self.assertEqual(read_width(bytes(4)), 71)
+
+    def test_keep_a_space_that_the_pdf_already_decoded(self):
+        from types import SimpleNamespace
+        from scorereader import vector
+
+        chars = [dict(fontname='ABCDEF+Text', size=10, text=c, x0=30 + 4 * i, x1=34 + 4 * i,
+                      top=75, bottom=85, upright=True, doctop=75) for i, c in enumerate('Very Slowly')]
+        for cmap, codec, unicode_map in [({32: ':', 0xf020: ':'}, None, True),
+                                        ({32: ':', 0xf020: ':'}, 'cp1252', False),
+                                        ({32: ':'}, None, False), ({32: ':', 0xf020: '.'}, None, False)]:
+            maps = {'ABCDEF+Text': (cmap, codec, unicode_map)}
+            with patch.object(vector, '_text_font_char_maps', return_value=maps):
+                words, _ = vector.extract_decoded_pdf_words(SimpleNamespace(chars=chars))
+            self.assertEqual([w['text'] for w in words], ['Very', 'Slowly'])
 
     def test_subset_font_keeps_the_word_separator(self):
         from types import SimpleNamespace

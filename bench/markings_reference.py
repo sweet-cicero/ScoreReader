@@ -1350,6 +1350,42 @@ def _tempo_word(run, size, font, spans, tempos):
             yield direction
 
 
+def _references(spans, heads):
+    """Read the number of printed pointers, including pointers in separate text spans."""
+    if not heads:
+        return
+    shapes = {('Maestro', 42): (432, '❉', .195), ('Maestro', 0xF02A): (432, '❉', .195),
+              ('Wingdings', 0xF0E8): (1067, '➔', .36)}
+    symbols = set()
+    for s in spans:
+        if (s['font'] not in ('Maestro', 'Wingdings') or s['size'] <= 0
+                or s.get('type') == 3 or s.get('opacity') == 0):
+            continue
+        for code, _, (x, y), box in s['chars']:
+            shape = shapes.get((s['font'], code))
+            if shape and round((box[2] - x) * 1000 / s['size']) == shape[0]:
+                level = round(y - s['size'] * shape[2], 2)
+                symbols.add((shape[1], s['size'], level, x, box[2]))
+    rows = []
+    for sign, size, y, left, right in sorted(symbols):
+        if not rows or rows[-1][:2] != (sign, size) or y - rows[-1][2] > .1 * size:
+            rows.append((sign, size, y, []))
+        rows[-1][3].append((left, right))
+    for sign, size, y, positions in rows:
+        runs = []
+        for x, end in sorted(positions):
+            if runs and abs(x - runs[-1][-1][1]) < .2 * size:
+                runs[-1].append((x, end))
+            else:
+                runs.append([(x, end)])
+        for run in runs:
+            center = (run[0][0] + run[-1][1]) / 2
+            if sign == '➔' and not any(h['x'] < center and 0 < y - h['y'] < 7 * size for h in heads):
+                continue
+            item = _entry('proceed' if sign == '➔' else 'performance-note', center, y, size)
+            yield dict(item, text=sign * len(run))
+
+
 def _page(spans: list[dict], page=None) -> dict:
     groups = {'head': [], 'treble': [], 'bass': [], 'single-wave': []}
     marks = []
@@ -1505,6 +1541,7 @@ def _page(spans: list[dict], page=None) -> dict:
         if any(abs(x - h['x']) < .25 * size and 0 < h['y'] - y < 2 * size for h in groups['head']):
             marks.append(wave)
     marks.extend(_printed_carets(page, groups['head']))
+    marks.extend(_references(spans, groups['head']))
     return {'coverage': 'partial' if known or marks else 'unsupported', 'marks': marks + local,
             'key_accidentals': keys, 'unclear_accidentals': unclear, **({'non_note_accidentals': other} if other else {})}
 

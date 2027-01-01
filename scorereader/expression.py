@@ -7,10 +7,14 @@ from functools import lru_cache
 from .markings import (BYZANTINE_DIRECTIONS, DIRECTIONS, ENGLISH_DIRECTIONS, ENSEMBLE_CUES,
                        SINGER_CUES, _ITALIAN_TEMPOS, _TEMPO_CHANGES)
 
-_ENSEMBLE_START = re.compile(r"[1-9]\.|#[1-9]|choir|clergy|trio|female|male|women[’']s|first|second", re.I)
+_ENSEMBLE_START = re.compile(r"[1-9]\.|#[1-9]|(?:choir|clergy|trio):?|(?:people|chorus):|female|male|women[’']s|first|second", re.I)
 _ENSEMBLE = re.compile(
     r'(?:(?:[1-9]\. |#[1-9] [-–] )?(?:(?:female |male )?(trio)|(clergy)|(choir)(?: to end)?)'
     r'|(people)|(?:first|second) (choir):|women[’\']s (trio):)', re.I)
+_SINGER_LABEL = re.compile(r'(?:[1-9]\. )?(?:(choir)(?: and People)?|(clergy|trio|people|chorus)):(?: \(refrain\))?', re.I)
+_PASS_NUMBER = r'(?:1st|2nd|3rd|[4-9]th)'
+_SINGER_PASSES = re.compile(
+    rf'(?:choir|clergy): {_PASS_NUMBER}(?:, {_PASS_NUMBER})* (?:&|and) {_PASS_NUMBER} times?', re.I)
 _NAMES = {text.lower().replace('.', ''): mark for mark, text in DIRECTIONS.items() if mark not in ENSEMBLE_CUES}
 _NAMES.update({
     'with vigor; rhythm strongly marked (but not too fast!)': 'with-vigor-rhythm-strongly-marked',
@@ -95,6 +99,15 @@ _TIMES = re.compile(
     r'|[1-9][0-9]?) times(?: on the feast)?|(?:sing|sung) (?:twice|thrice)', re.I)
 _CLOSING_COUNT = re.compile(r'\([1-9][0-9]? times\)\.?', re.I)
 _FIRST_PASSES = re.compile(r'(?:first and second|1st and 2nd) times|\(1\)? & \(2\)', re.I)
+_PSALM_VERSE = re.compile(r'Psalm [1-9]\d{0,2}:[1-9]\d{0,2}')
+_REFRAIN_CHANGE = re.compile(r'refrain:? \((?:louder|softer)(?: and (?:more|less) [a-z-]+)? each time[!.]?\)', re.I)
+_REFRAIN_TITLE = re.compile(
+    r'(?:(?:alternate|traditional|intercessory) |ode [1-9](?:,| [-–]) |(?:first|second|third) antiphon [-–] )?'
+    r'refrains?(?: [1-9]\d*)?[:.]?(?: [-–] tone [1-8]| of the (?:first|second|third) antiphon'
+    r'| to (?:the )?(?:theotokion|theotokos|katavasia)\.?| & (?:heirmos|hiermos) of the \d(?:st|nd|rd|th) ode'
+    r'| before the katavasia(?: of the \d(?:st|nd|rd|th) ode\.?| \(if the \d(?:st|nd|rd|th) kanon alone is sung as the katavasia\))?'
+    r'| on verses from psalm \d{1,3}:?| \(odes? \d(?:[-–]\d)?\)| \(ps\. \d+:\d+(?: / \d+:\d+)?\)'
+    r"| \(sung after each verse\):?| \(the '[a-g]'s may be (?:flatted|sharped)\.\))?", re.I)
 _REFRAIN_COUNT = re.compile(r'Alleluia [1-9][0-9]?[xX]')
 _REPEAT_TEMPO = re.compile(r'repeat \d{1,2} times, (?:quickly|slowly), when singing \d{1,3} [a-z. ]+', re.I)
 _TITLE = re.compile(r'“[\w .,…!?‘’\'-]+”,?(?: above)?\)?', re.I)
@@ -138,6 +151,43 @@ _QUOTED_CUE = r'(?:"[^"]+"|“[^”]+”)'
 _PERFORMANCE_NOTE = re.compile(r'Performance note: \S[^\r\n]*[.!?]["”)]?', re.I)
 _SECTION_NOTE = re.compile(
     rf'(?:\* )?Note: {_QUOTED_CUE} and/or {_QUOTED_CUE} is sung in the tone and melody that (?:follows|is to follow)\.?', re.I)
+_VERSION_PAGES = re.compile(r'Byzantine notation on page \d+ Alternate melody on page \d+(?: & \d+)?', re.I)
+_VERSION_TITLE = re.compile(
+    r'(?:alternate (?:amens|beginning|setting in tone [1-8]|text)|variations|'
+    r'alternat(?:e|ive) (?:(?:popularized|beginning|fancy) )?'
+    r'(?:version|troparion(?: [-–] tone [1-8])?|voicing(?: \(melody in (?:alto|soprano|tenor|bass)\))?|'
+    r'melodies|melody(?:-for the th(?:ir|ri)d time| by [\w .’–-]+ \([\w .’–-]+\))?))', re.I)
+
+
+def version_title(text: str) -> bool:
+    """Identify a label for an alternate melody, voicing, or text."""
+    token = text.strip('*: ')
+    if token.startswith('(') and token.endswith(')'):
+        token = token[1:-1].strip('*: ')
+    return token == 'Alternate' or bool(_VERSION_TITLE.fullmatch(token) or _VERSION_PAGES.fullmatch(text))
+
+
+_SERVICE_NOTE = re.compile(
+    r'\(When (?:one priest is serving|two or more priests are serving\. If there are many priests, sing slowly\.)\)', re.I)
+_PERFORMANCE_FOOTNOTE = re.compile(
+    r'(?:\* )?\(By the law of attraction, the [A-G] in these places is only slightly (?:sharped|flatted)\.\)'
+    r'|\* alternate words|\(Irregular melody\)'
+    r'|The easiest way to sing this [^.!?]{1,55} steady ison on a [A-G] throughout[^.!?]{0,70}\. '
+    r'Alternatively, the indicated moving ison can be sung [^.!?]{1,74} as a 2nd drone\.', re.I)
+_ALTERNATING_REFRAINS = re.compile(r'Alternate the two [“"][^"”]+[”"] refrains throughout the litany\.?', re.I)
+_RESPONSE_NOTE = re.compile(
+    r'After singing each of the [a-z]+ \([1-9]\d*\) verses, sing the following refrain\.'
+    r'|After each of the following stich(?:os|oi), which can be (?:chanted or read|read or chanted) ?, '
+    r'sing the refrain of the troparion below:'
+    r'|Sing the proper response for each petition given:'
+    r'|We respond to this last verse with the following refrain:'
+    r'|Or, according to some traditions, this refrain is used\.'
+    r'|\(Use this as an alternate for #\d+, or extra response, if needed\.\)'
+    r'|\(On the feast, sing refrain [A-Z]\. On a Sunday, before leave-taking, sing refrain [A-Z] on the next page\.\)'
+    r'|\(Psalm verses may be done before each refrain, ending with Glory/Both Now combined before the last time\. '
+    r'Otherwise, sing it as it is written\.\)'
+    rf'|\(Note: The choir responds {_QUOTED_CUE} after each of the following verses of Psalm \d+ '
+    r'is chanted by the priest\. Following verse \d+, do the (?:ritard|ritardando) at the end of the refrain\.\)', re.I)
 _SECTION_CHOICE = re.compile(
     rf'[12]\. {_QUOTED_CUE}(?: alone\.?)?'
     rf'|3\. {_QUOTED_CUE} (?:and|&) {_QUOTED_CUE} together'
@@ -158,6 +208,12 @@ _REPEAT_AND_CONTINUE = re.compile(
     rf'(?:the )?(?:(?:following|glory(?:/both now)?)[.:]|{_QUOTED_CUE}\.?)'
     r'|(?:now )?repeat (?:stichera|troparion|verse) [1-9]\d* on (?:the )?previous page, (?:and )?then '
     r'(?:sing|chant) verse [1-9]\d* below\.', re.I)
+_SPOKEN_CALL = re.compile(
+    r'(?:deacon|priest): (?:dh?[iy]namis(?:! or with strength!| \(with strength\)!|!)'
+    r'|with strength(?:!? or dh?[iy]namis!|! \[dh?[iy]namis!\]|! \(dh?[iy]namis!\)|!))', re.I)
+_SING_AGAIN = re.compile(
+    r'after (?:dh?[iy]namis|the (?:refrain|verse|response)), (?:sing|chant) '
+    r'(?:one more time|again) from the beginning\.?', re.I)
 _PREVIOUS_TITLE = re.compile(
     r'\(repeat (?:troparion|sticheron|verse) (?:[a-z]|[1-9]\d*) on (?:the )?previous page: '
     r'["“][^"”]{1,96}?(?:…|(?: ?\.){3,4})["”]?\)', re.I)
@@ -165,6 +221,7 @@ _VERSE_DESTINATION = re.compile(rf'\(then continue with {_QUOTED_CUE}\)?', re.I)
 _SUNG_SEQUENCE = re.compile(
     rf'sing twice, then {_QUOTED_CUE},? and (?:repeat again|sing a third time); then {_QUOTED_CUE}'
     rf'(?:, and continue with {_QUOTED_CUE})?', re.I)
+_NUMBERED_RETURN = re.compile(r'([2-9])\. (?:choir|clergy|trio|people): repeats no\. ([1-9])\.', re.I)
 _SECTION_REPEAT = re.compile(
     r'(?:clergy|choir|cantor|people): repeat no\. [1-9]\d?'
     r'|\[repeat [\w ]+(?:…|\.{3})\]'
@@ -216,6 +273,31 @@ _DAY_DESTINATION = re.compile(
     r'on (?:mon|tues|wednes|thurs|fri|satur|sun)days, continue with (?:slow )?(?:stichera|verses) on page [1-9]\d*'
     r'(?: or with brief (?:stichera|verses) on page [1-9]\d*)?\. on other days continue on (?:the )?'
     r'(?:following|next) page\.', re.I)
+# A printer can omit the final bracket or substitute a brace.
+_CATCHWORD = re.compile(r'\[(?!repeat\b)(?=[^\[\]]*[^\W_\d])[^\[\]]{1,96}?(?:…|\.{3})[ ._”"]*[\]}]?', re.I)
+# Some Windows fonts return control codes for typographic punctuation.
+_FOOTER_PUNCTUATION = str.maketrans('\x91\x92\x93\x94', '‘’“”')
+_FOOTER_LABEL = re.compile(
+    r'\s*(?:repeat|refrain|verse|psalm|alternative ending|some text|page|stanza|ending)\b', re.I)
+
+
+def _continuation(text):
+    """A catchword can end with punctuation from the first line of the next page."""
+    if not text.startswith('[') or len(text) > 100:
+        return False
+    if text.endswith((']', '}', '[')):
+        phrase = text[1:-1]
+    elif text.endswith((',', '.', '//')):
+        phrase = text[1:]
+    else:
+        return False
+    if '[' in phrase or ']' in phrase or '*' in phrase or _FOOTER_LABEL.match(phrase):
+        return False
+    if re.match(r'\s*ps\.\s*\d', phrase, re.I) or sum(c.isalpha() for c in phrase) < 2:
+        return False
+    return True
+
+
 _PAGE_TURN = re.compile(
     r'(\()?continue on (?:the )?next page(?: with (?:verse [1-9]\d*|the (?:kathisma|refrain|chorus)))?\.?(?(1)\))'
     r'|\(continue with the (?:prokeimenon|kathisma|refrain|chorus) on the next page\.?\)'
@@ -289,7 +371,7 @@ def printed_instructions(page) -> list[dict]:
         phrase = ' '.join(text.split())
         if destination := page_destination(item):
             words.append(destination)
-        elif _pitch_instruction(phrase):
+        elif _pitch_instruction(phrase) or _VERSION_PAGES.fullmatch(phrase):
             words.append(dict(text=phrase, x0=left, x1=right, top=top, bottom=bottom))
         elif 'and repeat:' in text.lower():
             from .byz_repeats import annotation_lines
@@ -311,7 +393,14 @@ def optional_sharp(text: str) -> str | None:
     return letter if set(pitches) == {letter + '♯'} else None
 
 
+def _numbered_return(text):
+    match = _NUMBERED_RETURN.fullmatch(text)
+    return bool(match and int(match[2]) < int(match[1]))
+
+
 def repeat_rubric(text: str) -> bool:
+    if _numbered_return(text):
+        return True
     return bool(ending_label(text) or _MARGIN_REPEAT.fullmatch(text) or _NEXT_ENDING.fullmatch(text)
                 or _SHORT_COUNT.fullmatch(text) or _ASSIGNMENT.fullmatch(text) or _RUBRIC.fullmatch(text)
                 or _SECTION_REPEAT.fullmatch(text) or text.lower() == '(repeat).')
@@ -320,22 +409,49 @@ def repeat_rubric(text: str) -> bool:
 @lru_cache(maxsize=512)
 def normalize(text: str, *, direction: bool = False) -> str | None:
     """Return the direction name only if the complete phrase is a score instruction."""
+    # A pronunciation guide can span several lines. Keep the shorter limit for other phrases.
+    if direction and text and _LANGUAGE_GUIDE.fullmatch(text):
+        return 'performance-note'
     if not text or len(text) > 256:
         return None
+    if direction and re.fullmatch('❉+', text):
+        return 'performance-note'
+    if direction and _CATCHWORD.fullmatch(text):
+        return 'proceed'
+    if direction and re.fullmatch('➔+', text):
+        return 'proceed'
     # A speed in beats per minute can omit the beat symbol.
     if re.fullmatch(r'[1-9]\d{1,2} bpm', text, re.I):
         return 'tempo'
     if text.lower() == '(optional)':
         return 'optional' if direction else None
-    if direction and (_SECTION_NOTE.fullmatch(text) or _PERFORMANCE_NOTE.fullmatch(text) or optional_sharp(text)):
+    if direction and text in ('Women (unison)', 'Men (unison)'):
+        return 'unison'
+    if direction and text in ('All:', 'Women:', 'Men:'):
+        return 'verse-singers'
+    if (text == ENSEMBLE_CUES['verse-singers']
+            or direction and re.fullmatch(r'(?:all|women|men): [1-9]\.?', text, re.I)):
+        return 'verse-singers'
+    if direction and (_REFRAIN_TITLE.fullmatch(text) or _REFRAIN_CHANGE.fullmatch(text)
+                      or re.fullmatch(r'refrain(?: [1-9]\d*)?:? \((?:choir|people|all)\)', text, re.I)):
+        return 'refrain'
+    if direction and (_PSALM_VERSE.fullmatch(text) or _SPOKEN_CALL.fullmatch(text)
+                      or _SECTION_NOTE.fullmatch(text) or _RESPONSE_NOTE.fullmatch(text)
+                      or _SERVICE_NOTE.fullmatch(text) or _PERFORMANCE_FOOTNOTE.fullmatch(text) or _ALTERNATING_REFRAINS.fullmatch(text)
+                      or _PERFORMANCE_NOTE.fullmatch(text) or optional_sharp(text) or _EDITORIAL_NOTE.fullmatch(text)
+                      or _SINGING_ENTRY.fullmatch(text) or _SINGING_NOTE.fullmatch(text)
+                      or _VOCAL_FOOTNOTE.fullmatch(text) or _PHONETIC_HINT.fullmatch(text)):
         return 'performance-note'
+    if direction and version_title(text):
+        return 'section-choice'
     if direction and (choice := _SECTION_CHOICE.fullmatch(text)):
         return 'repeat' if choice['sequence'] else 'section-choice'
     if direction and _READ_ALOUD.fullmatch(text):
         return 'read-aloud'
-    if direction and (_pitch_instruction(text) or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
+    if direction and (_pitch_instruction(text) or _TONE_PITCH.fullmatch(text)
+                      or re.fullmatch(r'pitch (?:[A-G][♯♮♭]?|w/Deacon)', text, re.I)):
         return 'pitch-cue'
-    if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text)
+    if direction and (text.lower() == 'keep going' or _PAGE_TURN.fullmatch(text) or _ENDING_PAGE.fullmatch(text)
                       or _VERSE_DESTINATION.fullmatch(text) or _PREVIOUS_PAGE.fullmatch(text)
                       or _DAY_DESTINATION.fullmatch(text) or _NEXT_VERSE.fullmatch(text)
                       or _DOXOLOGY.fullmatch(text) or _DESTINATION_ARROW.fullmatch(text)):
@@ -346,7 +462,7 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
                       or _NAMED_SECTION.fullmatch(text) or _SUNG_SEQUENCE.fullmatch(text)
                       or _REPEAT_AND_CONTINUE.fullmatch(text)
                       or _RETURN_TITLE.fullmatch(text) or _PREVIOUS_TITLE.fullmatch(text) or _VERSE_RETURN.fullmatch(text)
-                      or _RETURN_WORDS.fullmatch(text)):
+                      or _RETURN_WORDS.fullmatch(text) or _SING_AGAIN.fullmatch(text)):
         return 'repeat'
     if direction and text in ('NB', 'N.B.'):
         return 'no-breath'
@@ -378,8 +494,11 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
         return 'moderato'
     if re.fullmatch(r'(?:soprano|alto|tenor|bass) \(ad lib\.?\)', text, re.I):
         return 'ad-lib'
-    if direction and text.lower() in ('choir:', 'people:'):
-        return text[:-1].lower()
+    if direction and _SINGER_PASSES.fullmatch(text):
+        return 'repeat'
+    if direction and (label := _SINGER_LABEL.fullmatch(text)):
+        role = label[label.lastindex].lower()
+        return 'choir' if role == 'chorus' else role
     if group := _ENSEMBLE.fullmatch(text):
         return group[group.lastindex].lower()
     if text == 'ATTOS*':
@@ -425,12 +544,20 @@ def normalize(text: str, *, direction: bool = False) -> str | None:
     if prefix := _REPEAT_PREFIX.match(text):
         command = text[prefix.end():]
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
+    if direction and text.startswith('[') and not text.endswith(']') and _continuation(text):
+        return 'proceed'
     if text.startswith('[') and text.endswith(']'):
         command = text[1:-1].strip()
+        if direction and _ALTERNATING_REFRAINS.fullmatch(command):
+            return 'performance-note'
         if '[' not in command and ']' not in command:
             inner = normalize(command)
-            if inner in _TEMPOS or inner in _TEMPO_CHANGES or inner == 'tempo-primo':
+            if inner in _TEMPO_CHANGES or inner == 'tempo-primo':
                 return inner
+            if inner in _TEMPOS and not (direction and command.endswith((',', '.')) and command.islower()):
+                return inner
+            if direction and _continuation(text):
+                return 'proceed'
         if re.fullmatch(r'repeat [\w .,…’\'-]+ with the refrain(?: but the following ending)?', command, re.I):
             return 'repeat'
         return 'repeat' if command.lower().startswith('repeat') and normalize(command) == 'repeat' else None
@@ -784,16 +911,19 @@ def _repeat_target(staves: list[dict], text: str, box: list, heading_x: float | 
     x0, top, x1, bottom = box
     y = (top + bottom) / 2
     closing = text.lower().startswith('and repeat:')
-    if closing or _SECTION_REPEAT.fullmatch(text):
+    numbered = _numbered_return(text)
+    if closing or numbered or _SECTION_REPEAT.fullmatch(text):
         for i in reversed(range(len(staves))):
             staff = staves[i]
             lines = staff.get('lines', staff.get('rows'))
             space = (lines[4] - lines[0]) / 4
-            if not staff['x0'] - space <= x0 < staff['x1']:
+            # A numbered instruction can follow a short system in the right margin.
+            margin = 7 * space if numbered else 0
+            if not staff['x0'] - space <= x0 < staff['x1'] + margin:
                 continue
             if lines[4] < y <= lines[4] + 15 * space:
                 return dict(target_x=staff['x1'], staff=i, section_repeat=True)
-            if not i and not closing and text.lower() != '(and repeat)' and lines[0] - 14 * space <= y < lines[0]:
+            if not i and not closing and not numbered and text.lower() != '(and repeat)' and lines[0] - 14 * space <= y < lines[0]:
                 return dict(target_x=staff['x0'], staff=i, section_repeat=True)
         return None
     if _NEXT_ENDING.fullmatch(text):
@@ -996,6 +1126,412 @@ def _tempo_translation(text: str, box: list, rows: list[list[dict]]) -> str:
     return text
 
 
+def _version_headings(rows, staves):
+    """Locate a choice above a staff, at a double bar, or beside a short line."""
+    if 'lines' not in staves[0]:
+        return
+    for j, row in enumerate(rows):
+        if not any('alternat' in w['text'].lower() or w['text'].lower() == '(variations)' for w in row):
+            continue
+        line = sorted(row, key=lambda w: w['x0'])
+        for i, first in enumerate(line):
+            if not first['text'].lower().lstrip('*(').startswith(('alternat', 'variation', 'byzantine notation')):
+                continue
+            height = first['bottom'] - first['top']
+            phrase = [first]
+            for w in line[i + 1:]:
+                if w['x0'] - phrase[-1]['x1'] > 1.25 * height:
+                    break
+                phrase.append(w)
+            if len(phrase) == 1 and first['text'] == 'Alternate' and j + 1 < len(rows):
+                # A narrow margin can put the second word on its own line.
+                phrase.extend(w for w in rows[j + 1] if w['text'].lower() == 'version:'
+                              and abs(w['x0'] - first['x0']) < height and w['bottom'] - first['bottom'] < 2 * height)
+            text = ' '.join(w['text'] for w in phrase)
+            if not version_title(text):
+                continue
+            left, right = min(w['x0'] for w in phrase), max(w['x1'] for w in phrase)
+            top, bottom = min(w['top'] for w in phrase), max(w['bottom'] for w in phrase)
+            x, y = (left + right) / 2, (top + bottom) / 2
+            for k, staff in enumerate(staves):
+                lines = staff['lines']
+                gap = (lines[4] - lines[0]) / 4
+                margin = 0 < staff['x0'] - right < 8 * gap and lines[0] - gap < y < lines[4]
+                above = staff['x0'] <= x <= staff['x1'] and 0 < lines[0] - y < (24 if not k else 12) * gap
+                # A single word in the left margin can start a separate ending instruction.
+                if not (above or margin) or (margin and text == 'Alternate'):
+                    continue
+                inline = text == 'Alternate' and left > staff['x0'] + 18 * gap
+                yield dict(mark='section-choice', text=text, x=x, y=y, box=[left, top, right, bottom], staff=k,
+                           target_x=left if inline else staff['x0'], before_staff=margin,
+                           target_y=(first['top'] + first['bottom']) / 2 if margin else y,
+                           before_note=inline and right < staff['x1'] - 2 * gap,
+                           opening=not k and not inline)
+                break
+
+
+_TONE_PITCH = re.compile(
+    r'tone [1-8] \(may be (?:pitched in [A-G][♭♯]? (?:major|minor)|transposed (?:up|down))[^()]{0,150}\)', re.I)
+_LANGUAGE_HEADING = re.compile(r'In [^:!?\n.]{1,54} language:', re.I)
+_LANGUAGE_GUIDE = re.compile(_LANGUAGE_HEADING.pattern + r' [^.!?\n]{1,100} is pronounced [^\r\n]{1,800}\.', re.I)
+_VOCAL_FOOTNOTE = re.compile(
+    r'pronounced:? [“"]?(?-i:[A-Z]{2,})(?:-[a-z]+)+[”"]?\.?|'
+    r"(?:\(?\*(?: ?\*)?\)? *(?:[^*\[\]]{0,60}\bpronounced\b.+|sometimes referred to as .+"
+    r"|some sources place .+|in .+ practice .+|also (?:sung (?:on|after)|the .+ of the) .+"
+    r"|at the tempo of .+|optional: both voices? sing .+|this melody is always sung .+)"
+    r"|note: this setting is used to sing .+\.)", re.I)
+_PHONETIC_HINT = re.compile(r'\*[A-Z]{2,}(?:-[a-z]+)+')
+
+
+_EDITORIAL_NOTE = re.compile(
+    r"(?:(?:(?:editor|arranger)['’ʼ]s |performance )?note: |N\.B\. )"
+    r'(?:.*\b(?:may be (?:pitched|transposed)|can also be sung|tempo marking)\b'
+    r'|(?:if needed, this setting )?may be sung (?:a |half |up to |as much as )|this setting may be sung ).*\.'
+    r'|this arrangement may be (?:sung|transposed) [^.]+\.'
+    r'|accidentals in parentheses are optional[^.]*\.(?: they are cancel(?:l)?ed [^.]+\.)?'
+    r'|\(notes or accidentals in parentheses [^()]+\)'
+    r'|note to director: [^.]*\bpitch\b[^.]+\.'
+    r'|if there are enough singers, [^.]+\bbreathing\b[^.]+\.', re.I)
+
+
+_ENDING_PAGE = re.compile(r'at the end we sing [^.,]+,? on the following page\.', re.I)
+_SINGING_ENTRY = re.compile(
+    r'at the end we sing:'
+    r"|\(other versions may be sung at [^()]+ discretion\.\)"
+    r"|editor['’]s note: the refrains below .+?see p\. \d+\."
+    r'|note: [^.]+may be sung instead of this [^.]+version\.', re.I)
+_SINGING_NOTE = re.compile(
+    r'(\()?(?:note: )?(?:the above )?may be sung as a refrain (?:to|with) [^()]*'
+    r'(?:\(suggested verses [\d: ,–-]+\)[^()]*)?\.(?(1)\))'
+    r'|note: may be sung phrase by phrase [^.]+\.'
+    r'|note: in the absence of [^,]+, [^.]+may be sung by [^.]+\.'
+    r'|\* .+ may be sung in two different ways: 1\. .+ 2\. .+\.', re.I)
+_EDITORIAL_START = re.compile(
+    r'(?:tone|editor|arranger|performance|note|N\.B\.|this|accidentals|\(notes|if|the above|at the end'
+    r'|may be sung|\(other versions|\( ?note|\* the)(?![a-z])', re.I)
+
+
+def _singing_instruction(text, box, staves):
+    """Keep an entry over the new music. Place a refrain instruction at the previous release."""
+    left, top, right, bottom = box
+    cue = dict(mark='performance-note', text=text, x=(left + right) / 2, y=(top + bottom) / 2, box=box)
+    if _SINGING_ENTRY.fullmatch(text):
+        for i, staff in enumerate(staves):
+            lines = staff['lines']
+            if 0 < lines[0] - bottom < 3 * (lines[4] - lines[0]) and left < staff['x1']:
+                # A choice can start after a double barline within a system.
+                interior = 'instead of this' in text.lower() and left > staff['x0']
+                return dict(cue, staff=i, target_x=left if interior else staff['x0'],
+                            placement='above', before_note=interior)
+    elif _ENDING_PAGE.fullmatch(text) and top > staves[-1]['lines'][4]:
+        return dict(cue, mark='proceed', staff=len(staves) - 1, target_x=staves[-1]['x1'],
+                    placement='below', page_turn=True, after_note=True)
+    elif _EDITORIAL_NOTE.fullmatch(text) or _SINGING_NOTE.fullmatch(text):
+        for i in reversed(range(len(staves))):
+            staff = staves[i]
+            # A note can start just to the right of a short system, beside the lyrics.
+            if top > staff['lines'][4] and left < staff['x1'] + 2 * (bottom - top) and right > staff['x0']:
+                return dict(cue, staff=i, target_x=staff['x1'], placement='below', after_note=True)
+
+
+def tone_pitch(text, box, staves):
+    """Attach a printed pitch option to the start of the next staff."""
+    if not _TONE_PITCH.fullmatch(text):
+        return None
+    left, top, right, bottom = box
+    for i, staff in enumerate(staves):
+        lines = staff.get('lines') or staff['rows']
+        if (0 < lines[0] - bottom < lines[4] - lines[0]
+                and left < staff['x1'] and right > staff['x0']):
+            return dict(mark='pitch-cue', text=text, x=(left + right) / 2, y=(top + bottom) / 2,
+                        box=box, staff=i, target_x=staff['x0'], placement='above')
+
+
+def _editorial_notes(rows, staves):
+    """Read a complete instruction. Keep nearby credits and page numbers separate."""
+    if 'lines' not in staves[0]:
+        return
+    for j, row in enumerate(rows):
+        right_edge = None
+        ordered = sorted(row, key=lambda w: w['x0'])
+        for index, first in enumerate(ordered):
+            if right_edge is not None and first['x0'] < right_edge:
+                continue
+            start = first['text']
+            if start.lower() in ('at', 'the', 'may', '(', '(other', '*'):
+                start = ' '.join(w['text'] for w in ordered[index:index + 3])
+            if not _EDITORIAL_START.match(start):
+                continue
+            height = first['bottom'] - first['top']
+            block = []
+            result = None
+            for line in rows[j:j + 5]:
+                if block and line[0]['bottom'] - block[-1]['bottom'] > 2.5 * height:
+                    break
+                # A lyric or another column can share the baseline of a note.
+                column = sorted((w for w in line if w['x0'] >= first['x0'] - (height if block else 0)),
+                                key=lambda w: w['x0'])
+                if block and not column:
+                    continue
+                if not column or (not block and column[0] is not first):
+                    break
+                for n, word in enumerate(column):
+                    if n and word['x0'] - column[n - 1]['x1'] > 1.5 * height:
+                        break
+                    block.append(word)
+                text = ' '.join(w['text'] for w in block).replace(' :', ':').replace(' ,', ',')
+                text = re.sub(r'(?<=\d) ‐ (?=\d)', '‐', text.replace('( NOTE:', '(NOTE:'))
+                if len(text) > 256:
+                    break
+                left, right = min(w['x0'] for w in block), max(w['x1'] for w in block)
+                top, bottom = min(w['top'] for w in block), max(w['bottom'] for w in block)
+                box = [left, top, right, bottom]
+                if cue := tone_pitch(text, box, staves):
+                    result = cue
+                    break
+                if not (instruction := _singing_instruction(text, box, staves)):
+                    continue
+                result = instruction
+                if not text.lower().startswith('accidentals'):
+                    break
+            if result:
+                right_edge = result['box'][2]
+                yield result
+
+
+def _performance_advice(rows, staves):
+    """Attach a condition to the first note and a footnote to the final release."""
+    if 'lines' not in staves[0]:
+        return
+    for j, row in enumerate(rows):
+        if not any(w['text'].lower().startswith(('(when', '(by', '(irregular', 'alternate', '*', 'the')) for w in row):
+            continue
+        block = []
+        for line in rows[j:j + 2]:
+            line = sorted(line, key=lambda w: w['x0'])
+            if block and line[0]['bottom'] - block[0]['bottom'] > 2 * (block[0]['bottom'] - block[0]['top']):
+                break
+            # A measure number can share the second line of a condition.
+            if line and line[0]['text'].isdigit() and line[0]['x0'] < staves[0]['x0'] + 2 * (line[0]['bottom'] - line[0]['top']):
+                line = line[1:]
+            block.extend(line)
+            if not block:
+                break
+            text = ' '.join(w['text'] for w in block).strip().replace('2 nd drone.', '2nd drone.')
+            if not (_SERVICE_NOTE.fullmatch(text) or _PERFORMANCE_FOOTNOTE.fullmatch(text) or _ALTERNATING_REFRAINS.fullmatch(text)):
+                continue
+            left, right = min(w['x0'] for w in block), max(w['x1'] for w in block)
+            top, bottom = min(w['top'] for w in block), max(w['bottom'] for w in block)
+            x, y = (left + right) / 2, (top + bottom) / 2
+            mark = dict(mark='performance-note', text=text, x=x, y=y, box=[left, top, right, bottom])
+            if _SERVICE_NOTE.fullmatch(text):
+                for i, staff in enumerate(staves):
+                    if staff['x0'] <= x <= staff['x1'] and 0 < staff['lines'][0] - bottom < 2 * (bottom - top):
+                        yield dict(mark, staff=i, target_x=staff['x0'], placement='above')
+                        break
+            elif _ALTERNATING_REFRAINS.fullmatch(text):
+                for i, staff in enumerate(staves):
+                    if left > staff['x1'] and staff['lines'][0] <= y <= staff['lines'][4]:
+                        yield dict(mark, staff=i, target_x=staff['x1'], after_note=True)
+                        break
+            elif top > staves[-1]['lines'][4]:
+                yield dict(mark, staff=len(staves) - 1, target_x=staves[-1]['x1'], after_note=True)
+            break
+
+
+def _response_note(rows, start, staves):
+    """Attach the complete instruction to the next response, even when spoken verses fill the gap."""
+    row = rows[start]
+    if not row or row[0]['text'].split(' ', 1)[0].lower() not in (
+            'after', 'sing', 'we', 'or,', '(use', '(on', '(psalm', '(note:'):
+        return None
+    height = row[0]['bottom'] - row[0]['top']
+    block = []
+    text = ''
+    for index in range(start, min(start + 2, len(rows))):
+        line = sorted(rows[index], key=lambda w: w['x0'])
+        if index > start and not .5 * height < line[0]['bottom'] - row[0]['bottom'] < 1.8 * height:
+            break
+        for w in line:
+            # Some PDF fonts put a comma in a separate text object.
+            joined = block and w['text'] == ',' and abs(w['x0'] - block[-1]['x1']) < .1 * height
+            text += (' ' if block and not joined else '') + w['text']
+            block.append(w)
+        if not _RESPONSE_NOTE.fullmatch(text):
+            continue
+        left, right = min(w['x0'] for w in block), max(w['x1'] for w in block)
+        top, bottom = min(w['top'] for w in block), max(w['bottom'] for w in block)
+        x, y = (left + right) / 2, (top + bottom) / 2
+        for i, staff in enumerate(staves):
+            if 'lines' not in staff or staff['lines'][4] < top:
+                continue
+            if (not staff.get('number', 0) and staff['x0'] <= x <= staff['x1']
+                    and 0 < staff['lines'][0] - bottom < 23 * height):
+                return index, dict(mark='performance-note', text=text, x=x, y=y, box=[left, top, right, bottom],
+                                   staff=i, placement='above', target_x=staff['x0'])
+            break
+    return None
+
+
+def _psalm_verse(row, staves, words):
+    """Keep a verse reference beside an opening ison letter out of the lyrics."""
+    for i, word in enumerate(row):
+        if word['text'] != 'Psalm' or i + 1 == len(row):
+            continue
+        number = row[i + 1]
+        text = 'Psalm ' + number['text']
+        if not _PSALM_VERSE.fullmatch(text):
+            continue
+        left, right = word['x0'], number['x1']
+        top, bottom = min(word['top'], number['top']), max(word['bottom'], number['bottom'])
+        # A verse number can split one line of text into two rows.
+        letter = max((w for w in words if w['x1'] < left and re.fullmatch('[A-G]', w['text'])
+                      and abs(w['bottom'] - bottom) < .5 * (bottom - top)),
+                     key=lambda w: w['x1'], default=None)
+        if not letter:
+            continue
+        pitch = (letter['x0'] + letter['x1']) / 2
+        for index, staff in enumerate(staves):
+            if 'lines' not in staff or staff.get('number', 0):
+                continue
+            space = (staff['lines'][4] - staff['lines'][0]) / 4
+            if (0 < staff['lines'][0] - bottom < 3 * space and 0 < pitch - staff['x0'] < 18 * space
+                    and 0 < left - letter['x1'] < 6 * space and 0 <= number['x0'] - word['x1'] < 2 * space):
+                return dict(mark='performance-note', text=text, x=(left + right) / 2, y=(top + bottom) / 2,
+                            box=[left, top, right, bottom], staff=index, placement='above', target_x=pitch)
+    return None
+
+
+def _refrain_heading(row, staves):
+    """Locate a refrain at the opening of a system or at an entry within it."""
+    for i, word in enumerate(row):
+        if word['text'] not in ('Refrain', 'Refrain:', 'REFRAIN', 'REFRAIN:', 'Refrains', 'Refrain.',
+                                'Alternate', 'Traditional', 'Intercessory', 'Ode', 'First', 'Second', 'Third'):
+            continue
+        left, top, right, bottom = (word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+        height = bottom - top
+        if i and left - row[i - 1]['x1'] < 1.5 * height and not re.fullmatch('[A-G1-9]', row[i - 1]['text']):
+            continue
+        end = i + 1
+        while end < len(row) and row[end]['x0'] - right < 1.5 * height:
+            # Keep a following pitch, pass number, or repeat instruction separate.
+            token = row[end]['text']
+            if (re.fullmatch(r'[A-G]|\(1st|\(Sung|Sing', token)
+                    or token in ('-', '–') and end + 1 < len(row) and row[end + 1]['text'] == 'Sing'):
+                break
+            right = row[end]['x1']
+            end += 1
+        text = ' '.join(w['text'] for w in row[i:end])
+        change = _REFRAIN_CHANGE.fullmatch(text)
+        if not change and not _REFRAIN_TITLE.fullmatch(text):
+            continue
+        x, y = (left + right) / 2, (top + bottom) / 2
+        for index, staff in enumerate(staves):
+            if 'lines' not in staff or staff.get('number', 0):
+                continue
+            lines = staff['lines']
+            space = (lines[4] - lines[0]) / 4
+            if space <= 0 or x >= staff['x1']:
+                continue
+            heading = dict(mark='refrain', text=text, staff=index, placement='above',
+                           x=x, y=y, box=[left, top, right, bottom])
+            if (text == 'Refrain:' and space < height < 3.5 * space and lines[0] <= y <= lines[4]
+                    and 0 <= staff['x0'] - right <= 2 * space):
+                return dict(heading, target_x=staff['x0'], target_y=lines[0])
+            gap = (lines[0] - y) / space
+            if not .75 < gap < 8:
+                continue
+            if (text == 'Intercessory Refrain' and not index and 1.5 * space < height < 5 * space
+                    and abs(x - (staff['x0'] + staff['x1']) / 2) < 10 * space):
+                return dict(heading, target_x=staff['x0'])
+            if not space < height < 3.5 * space:
+                continue
+            if change and staff['x0'] <= left:
+                return dict(heading, target_x=left)
+            if not change and -7 * space < left - staff['x0'] < 13 * space:
+                return dict(heading, target_x=staff['x0'])
+            if (text in ('Refrain', 'Refrain:') and gap < 3.5 and left >= staff['x0'] + 13 * space
+                    and right - left > 3 * space and right < staff['x1'] - 8 * space):
+                # A double bar can put the last note of the verse closer than the refrain entry.
+                return dict(heading, target_x=left, before_note=True)
+    return None
+
+
+def _refrain_below(row, staves):
+    """Locate a refrain in a break between verses or below the start of a closing phrase."""
+    for word in row:
+        if word['text'] != 'Refrain':
+            continue
+        left, top, right, bottom = (word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+        x, y = (left + right) / 2, (top + bottom) / 2
+        for i, staff in enumerate(staves):
+            if 'lines' not in staff or staff.get('number', 0):
+                continue
+            lines = staff['lines']
+            space = (lines[4] - lines[0]) / 4
+            if not (space < bottom - top < 3.5 * space and 3 * space < y - lines[4] < 7 * space):
+                continue
+            edges = sorted(staff.get('barlines', ()))
+            before = [v for v in edges if v < left]
+            after = [v for v in edges if v > right]
+            if not before or len(after) < 2 or not 0 < after[1] - after[0] < 2 * space:
+                continue
+            cue = dict(mark='refrain', text=word['text'], staff=i, placement='below',
+                       x=x, y=y, box=[left, top, right, bottom])
+            # A pair of double bars can separate the end of one verse from the next verse.
+            if (len(before) >= 2 and 0 < before[-1] - before[-2] < 2 * space
+                    and left - before[-1] < 4 * space and after[0] - right < 5 * space):
+                return dict(cue, target_x=before[-1], after_note=True)
+            if (len(row) == 1 and len(after) == 2 and left - before[-1] < 2 * space
+                    and after[0] - right > 5 * space and abs(after[1] - staff['x1']) < 2 * space):
+                return dict(cue, target_x=before[-1], before_note=True)
+    return None
+
+
+def _refrain_return(row, staves):
+    """Read a return to the refrain after the last sung syllable of a system."""
+    word = row[-1]
+    if word['text'] not in ('Refrain', 'Refrain:', 'REFRAIN', 'REFRAIN:'):
+        return None
+    left, top, right, bottom = (word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+    height = bottom - top
+    if len(row) > 1 and left - row[-2]['x1'] < .5 * height:
+        return None
+    x, y = (left + right) / 2, (top + bottom) / 2
+    for i in reversed(range(len(staves))):
+        staff = staves[i]
+        if 'lines' not in staff:
+            continue
+        lines = staff['lines']
+        space = (lines[4] - lines[0]) / 4
+        edge = staff['x1']
+        if y < lines[0] - 3 * space:
+            continue
+        if not space < height < 3.5 * space:
+            break
+        cue = dict(mark='refrain', text=word['text'], x=x, y=y, box=[left, top, right, bottom], staff=i)
+        if y < lines[0]:
+            # A cue over the final note or rest of a verse belongs to that event.
+            if (y < lines[0] - .5 * space and edge - 3 * space < right < edge + 2 * space
+                    and left > staff['x0'] + 13 * space):
+                return dict(cue, target_x=edge, placement='above')
+            break
+        if y >= lines[4] + 8 * space or (left < edge and top <= lines[4]):
+            break
+        # A score can hide the end of the staff behind an italic cue.
+        inset = 8 if re.search('italic|oblique', word.get('fontname', ''), re.I) else 5
+        if right > edge - inset * space and left <= edge + 6 * space:
+            return dict(cue, target_x=edge, target_y=lines[4], placement='below', final_release=True)
+        # Two double bars can enclose a measure rest where the choir returns to the refrain.
+        lines_x = sorted(staff.get('barlines', ()))
+        if (i + 1 < len(staves) and staves[i + 1].get('number', 0) and len(lines_x) >= 4
+                and edge - lines_x[-2] < 2 * space and lines_x[-3] - lines_x[-4] < 2 * space
+                and lines_x[-3] < left and abs((lines_x[-3] + edge) / 2 - x) < 2 * space):
+            return dict(cue, target_x=x, placement='below')
+        break
+    return None
+
+
 def _refrain_passes(row: list[dict], staves: list[dict]) -> list[dict]:
     """Read a sequence of numbered levels above the first staff of a refrain."""
     if len(row) < 5:
@@ -1070,11 +1606,142 @@ def day_destination(words: list[dict], staff: int, bottom: float, right: float |
                             box=[x0, top, x1, base])
 
 
+def _footer_text(group, height):
+    """Keep a word together across a change of font."""
+    text = group[0]['text']
+    for prior, word in zip(group, group[1:]):
+        if word['x0'] - prior['x1'] > 0.08 * height:
+            text += ' '
+        text += word['text']
+    return text.translate(_FOOTER_PUNCTUATION)
+
+
+def _catchword(row, staves, following):
+    """Attach the first words of the next page to the last release on this page."""
+    last = staves[-1]
+    lines = last.get('lines') or last['rows']
+    for index, first in enumerate(row):
+        if not first['text'].startswith('['):
+            continue
+        if first['x0'] < (last['x0'] + last['x1']) / 2 or first['top'] < lines[4]:
+            continue
+        height = first['bottom'] - first['top']
+        group = [first]
+        for word in row[index + 1:]:
+            if not word['text'].strip('_'):
+                continue
+            if word['x0'] - group[-1]['x1'] > 1.8 * height:
+                break
+            group.append(word)
+        # An underline can overlap individual letters of a word.
+        text = re.sub(r'(?<=[^\W\d_])_+(?=[^\W\d_])', '', _footer_text(group, height))
+        left, right = first['x0'], group[-1]['x1']
+        if not _CATCHWORD.fullmatch(text):
+            space = (lines[4] - lines[0]) / 4
+            if (right < last['x1'] - 5 * space or first['top'] - lines[4] > 20 * space
+                    or not _continuation(text) or normalize(text, direction=True) != 'proceed'):
+                continue
+        top, bottom = min(w['top'] for w in group), max(w['bottom'] for w in group)
+        # Preserve a pair of alternatives printed one above the other.
+        for alt in following:
+            if not alt['text'].isalpha() or not 0.4 * height < alt['bottom'] - bottom < height:
+                continue
+            match = next((w for w in group if w['text'].isalpha() and top == w['top']
+                          and abs(w['x0'] + w['x1'] - alt['x0'] - alt['x1']) < height
+                          and abs(w['bottom'] - alt['top']) < 0.18 * height), None)
+            if match:
+                text = text.replace(' ' + match['text'] + ' ', ' ' + match['text'] + '/' + alt['text'] + ' ', 1)
+                bottom = alt['bottom']
+                break
+        return dict(mark='proceed', text=text, x=(left + right) / 2, y=(top + bottom) / 2,
+                    box=[left, top, right, bottom], staff=len(staves) - 1, target_x=last['x1'],
+                    placement='below', page_turn=True, after_note=True)
+
+
+def _vocal_line(words, height):
+    """Keep an instruction separate from the next column or the page cue."""
+    group = []
+    for word in words:
+        if word['text'].startswith('['):
+            break
+        if group and (word['x0'] - group[-1]['x1'] > 2 * height
+                      or word['text'] in ('NOTE', 'NOTE:', 'Note:')
+                      or word['text'].startswith('**')):
+            break
+        # This dictionary font prints i with a caron at the position of the cent sign.
+        if word['text'] == '¢' and (word.get('fontname') or '').endswith('MerriamWebsterItalic'):
+            word = dict(word, text='ǐ', x0=group[-1]['x1'] if group else word['x0'])
+        group.append(word)
+    return group
+
+
+def _vocal_footnotes(rows, staves):
+    """Read usage and pronunciation notes below or beside the last staff."""
+    staff = staves[-1]
+    if 'lines' not in staff:
+        return
+    top, bottom = staff['lines'][0], staff['lines'][4]
+    for i, row in enumerate(rows):
+        used = 0
+        for j, first in enumerate(row):
+            start = first['text'].lower()
+            if j < used or not (start == 'in' or start.startswith(('*', '(*', 'note', 'pronounced', 'in '))):
+                continue
+            x = first['x0']
+            if first['top'] < bottom and (x <= staff['x1'] or first['top'] < top - 4 * (bottom - top)):
+                continue
+            height = first['bottom'] - first['top']
+            group = _vocal_line(row[j:], height)
+            text = re.sub(r' +([:,.)])', r'\1', _footer_text(group, height))
+            guide = _LANGUAGE_HEADING.fullmatch(text)
+            if not guide and (start == 'in' or start.startswith('in ')):
+                continue
+            stop = j + len(group)
+            # A narrow column can place each pronunciation on its own line.
+            for following in rows[i + 1:i + 8]:
+                line = [w for w in following if w['x0'] >= x - 0.5 * height]
+                if not line or line[0]['bottom'] - group[-1]['bottom'] < 0.55 * height:
+                    continue
+                if line[0]['bottom'] - group[-1]['bottom'] > (3 if guide else 2) * height:
+                    break
+                if line[0]['x0'] > max(w['x1'] for w in group) + height:
+                    continue
+                extra = _vocal_line(line, height)
+                if not extra or extra[0]['text'].startswith(('*', '©')):
+                    break
+                tail = _footer_text(extra, height)
+                if guide:
+                    # Keep an explanation with the pronunciation. Stop at a separate credit or caption.
+                    if abs(line[0]['x0'] - x) > height:
+                        break
+                    if text.endswith('.') and ' is pronounced ' not in tail and not tail.startswith('The letter '):
+                        break
+                elif not (text.endswith((' to', 'used', 'to sing', 'either', 'the song', ':', ','))
+                        or ' - ' in text and ' - ' in tail and '*' not in tail):
+                    break
+                text += ' ' + tail
+                group.extend(extra)
+            if not (_VOCAL_FOOTNOTE.fullmatch(text) or _PHONETIC_HINT.fullmatch(text)
+                    or _LANGUAGE_GUIDE.fullmatch(text)):
+                continue
+            used = stop
+            left, right = min(w['x0'] for w in group), max(w['x1'] for w in group)
+            high, low = min(w['top'] for w in group), max(w['bottom'] for w in group)
+            yield dict(mark='performance-note', text=text, box=[left, high, right, low],
+                       x=(left + right) / 2, y=(high + low) / 2, staff=len(staves) - 1,
+                       target_x=staff['x1'], target_y=bottom, placement='below', after_note=True,
+                       final_release=True)
+
+
 def _page_turn(rows, index, staves):
     """Keep a one-line or two-line destination below the final staff."""
     row = rows[index]
     if not row:
         return None
+    if any(w['text'].startswith('[') for w in row):
+        following = [w for line in rows[index + 1:index + 3] for w in line]
+        if cue := _catchword(row, staves, following):
+            return cue
     # Publisher credits can share the baseline of a destination arrow.
     if any(w['text'].endswith(('»', '>', '→', '⇒')) for w in row):
         for j, word in enumerate(row[1:], 1):
@@ -1247,7 +1914,7 @@ def _doxology(rows, index, staves):
 def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> dict | None:
     """Place a return instruction under the preceding system. Preserve the printed quotation marks."""
     row = rows[index]
-    if not row or _key(row[0]['text']) not in ('repeat', 'now'):
+    if not row or _key(row[0]['text']) not in ('repeat', 'now', 'after'):
         return None
     line = ' '.join(w['text'] for w in row)
     text = line
@@ -1258,16 +1925,17 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
     route = _REPEAT_AND_CONTINUE.fullmatch(line)
     next_verse = _NEXT_VERSE.fullmatch(line)
     if not bare and not route and not next_verse and not _NAMED_SECTION.fullmatch(line):
-        if index + 1 == len(rows) or not rows[index + 1]:
-            return None
-        tail = sorted(rows[index + 1], key=lambda w: w['x0'])
-        if not 0 < tail[0]['bottom'] - bottom <= 1.8 * (bottom - first['top']):
-            return None
-        text = line.replace(' :', ':') + ' ' + ' '.join(w['text'] for w in tail)
-        next_verse = _NEXT_VERSE.fullmatch(text)
-        if next_verse or _PREVIOUS_TITLE.fullmatch(text):
-            # The title can lack a closing quotation mark. Keep both lines beside the short staff.
+        if not _SING_AGAIN.fullmatch(line):
+            if index + 1 == len(rows) or not rows[index + 1]:
+                return None
+            tail = sorted(rows[index + 1], key=lambda w: w['x0'])
+            if not 0 < tail[0]['bottom'] - bottom <= 1.8 * (bottom - first['top']):
+                return None
+            text = line.replace(' :', ':') + ' ' + ' '.join(w['text'] for w in tail)
             box = [min(box[0], tail[0]['x0']), box[1], max(box[2], tail[-1]['x1']), tail[0]['bottom']]
+        next_verse = _NEXT_VERSE.fullmatch(text)
+        if next_verse or _PREVIOUS_TITLE.fullmatch(text) or _SING_AGAIN.fullmatch(text):
+            # A return beside a short staff goes at the end of that staff.
             y = (first['top'] + bottom) / 2
             for i, staff in enumerate(staves):
                 if not (lines := staff.get('lines')):
@@ -1280,7 +1948,6 @@ def _section_return(rows: list[list[dict]], index: int, staves: list[dict]) -> d
             return None
         if not _VERSE_RETURN.fullmatch(text):
             return None
-        box = [min(box[0], tail[0]['x0']), box[1], max(box[2], tail[-1]['x1']), tail[0]['bottom']]
     x, y = (first['x0'] + row[-1]['x1']) / 2, (first['top'] + bottom) / 2
     for i in reversed(range(len(staves))):
         staff = staves[i]
@@ -1549,6 +2216,46 @@ def _optional_note(word, staves, words):
     return None
 
 
+def _spoken_call(rows, index, staves):
+    """Keep the speaker and any translation together. Leave the sung response in the lyrics."""
+    for j, first in enumerate(rows[index]):
+        if first['text'].lower() not in ('deacon:', 'priest:'):
+            continue
+        height = first['bottom'] - first['top']
+        left = first['x0']
+        group = []
+        for word in rows[index][j:]:
+            if group and word['x0'] - group[-1]['x1'] > 2 * height:
+                break
+            group.append(word)
+        text = ' '.join(w['text'] for w in group)
+        if index + 1 < len(rows):
+            tail = sorted((w for w in rows[index + 1] if w['x0'] >= left - height), key=lambda w: w['x0'])
+            if (tail and tail[0]['x0'] <= group[-1]['x1'] + height
+                    and 0.5 * height < tail[0]['bottom'] - first['bottom'] <= 1.8 * height):
+                pair = text + ' ' + ' '.join(w['text'] for w in tail)
+                if _SPOKEN_CALL.fullmatch(pair):
+                    text = pair
+                    group.extend(tail)
+        if not _SPOKEN_CALL.fullmatch(text):
+            continue
+        top, bottom = min(w['top'] for w in group), max(w['bottom'] for w in group)
+        right = max(w['x1'] for w in group)
+        x, y = (left + right) / 2, (top + bottom) / 2
+        for i, staff in enumerate(staves):
+            if not (lines := staff.get('lines')):
+                continue
+            beside = 0 < left - staff['x1'] < 4 * height and lines[0] - height < y < lines[4] + height
+            above = staff['x0'] - 2 * height < left < staff['x1'] and 0 < lines[0] - y < 8 * height
+            if not (beside or above):
+                continue
+            # A translation over the closing barline follows the last note.
+            closing = beside or (text.endswith(']') and abs(right - staff['x1']) < 2 * height)
+            return dict(mark='performance-note', text=text, staff=i, x=x, y=y, box=[left, top, right, bottom],
+                        target_x=staff['x1'] if closing else max(staff['x0'], left), final_release=closing)
+    return None
+
+
 def _spoken_heading(rows, index, staff):
     """Keep a reading instruction above the score with the initial note or rest."""
     row = rows[index]
@@ -1619,6 +2326,55 @@ def _performance_heading(row, i, staves):
     return None
 
 
+def _return_entry(row, i, staves):
+    """Read each numbered return separately when two singers share the same line."""
+    if i + 5 > len(row) or not re.fullmatch(r'[2-9]\.', row[i]['text']):
+        return None
+    end = i + 5 + (row[i + 3]['text'].lower() == 'no')
+    group = row[i:end]
+    text = ' '.join(w['text'] for w in group).replace(' .', '.')
+    if not _numbered_return(text):
+        return None
+    left, right = group[0]['x0'], group[-1]['x1']
+    top, bottom = min(w['top'] for w in group), max(w['bottom'] for w in group)
+    if any(v['x0'] - u['x1'] > 2 * (bottom - top) for u, v in zip(group, group[1:])):
+        return None
+    box = [left, top, right, bottom]
+    if location := _repeat_target(staves, text, box):
+        return end, dict(mark='repeat', text=text, x=(left + right) / 2, y=(top + bottom) / 2, box=box, **location)
+    return None
+
+
+def _singer_label(row, start, end, text, staves):
+    """Separate a printed singer label from dialogue and verse text."""
+    role = normalize(text, direction=True)
+    left, right = row[start]['x0'], row[end - 1]['x1']
+    top = min(w['top'] for w in row[start:end])
+    bottom = max(w['bottom'] for w in row[start:end])
+    x, y = (left + right) / 2, (top + bottom) / 2
+    for i, staff in enumerate(staves):
+        if 'lines' not in staff or i and staff.get('number', 0):
+            continue
+        lines = staff['lines']
+        space = (lines[4] - lines[0]) / 4
+        if not (.75 * space < bottom - top < 3.8 * space and right - left > 3 * space
+                and .75 * space < lines[0] - y < 7.5 * space and x < staff['x1']):
+            continue
+        if end < len(row) and row[end]['x0'] - right < 12 * space:
+            continue
+        if -11 * space < left - staff['x0'] < 13 * space:
+            target = staff['x0']
+        else:
+            # The singer can change at a double bar within the system.
+            nearby = [edge for edge in staff.get('barlines', ()) if -space < left - edge < 4 * space]
+            if len(nearby) < 2:
+                continue
+            target = max(nearby) + space
+        return end, dict(mark=role, text=text, staff=i, target_x=target, x=x, y=y,
+                         before_staff=x < staff['x0'], box=[left, top, right, bottom])
+    return None
+
+
 def _ensemble_heading(row, i, staves):
     """Locate an ensemble name above the first staff of its system."""
     word = row[i]
@@ -1634,10 +2390,12 @@ def _ensemble_heading(row, i, staves):
     end = i + 1
     while end < len(row) and row[end]['x0'] - row[end - 1]['x1'] <= 1.5 * height:
         end += 1
-    if end - i > 4:
-        return None
     group = row[i:end]
     text = ' '.join(w['text'] for w in group)
+    if _SINGER_LABEL.fullmatch(text) or _SINGER_PASSES.fullmatch(text):
+        return _singer_label(row, i, end, text, staves)
+    if end - i > 4:
+        return None
     if not text[0].isupper() and not text.startswith('#') and not text[0].isdigit():
         return None
     match = _ENSEMBLE.fullmatch(text)
@@ -1790,12 +2548,17 @@ def _performance_text(rows, index, staff):
     return None
 
 
-def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[dict, ...] = ()) -> list[dict]:
+def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[dict, ...] = (),
+           *, page_size: tuple[float, float] | None = None) -> list[dict]:
     """Read complete phrases in baseline order. Keep the box for lyric exclusion."""
     if not words or not staves:
         return []
     rows = []
     for w in sorted(words, key=lambda word: word['bottom']):
+        # A cropped PDF can retain text from a second score outside the page.
+        if page_size and (w['top'] >= page_size[1] or w['bottom'] <= 0
+                          or w['x0'] >= page_size[0] or w['x1'] <= 0):
+            continue
         # A dash can join a section name to a tempo in one PDF word.
         if joined := re.fullmatch(r'(?:glory|verse|stichos)[-–](fast|slow|slower|quicker)', w['text'], re.I):
             # Estimate the start of the tempo when the PDF gives only a combined box.
@@ -1806,6 +2569,9 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             rows.append([])
         rows[-1].append(w)
     marks = _no_breaths(rows, staves) + _section_choices(rows, staves)
+    marks.extend(_performance_advice(rows, staves))
+    marks.extend(_editorial_notes(rows, staves))
+    marks.extend(_version_headings(rows, staves))
     staff = staves[-1]
     if turn := day_destination(words, len(staves) - 1, (staff.get('lines') or staff['rows'])[4], staff['x1']):
         marks.append(dict(turn, target_x=staff['x1'], page_turn=True))
@@ -1813,13 +2579,15 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                and re.search('italic|oblique', w.get('fontname', ''), re.I)}
     skip_row = -1
     for row_num, row in enumerate(rows):
-        if row_num <= skip_row:
+        if row_num <= skip_row or not row:
             continue
         row.sort(key=lambda w: w['x0'])
         if len(row) == 1 and row[0]['text'].lower() == '(optional)':
             if cue := _optional_note(row[0], staves, words):
                 marks.append(cue)
             continue
+        if call := _spoken_call(rows, row_num, staves):
+            marks.append(call)
         if reading := _spoken_heading(rows, row_num, staves[0]):
             cue, skip_row = reading
             marks.append(cue)
@@ -1840,6 +2608,16 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         if stop := _verse_end(rows, row_num, staves):
             marks.append(stop)
             continue
+        if response := _response_note(rows, row_num, staves):
+            # A change of tempo after a later verse must not change the opening tempo.
+            skip_row, instruction = response
+            marks.append(instruction)
+            continue
+        if verse := _psalm_verse(row, staves, words):
+            marks.append(verse)
+        if heading := (_refrain_heading(row, staves) or _refrain_below(row, staves)
+                       or _refrain_return(row, staves)):
+            marks.append(heading)
         if passes := _refrain_passes(row, staves):
             marks.extend(passes)
             # A conducting instruction can follow the closing parenthesis of a numbered heading.
@@ -1850,7 +2628,8 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
         for i, word in enumerate(row):
             if i < end:
                 continue
-            if heading := _performance_heading(row, i, staves) or _ensemble_heading(row, i, staves):
+            if heading := (_performance_heading(row, i, staves) or _return_entry(row, i, staves)
+                           or _ensemble_heading(row, i, staves)):
                 end, cue = heading
                 marks.append(cue)
                 continue
@@ -1871,7 +2650,13 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
             if not phrase:
                 continue
             end, mark, text = phrase
-            if mark in ENSEMBLE_CUES:
+            # If the complete instruction has a release, omit the separate heading.
+            if mark == 'performance-note' and any(
+                    cue['mark'] == mark and cue.get('after_note')
+                    and cue['box'][0] <= word['x0'] < cue['box'][2]
+                    and cue['box'][1] <= word['top'] < cue['box'][3] for cue in marks):
+                continue
+            if mark in ENSEMBLE_CUES or mark == 'refrain':
                 continue
             if mark in ('poco', 'piu'):
                 # These words need a dynamic or a complete instruction.
@@ -2140,6 +2925,7 @@ def vector(words: list[dict], staves: list[dict], changes: list[dict] | tuple[di
                         end = len(row)
                 marks.append(dict(mark=mark, text=text, x=x, y=y, target_x=target, staff=index, opening=opening,
                                   box=box))
+    marks.extend(_vocal_footnotes(rows, staves))
     _verse_tempos(staves, marks)
     return marks
 
@@ -2160,7 +2946,7 @@ def without_markings(words: list[dict], marks: list[dict], bands: list[dict] | N
         # A large music font box can overlap a tempo word on the line above the beat.
         heading = (tempos and bands is None and any(
             m['box'][0] <= x <= m['box'][2] and m['box'][1] <= y and loc['bottom'] <= m['y'] for m in tempos)
-            and normalize(word.get('text', '')) in _TEMPOS)
+            and (normalize(word.get('text', '')) in _TEMPOS or word.get('text') in ('Refrain', 'Refrain:')))
         if heading or not any(x0 <= x <= x1 and top <= y <= bottom for x0, top, x1, bottom in boxes):
             # Keep the printed phrase start when the reader removes the beat and rate.
             if any(abs(m['target_x'] - word['x0']) < 1 and loc['top'] <= m['y'] <= loc['bottom']

@@ -263,7 +263,9 @@ def _decode_abc_pitch(acc: str, letter: str, oct_marks: str,
 
 def _split_bar_chunks(music_line: str) -> tuple[bool, list[tuple[str, str]]]:
     """Splits a music line into (leading_repeat_forward, [(bar_content, end_barline), ...])."""
-    if ':| |:' in music_line or ':||:' in music_line:
+    # A printed direction can quote a barline or contain an unmatched bracket.
+    outside = re.sub(r'"[^"]*"', '""', music_line)
+    if ':| |:' in outside or ':||:' in outside:
         raise AssertionError(f'Disallowed back-to-back repeat barline in {music_line!r}')
     s = music_line.strip()
     parts: list[str] = []
@@ -271,6 +273,13 @@ def _split_bar_chunks(music_line: str) -> tuple[bool, list[tuple[str, str]]]:
     i = 0
     n = len(s)
     while i < n:
+        if s[i] == '"':
+            end = s.find('"', i + 1)
+            if end < 0:
+                raise AssertionError(f'Unclosed annotation in {music_line!r}')
+            cur.append(s[i:end + 1])
+            i = end + 1
+            continue
         if s[i] == '[' and (i + 1 >= n or (s[i + 1] != '|' and not s[i + 1].isdigit())):
             end = s.find(']', i + 1)
             if end != -1:
@@ -1049,6 +1058,9 @@ def parse_abc(abc_text: str, strict_meter: bool = True, strict_note_durs: bool =
                     m['onset'] == pos and m['mark'] not in ('repeat', 'fine', 'to-coda')
                     # A destination or a performance note can follow the last note or rest.
                     and not (events and m['mark'] in ('attacca', 'proceed', 'performance-note'))
+                    # Only a return below the staff can end a bar. A refrain heading needs a following event.
+                    and not (events and m['mark'] == 'refrain' and m['placement'] == 'below'
+                             and m['text'] in ('Refrain', 'Refrain:', 'REFRAIN', 'REFRAIN:', '(Refrain)'))
                     and not (pitched_evs and m.get('text') in _BYZANTINE_TEMPOS)
                     and not m['mark'].startswith(('da-capo', 'dal-segno')) for m in markings
                 ):

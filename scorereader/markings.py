@@ -83,7 +83,9 @@ BYZANTINE_TEMPOS = {
     'agogi-gorgoteri': '𝂠', 'agogi-poli-gorgi': '𝂡',
 }
 BYZANTINE_DIRECTIONS = {**BYZANTINE_TEMPOS, 'fthora-hard-chromatic-pa': '𝃅'}
-ENSEMBLE_CUES = {'choir': 'Choir', 'clergy': 'Clergy', 'trio': 'Trio', 'people': 'People'}
+ENSEMBLE_CUES = {
+    'choir': 'Choir', 'clergy': 'Clergy', 'trio': 'Trio', 'people': 'People', 'verse-singers': 'Verse singers',
+}
 SINGER_CUES = {
     'pitch-cue': 'Pitch cue', 'optional': 'Optional part',
     'solo': 'solo', 'tutti': 'tutti', 'unison': 'Unison', 'echo': '(echo)', 'chanter': 'Chanter',
@@ -110,6 +112,7 @@ DIRECTIONS = {
     'leggiera-con-moto': 'leggiera con moto', 'leggiero-con-moto': 'leggiero con moto',
     'tranquillo': 'tranquillo', 'sostenuto': 'sostenuto', 'attacca': 'attacca',
     'segno': 'Segno', 'coda': 'Coda', 'fine': 'Fine', 'da-capo': 'D.C.', 'dal-segno': 'D.S.', 'repeat': 'Repeat',
+    'refrain': 'Refrain',
     'proceed': 'Proceed', 'section-choice': 'Section choice', 'performance-note': 'Performance note',
     'da-capo-al-fine': 'D.C. al Fine', 'dal-segno-al-fine': 'D.S. al Fine',
     'da-capo-al-coda': 'D.C. al Coda', 'dal-segno-al-coda': 'D.S. al Coda', 'to-coda': 'To Coda',
@@ -367,7 +370,8 @@ def _target(bars: list[dict], symbol: dict, side: str, space: float, *,
                 if (rest.get('voice') == 2 and rest['onset'] == event['onset'] and rest['length'] == event['length']
                         and 'x' in rest and abs(rest['x'] - x) < 0.5 * space):
                     return bi, rest
-        if (mark in ('metronome', 'repeat', 'fine', 'to-coda', 'performance-note')
+        if (mark in ('metronome', 'repeat', 'refrain', 'fine', 'to-coda', 'performance-note')
+                or mark == 'pitch-cue' and 'target_x' in symbol
                 or scanned and mark == 'stagger-breathing'
                 or mark in ENGLISH_DIRECTIONS or mark in ENSEMBLE_CUES
                 or mark.startswith(('da-capo', 'dal-segno'))
@@ -668,7 +672,7 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         if mark not in _DIRECTION_MARKS and mark not in ARTICULATIONS and mark not in ORNAMENTS and mark != 'fermata':
             continue
         # A direction or a handwritten breath mark can sit beyond the final barline.
-        use_target = mark in ('proceed', 'performance-note') or (mark in ('breath-mark', 'fine') and 'staff' in symbol)
+        use_target = mark in ('proceed', 'performance-note', 'refrain') or (mark in ('breath-mark', 'fine') and 'staff' in symbol)
         anchor = dict(symbol, x=symbol['target_x']) if use_target and 'target_x' in symbol else symbol
         owner = _staff(staves, anchor)
         if owner is None:
@@ -696,7 +700,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
             entry = _coda_entry(staves, staff_bars, signs, i, symbol['x'], space)
             if entry is not None:
                 symbol = dict(symbol, target_x=entry)
-        if ((mark in ('repeat', 'attacca', 'proceed') or mark == 'fine' and 'target_x' in symbol)
+        if ((mark in ('repeat', 'attacca', 'proceed') or mark == 'fine' and 'target_x' in symbol
+             or mark in ('performance-note', 'refrain') and symbol.get('final_release'))
                 and symbol.get('target_x', staves[i]['x1']) >= staves[i]['x1']):
             # The instruction and its dynamic level apply after the last voice releases the note.
             end = _end(bars)
@@ -833,8 +838,8 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
         if mark == 'breath-mark':
             # A penciled comma can precede a printed V on the same note.
             key += (symbol.get('shape'),)
-        if mark in ('metronome', 'repeat'):
-            # Two beat equations or two repeat commands can apply at the same time.
+        if mark in ('metronome', 'repeat', 'verse-singers', 'performance-note'):
+            # A reference mark and its instruction can share an onset.
             key += (symbol.get('text'),)
         if key in seen:
             # Two adjacent breath commas or two stacked dashes can share an onset.
