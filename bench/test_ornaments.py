@@ -53,6 +53,40 @@ class OrnamentTest(unittest.TestCase):
         self.assertEqual(note['stems'], [down])
         self.assertEqual(note['tails'], dict(down=1))
 
+    def test_symbol_above_the_top_line_and_first_ledger(self):
+        from scorereader.ornaments import without_symbol_heads
+
+        staff = dict(rows=[100, 120, 140, 160, 180], space=20)
+        for y in (100, 90, 80):
+            with self.subTest(y=y):
+                ink = np.zeros((200, 240), np.uint8)
+                box = (72, y - 56, 120, y - 15)
+                ink[y - 56:y - 15, 90:95] = 1
+                ink[y - 9:y + 8, 82:106] = 1
+                ink[y:y + 70, 82:85] = 1
+                down = dict(direction='down', x=83, end=y + 69)
+                up = dict(direction='up', x=92, end=y - 56)
+                note = dict(staff=0, cx=94, cy=y, stems=[up, down])
+                loop = dict(staff=0, cx=91, cy=y - 25, stems=[dict(down, x=85, end=y + 60)])
+                independent = dict(loop, stems=[dict(down, x=107)])
+                partial = dict(loop, stems=[dict(down, end=None)])
+                heads = [note, loop, independent, partial]
+                result = without_symbol_heads(ink, [staff], heads, [box])
+                self.assertEqual(result, [note, independent, partial])
+                self.assertEqual(note['stems'], [down])
+
+    def test_keep_a_stem_that_connects_the_ledger_note_to_the_symbol(self):
+        from scorereader.ornaments import without_symbol_heads
+
+        ink = np.zeros((200, 240), np.uint8)
+        staff = dict(rows=[100, 120, 140, 160, 180], space=20)
+        ink[24:80, 106] = 1
+        stems = [dict(direction='down', x=83, end=148), dict(direction='up', x=106, end=24)]
+        note = dict(staff=0, cx=94, cy=80, stems=stems)
+        result = without_symbol_heads(ink, [staff], [note], [(72, 24, 120, 65)])
+        self.assertEqual(result, [note])
+        self.assertEqual(note['stems'], stems)
+
     def test_hard_chromatic_fthora_below_the_note(self):
         from fractions import Fraction
 

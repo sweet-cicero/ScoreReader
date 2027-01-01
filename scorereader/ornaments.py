@@ -185,28 +185,36 @@ def without_symbol_heads(ink: np.ndarray, staves: list[dict], heads: list[dict],
 
         for index, staff in enumerate(staves):
             line, sp = staff['rows'][0], staff['space']
-            if not 0 < line - bottom < 0.6 * sp:
-                continue
-            # A continuous stem through this band can belong to another voice.
-            gap = ink[bottom:round(line), left:right]
-            if not gap.size or gap.any(axis=1).all():
+            if bottom >= line:
                 continue
             column = [h for h in heads if h['staff'] == index and left <= h['cx'] < right]
             for note in column:
-                if not line <= note['cy'] < line + sp:
+                # The note can sit on the first ledger line. Check the gap above the head itself.
+                y = note['cy']
+                if not (line - 1.25 * sp < y < line + sp and 0.5 * sp < y - bottom < 1.25 * sp):
+                    continue
+                gap = ink[bottom:round(min(y, line)), left:right]
+                if not gap.size or gap.any(axis=1).all():
                     continue
                 stems = note.get('stems', ())
-                down = {s['x'] for s in stems if s['direction'] == 'down' and s.get('x') is not None}
+                down = [s for s in stems if s['direction'] == 'down' and s.get('x') is not None]
                 if not down:
                     continue
                 if len(stems) == 2 and any(s['direction'] == 'up' and inside(s) for s in stems):
                     note['stems'] = [s for s in stems if s['direction'] == 'down']
                     note.get('tails', {}).pop('up', None)
+
+                def shared(stem):
+                    # Two traces of the same stroke can follow opposite edges of the ink.
+                    if stem['direction'] != 'down' or stem.get('x') is None or stem.get('end') is None:
+                        return False
+                    return any(s.get('end') is not None and abs(stem['x'] - s['x']) <= 0.12 * sp
+                               and abs(stem['end'] - s['end']) < sp for s in down)
+
                 # The reader can attach a loop to the same stem as the note below it.
                 for head in column:
                     if not top <= head['cy'] < bottom or abs(head['cx'] - note['cx']) >= 0.8 * sp:
                         continue
-                    if all(inside(s) or (s['direction'] == 'down' and s.get('x') in down)
-                           for s in head.get('stems', ())):
+                    if all(inside(s) or shared(s) for s in head.get('stems', ())):
                         remove.add(id(head))
     return [h for h in heads if id(h) not in remove] if remove else heads

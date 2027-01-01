@@ -5,6 +5,20 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Ornaments above the top line and the first ledger line
+
+An ornament can look like a stem or an extra note above the staff.
+The reader checks the gap above the note, including a note on the first ledger line.
+Two traces can follow opposite sides of one stem.
+The reader compares both ends and keeps separate stems and stems with an unknown end.
+
+A test used nine more note positions and five fonts on 45 generated pages.
+The reader removed extra notes or stems on eight pages.
+All 315 marks matched in the reader, MusicXML and ABC.
+All 45 pages had seven notes each.
+Two pages still had 2/4 instead of 7/4.
+These results cover the generated exercises only.
+
 ## January 1, 2027. Pitch checks for the standalone marking test
 
 The earlier test accepted an incorrect pitch at a piano marking.
