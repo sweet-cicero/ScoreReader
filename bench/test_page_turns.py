@@ -101,6 +101,99 @@ def test_scanned_destination_after_the_last_system(first, tail):
     assert expression.vector(_words(['(Continue with the following verses of a poem)']), _STAVES) == []
 
 
+@pytest.mark.parametrize('show', [True, False])
+def test_visible_catchword_on_a_scanned_page(monkeypatch, show):
+    import numpy as np
+    from scorereader import cli, vector
+
+    words = [dict(text='[old', x0=378, x1=405, top=248, bottom=258),
+             dict(text='line…]', x0=406, x1=468, top=248, bottom=258),
+             dict(text='[new', x0=410, x1=429, top=249, bottom=259),
+             dict(text='line…]', x0=432, x1=456, top=249, bottom=259)]
+    monkeypatch.setattr(vector, 'extract_decoded_pdf_words', lambda page: (words, []))
+    page = SimpleNamespace(width=500, height=300, annots=[], chars=[dict(text='[', x0=410, top=249)])
+    grey = np.full((600, 1000), 255, np.uint8)
+    # A patch can leave the tops of two old brackets visible.
+    grey[497:499, 758:766] = 0
+    grey[497:499, 930:936] = 0
+    if show:
+        grey[500:513, 822:857:5] = 0
+        grey[500:513, 866:912:5] = 0
+    staff = dict(left=100, right=960, lines=[[(0, y), (1000, y)] for y in range(400, 441, 10)])
+    place = dict(staves=[0], x=[[120, 980]], lines=[list(range(424, 465, 10))])
+    cli._map_pdf_instructions(page, dict(grey=grey, staves=[staff], places=[place]))
+    if not show:
+        assert 'system_directions' not in place
+        return
+    cue, = place['system_directions']
+    assert cue['text'] == '[new line…]'
+    assert (cue['x'], cue['y'], cue['target_x']) == (886, 532, 980)
+    assert cue['page_turn'] and cue['after_note']
+
+
+def test_preserve_printed_brackets_and_hyphens_when_ocr_truncates_a_cue(monkeypatch):
+    import numpy as np
+    from scorereader import ocr, scan_tempo
+
+    staff = dict(rows=[100, 110, 120, 130, 140], x0=10, x1=480)
+    words = [dict(x0=365, x1=480, top=174, bottom=189, text='[New line.')]
+    visible = [dict(words[0], text='[New - line…]')]
+    cue, = expression.vector(visible, [staff])
+    monkeypatch.setattr(ocr, 'program', lambda: 'tesseract')
+    monkeypatch.setattr(expression, '_crops', lambda *args: [None])
+    monkeypatch.setattr(expression, '_scan_words', lambda *args: words)
+    monkeypatch.setattr(scan_tempo, 'changes', lambda *args, **kwargs: [])
+    layers = dict(ink=np.zeros((240, 540), dtype=np.uint8), space=10)
+    result, = expression.scan(layers, [staff], [])
+    assert result['text'] == '[New line.'
+    annotated = dict(staff, system_directions=[cue])
+    result, = expression.scan(layers, [annotated], [])
+    assert result['text'] == '[New - line…]'
+
+
+@pytest.mark.parametrize('with_cue', [False, True])
+@pytest.mark.parametrize('hidden_left', [52, 320, -115, 502])
+def test_pronunciation_below_scanned_staff(monkeypatch, with_cue, hidden_left):
+    import numpy as np
+    from scorereader import cli, ocr, vector
+
+    footnotes = ['Pronounced “LAY-lo”', '*Pronounced RAY-lo']
+    words = _words(footnotes, 238)
+    words.append(dict(text='*Pronounced HIDDEN-word', x0=hidden_left, x1=hidden_left + 90,
+                      top=266, bottom=276))
+    if with_cue:
+        words.extend([dict(text=t, x0=x, x1=x + w, top=250, bottom=260)
+                      for t, x, w in [('[Continue', 390, 36), ('.', 429, 3), ('.', 436, 3), ('.', 443, 3), (']', 458, 3)]])
+    monkeypatch.setattr(vector, 'extract_decoded_pdf_words', lambda page: (words, []))
+    chars = [dict(text=c, x0=w['x0'], top=w['top']) for w in words for c in w['text']]
+    page = SimpleNamespace(width=500, height=300, annots=[], chars=chars)
+    grey = np.full((600, 1000), 255, np.uint8)
+    # Letters across the page must not make a cropped instruction visible.
+    grey[532:552, 820:940:3] = 0
+    for word in words:
+        if 'HIDDEN' not in word['text']:
+            y = 2 * word['top']
+            start = 15 if word['text'] == '.' else 3
+            grey[y + start:y + 16, 2 * word['x0']:2 * word['x1']:4] = 0
+    staff = dict(left=100, right=960, lines=[[(0, y), (1000, y)] for y in range(400, 441, 10)])
+    place = dict(staves=[0], x=[[120, 980]], lines=[list(range(424, 465, 10))])
+    cli._map_pdf_instructions(page, dict(grey=grey, staves=[staff], places=[place]))
+    monkeypatch.setattr(ocr, 'program', lambda: None)
+    upper = dict(rows=[310, 320, 330, 340, 350], x0=120, x1=980,
+                 system_directions=place.get('system_directions', []))
+    lower = dict(upper, rows=place['lines'][0], system_directions=[])
+    controls = dict(ink=np.zeros_like(grey), space=10)
+    result = expression.scan(controls, [upper, lower], [])
+    assert [q['text'] for q in result if q.get('final_release')] == footnotes
+    cues = [q['text'] for q in result if q.get('page_turn')]
+    assert cues == (['[Continue . . . ]'] if with_cue else [])
+    for cue in result:
+        assert (cue['staff'], cue['target_x']) == (1, 980)
+        assert expression.normalize(cue['text'], direction=True) == cue['mark']
+    for text in ['Pronounced more slowly', 'Pronounced non-legato']:
+        assert not expression.vector(_words([text]), _STAVES)
+
+
 def test_language_guide_stops_before_the_credit():
     lines = ['In the first language:', 'A is pronounced AH.',
              'The letter a has a long sound. Let the sound continue until the next consonant.',
@@ -175,6 +268,35 @@ def test_spoken_call_to_the_right_of_a_short_staff():
     bar = dict(key=0, clef='G', notes=[dict(_note(0, 3, 1, 'B', 4), x=140)])
     record, = markings.attach([staff], {0: [bar]}, [cue])
     assert record['onset'] == 3
+
+
+@pytest.mark.parametrize('include_boxes', [False, True])
+def test_scanned_pdf_keeps_lyrics_outside_the_instruction_boxes(include_boxes):
+    import numpy as np
+    from scorereader import cli
+
+    lines = [[(10, y), (490, y)] for y in range(90, 131, 10)]
+    staff = dict(left=10, right=490, space=10, lines=lines)
+    place = dict(top=25, bottom=205, staves=[0], x=[[30, 510]], lines=[[70, 80, 90, 100, 110]])
+    ready = dict(grey=np.zeros((280, 540), dtype=np.uint8), staves=[staff], places=[place])
+    if include_boxes:
+        place['system_directions'] = [
+            dict(mark='performance-note', box=[40, 171, 212, 184], text='*Pronounced ZEE'),
+            dict(mark='proceed', box=[391, 171, 510, 184], text='[sing now …]', page_turn=True),
+        ]
+
+    def word(text, left, right, top=192):
+        return dict(text=text, fontname='Times', x0=left, x1=right, top=top, bottom=top + 12)
+
+    words = [word('sing', 380, 410, 150), word('*Pronounced', 20, 138), word('ZEE', 147, 191),
+             word('home', 245, 280), word('[sing', 372, 413), word('now', 417, 451), word('…]', 460, 480)]
+    bands, notes = cli.map_pdf_words_to_clean(words, (540, 280), ready, page_idx=3)
+    if include_boxes:
+        assert [s['text'] for s in notes] == ['sing', 'home']
+        assert [s['band'] for s in notes] == [(3, 0), (3, 1)]
+        assert (bands[1]['x0'], bands[1]['x1']) == (265, 300)
+    else:
+        assert len(notes) == len(words)
 
 
 @pytest.mark.parametrize('text,left,top', [('REFRAIN:', 433, 129), ('Refrain', 490, 104),
@@ -388,3 +510,20 @@ def test_numbered_return_can_follow_a_short_staff():
     assert cue['text'] == '4. Choir: Repeats No. 2.'
     for text in ('4. Choir: Repeats No.', '4. Choir: Repeats No. two.', '4. Choir: Repeats No. 5.'):
         assert not expression.vector(_words([text], 142), short)
+
+
+def test_remove_only_the_printed_refrain_from_pdf_lyrics():
+    import numpy as np
+    from scorereader import cli
+
+    lines = [[(10, y), (490, y)] for y in range(90, 131, 10)]
+    staff = dict(left=10, right=490, space=10, lines=lines)
+    place = dict(top=25, bottom=205, staves=[0], x=[[30, 510]], lines=[[70, 80, 90, 100, 110]])
+    ready = dict(grey=np.zeros((280, 540), dtype=np.uint8), staves=[staff], places=[place])
+    words = [dict(text=text, fontname='Times', x0=x, x1=x + 48, top=y, bottom=y + 12)
+             for text, x, y in [('Refrain', 50, 150), ('sing', 134, 150), ('Final', 190, 150),
+                                 ('Refrain', 250, 150), ('Refrain', 250, 180)]]
+    marks = [dict(mark='refrain', box=[70, 130, 118, 142], text='Refrain'),
+             dict(mark='repeat', box=[210, 130, 318, 142], text='Final Refrain')]
+    _, notes = cli.map_pdf_words_to_clean(words, (540, 280), ready, markings=marks)
+    assert [s['text'] for s in notes] == ['sing', 'Refrain']

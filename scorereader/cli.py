@@ -228,12 +228,69 @@ def _sideways_photo(grey: np.ndarray) -> tuple[np.ndarray, list[dict]]:
     return grey, []
 
 
+def _map_pdf_footer(page, ready: dict, sx: float, sy: float) -> None:
+    """Read a printed page cue or pronunciation below the last staff of a scanned PDF."""
+    from .expression import vector
+    from .vector import extract_decoded_pdf_words
+
+    place = ready['places'][-1]
+    staff = ready['staves'][place['staves'][-1]]
+    center = (staff['left'] + staff['right']) / 2
+    edge = staff['lines'][-1]
+    chars = getattr(page, 'chars', ())
+    pronunciation = 'pronounced' in ''.join(c.get('text') or '' for c in chars).lower()
+    if not pronunciation and not any(c['text'] == '[' and c['x0'] * sx >= center
+                                     and c['top'] * sy >= line_y(edge, c['x0'] * sx) for c in chars):
+        return
+    start, end = place['x'][-1]
+    lines = place['lines'][-1]
+    dx = start - staff['left']
+    grey = ready['grey']
+    words, _ = extract_decoded_pdf_words(page)
+    visible = []
+    for word in words:
+        left, right = word['x0'] * sx, word['x1'] * sx
+        top, bottom = word['top'] * sy, word['bottom'] * sy
+        base = line_y(edge, (left + right) / 2)
+        if not (0 <= left < right <= grey.shape[1] and 0 <= top < bottom <= grey.shape[0]):
+            continue
+        if (left < center and not pronunciation) or top < base:
+            continue
+        # A white patch can hide an earlier cue. Check both brackets against the page image.
+        width = 0.42 * (bottom - top)
+        strip = grey[round(top):round(bottom)]
+        # A period in a page cue can occupy only one row of pixels.
+        if pronunciation and any(c.isalpha() for c in word['text']):
+            ink = strip[:, round(left):round(right)] < 180
+            if ink.any(axis=1).sum() < 0.15 * (bottom - top):
+                continue
+        minimum = 0.3 * (bottom - top)
+        if word['text'].startswith('['):
+            ink = strip[:, round(left):round(left + width)] < 180
+            if ink.any(axis=1).sum() < minimum:
+                continue
+        if word['text'].endswith(']'):
+            ink = strip[:, max(0, round(right - width)):round(right)] < 180
+            if ink.any(axis=1).sum() < minimum:
+                continue
+        dy = lines[-1] - base
+        visible.append(dict(word, x0=left + dx, x1=right + dx, top=top + dy, bottom=bottom + dy))
+    system = dict(lines=lines, x0=start, x1=end)
+    directions = vector(visible, [system])
+    cues = [m for m in directions if m.get('page_turn') and m['text'].startswith('[')]
+    if len(cues) == 1:
+        place.setdefault('system_directions', []).extend(cues)
+    for mark in directions:
+        if mark.get('final_release') and 'pronounced' in mark['text'].lower():
+            place.setdefault('system_directions', []).append(mark)
+
+
 def _map_pdf_instructions(page, ready: dict) -> None:
     """Move a printed instruction with its system when the reader levels the staff."""
     from .expression import printed_instructions, vector
 
     words = printed_instructions(page)
-    if not words or page.width <= 0 or page.height <= 0:
+    if not ready.get('places') or page.width <= 0 or page.height <= 0:
         return
     height, width = ready['grey'].shape
     sx, sy = width / float(page.width), height / float(page.height)
@@ -257,6 +314,7 @@ def _map_pdf_instructions(page, ready: dict) -> None:
             if marks := vector([box], [system]):
                 place.setdefault('system_directions', []).extend(marks)
                 break
+    _map_pdf_footer(page, ready, sx, sy)
 
 
 def _pdf_instructions(source: Path, page: int, ready: dict) -> None:
@@ -730,7 +788,7 @@ def _is_page_or_footer_texts(texts: list[str], allow_single_digit: bool = True) 
 
 
 def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float], ready: dict,
-                           page_idx: int = 0) -> tuple[list[dict], list[dict]]:
+                           page_idx: int = 0, *, markings=()) -> tuple[list[dict], list[dict]]:
     """Maps embedded digital PDF words (in PDF points) onto the clean page's coordinates and groups them into
     (bands, syllables) ready for `lyrics.set_under()`. Used for outlined-music PDFs whose glyphs were converted
     to curves while lyrics stayed digital text."""
@@ -833,6 +891,13 @@ def map_pdf_words_to_clean(raw_words: list[dict], page_size: tuple[float, float]
             'sys_x0': owner['x0'],
         })
 
+    directions = [mark for place in places for mark in place.get('system_directions', ())]
+    # The scanner can find a refrain after the PDF reader has collected the system instructions.
+    directions.extend(m for m in markings if m.get('mark') == 'refrain' or m.get('text') == 'Final Refrain')
+    if directions:
+        from .expression import without_markings  # noqa: PLC0415
+        # A printed cue and a sung word can share a row. Check each word before grouping the lyrics.
+        mapped = without_markings(mapped, directions)
     if not mapped:
         return [], []
 
@@ -914,7 +979,8 @@ def attach_pdf_lyrics(source: Path, page: int, ready: dict, result: dict, page_i
     except Exception:
         return 0
 
-    bands, syllables = map_pdf_words_to_clean(raw_words, page_size, ready, page_idx=page_idx)
+    bands, syllables = map_pdf_words_to_clean(raw_words, page_size, ready, page_idx=page_idx,
+                                              markings=result.get('markings', ()))
     if not bands or not syllables:
         return 0
     from .lyrics import set_under  # noqa: PLC0415

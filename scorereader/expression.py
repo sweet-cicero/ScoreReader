@@ -3874,7 +3874,15 @@ def scan(layers: dict, staves: list[dict], dynamic_marks: list[dict] | None = No
                   if not scan_counts.ledger_note(m, staves, layers['ink'])]
     for i, staff in enumerate(staves):
         for direction in staff.get('system_directions', ()):
-            target = len(staves) - 1 if direction.get('page_turn') else i
+            footer = direction.get('page_turn') or direction.get('final_release')
+            target = len(staves) - 1 if footer else i
+            if direction.get('page_turn') and 'box' in direction and direction.get('text', '').startswith('['):
+                # OCR can lose a bracket, a hyphen, or an ellipsis. Prefer the visible PDF cue.
+                left, top, right, bottom = direction['box']
+                directions = [m for m in directions if not (
+                    m.get('page_turn') and 'box' in m and m['staff'] == target and m['mark'] == direction['mark']
+                    and m['box'][0] < right and m['box'][2] > left
+                    and top - layers['space'] <= m['y'] <= bottom + layers['space'])]
             directions.append(dict(direction, staff=target))
     for heading in (staves[0].get('tempo_heading'), *staves[0].get('tempo_headings', ())):
         if heading and not any(m['staff'] == 0 and m['mark'] == heading['mark']

@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Page cues on scanned music with printed PDF text
+
+A PDF can contain a scanned staff and separate text below it.
+The reader maps visible page cues and pronunciation notes to the last staff.
+It checks the page bounds before it uses the text.
+When OCR and the PDF give the same cue, the reader keeps one copy.
+
+The source check covered 322 pages in 101 files.
+It found all 318 page cues and 51 pronunciation notes.
+The text and the type matched all 369 references with no extra cues.
+This check covered the printed text and the staff.
+The separate export comparison also checks the release time in MusicXML and ABC.
+
 ## December 31, 2026. Printed directions above and below digital staves
 
 The reader checks the words and their position near the staff.
