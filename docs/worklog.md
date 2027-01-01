@@ -5,6 +5,20 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Staccato dots and tenutos above the staff
+
+The reader checks for a gap and a narrow vertical stroke under a staccato dot or a tenuto.
+A dot lines up with the stem. A tenuto lines up with the notehead.
+A wide stroke half a space above the staff can mark a note in the top space.
+The reader checks the downward stem and the other notes in the column.
+
+The first test used 20 printed exercises with upward stems in five fonts.
+The reader and both exports matched 60 of 60 marks. The previous reader matched 36.
+A second test checked 45 marks on 15 exercises at three heights. All matched.
+A comparison of 2,308 stored scans found no articulation changes.
+The reader also checked seven different staff layouts and one corrected layout.
+Both exports passed these eight checks.
+
 ## December 31, 2026. Repeat instructions and the spoken response
 
 The reader accepts a comma before the last item in a list of repeat numbers.

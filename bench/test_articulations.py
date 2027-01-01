@@ -820,6 +820,57 @@ class ArticulationTest(unittest.TestCase):
         cv2.ellipse(self.bare, (505, 75), (26, 40), 0, 180, 360, 1, 2)
         self.assertEqual(self.read(), [])
 
+    def test_single_dot_over_an_upstem(self):
+        # The stem search can include a separate dot in the length of the stem.
+        for tip in (72, 85):
+            with self.subTest(tip=tip):
+                head = dict(staff=0, cx=220, cy=155, stems=[dict(direction='up', x=231, end=tip)])
+                ink = np.zeros_like(self.bare)
+                cv2.circle(ink, (231, 76), 4, 1, -1)
+                cv2.rectangle(ink, (230, 85), (232, 155), 1, -1)
+                mark, = detect(dict(bare=ink), [self.staff], [head])
+                self.assertEqual((mark['mark'], mark['target_x']), ('staccato', 220))
+                row = dict(x0=207, x1=280, top=64, bottom=81)
+                self.assertEqual(detect(dict(bare=ink, words=[row]), [self.staff], [head]), [])
+
+    def test_separate_dot_needs_a_visible_stem(self):
+        head = dict(staff=0, cx=220, cy=155, stems=[dict(direction='up', x=231, end=72)])
+        for offset in (0, 8):
+            ink = np.zeros_like(self.bare)
+            cv2.circle(ink, (231, 76), 4, 1, -1)
+            if offset:
+                cv2.rectangle(ink, (230 + offset, 85), (232 + offset, 155), 1, -1)
+            self.assertEqual(detect(dict(bare=ink), [self.staff], [head]), [])
+
+    def test_wide_tenuto_above_a_separate_upstem(self):
+        for width, height in ((28, 2), (36, 4)):
+            with self.subTest(width=width):
+                head = dict(staff=0, cx=220, cy=165, stems=[dict(direction='up', x=231, end=95)])
+                ink = np.zeros_like(self.bare)
+                x = 220 - width // 2
+                ink[85:85 + height, x:x + width] = 1
+                self.assertEqual(detect(dict(bare=ink), [self.staff], [head]), [])
+                cv2.rectangle(ink, (230, 95), (232, 165), 1, -1)
+                mark, = detect(dict(bare=ink), [self.staff], [head])
+                self.assertEqual((mark['mark'], mark['target_x']), ('tenuto', 220))
+
+    def test_tenuto_above_a_note_in_the_top_space(self):
+        head = dict(staff=0, cx=220, cy=110, stems=[dict(direction='down', x=209, end=180)])
+        for width, height in ((28, 2), (36, 5)):
+            with self.subTest(width=width):
+                ink = np.zeros_like(self.bare)
+                x = 220 - width // 2
+                y = 90 - height // 2
+                ink[y:y + height, x:x + width] = 1
+                mark, = detect(dict(bare=ink), [self.staff], [head])
+                self.assertEqual((mark['mark'], mark['target_x']), ('tenuto', 220))
+                for other in (dict(head, cx=225), dict(head, stems=[]), dict(head, cy=130)):
+                    self.assertEqual(detect(dict(bare=ink), [self.staff], [other]), [])
+                chord = [head, dict(head, cy=82)]
+                self.assertEqual(detect(dict(bare=ink), [self.staff], chord), [])
+                ledger = np.roll(ink, -10, axis=0)
+                self.assertEqual(detect(dict(bare=ledger), [self.staff], [head]), [])
+
     def test_repeated_staccato_dots_beyond_the_stems(self):
         for x in (90, 210, 330):
             cv2.ellipse(self.bare, (x, 232), (3, 3), 0, 0, 360, 1, -1)
