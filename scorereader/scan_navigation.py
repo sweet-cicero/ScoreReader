@@ -58,6 +58,66 @@ def continue_arrow(grey, staff):
                                 y=top + (y + b + h) / 2, target_x=right)
 
 
+def _caption_words(crop):
+    try:
+        return ocr._line(crop, lang='eng')
+    except OSError:
+        return []
+
+
+def margin_refrain(grey, staff):
+    """Check a caption that crosses the left edge before the system is cropped."""
+    return _margin_caption(grey, staff, compact=False) or _margin_caption(grey, staff, compact=True)
+
+
+def _confirmed_refrain(tokens):
+    return (len(tokens) == 1 and tokens[0][0] in ('Refrain:', 'Refrain', 'REFRAIN:', 'REFRAIN')
+            and tokens[0][3] >= 75)
+
+
+def _margin_caption(grey, staff, *, compact):
+    left, gap = int(staff['left']), staff['space']
+    # A narrow initial can cross the crop boundary. Keep pencil marks farther right out of the word.
+    reach, overhang = (5.5, .75) if compact else (11, 2)
+    if gap < 7 or left < (1 + overhang) * gap:
+        return None
+    y = staff['lines'][0][0][1]
+    start = max(0, round(left - reach * gap))
+    top = max(0, round(y - 8 * gap))
+    bottom = round(y - gap)
+    if bottom <= top:
+        return None
+    ink = grey[top:bottom, start:round(left + reach * gap)] < 175
+    if not ink.size or not ink[:, :round(left - start - overhang * gap)].any():
+        return None
+    occupied = np.flatnonzero(ink.any(axis=1))
+    for run in np.split(occupied, np.flatnonzero(np.diff(occupied) > .35 * gap) + 1):
+        if not run.size or not (.85 if compact else 1) * gap < len(run) < (1.5 if compact else 2.8) * gap:
+            continue
+        a, z = int(run[0]), int(run[-1]) + 1
+        cols = np.flatnonzero(ink[a:z].any(axis=0))
+        first, last = start + int(cols[0]), start + int(cols[-1]) + 1
+        if not (0 < first < left - overhang * gap and last > left + gap):
+            continue
+        if compact:
+            if first < left - 2 * gap or not 3.5 * gap < last - first < 5.5 * gap:
+                continue
+        elif not 5 * gap < last - first < 15 * gap:
+            continue
+        if not ocr.available():
+            break
+        pad = round((.45 if compact else .35) * gap)
+        crop = grey[max(0, top + a - pad):top + z + pad, max(0, first - pad):last + pad]
+        tokens = _caption_words(crop)
+        if compact and not _confirmed_refrain(tokens):
+            # A narrow letter can lose its crossbar at the original resolution.
+            tokens = _caption_words(cv2.resize(crop, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
+        if _confirmed_refrain(tokens):
+            return dict(mark='refrain', text=tokens[0][0], placement='above', x=(first + last) / 2,
+                        y=top + (a + z) / 2, target_x=left)
+    return None
+
+
 def margin_repeat(grey, staff):
     """Read a vertical repeat instruction to the left of the first staff in a system."""
     left, sp = int(staff['left']), staff['space']
@@ -909,12 +969,187 @@ def service_destination(grey, staves, words):
     return None
 
 
+def _refrain_gap(grey, staves, i, word, gap):
+    """Read a return below a stretch of staff with no music."""
+    staff = staves[i]
+    left, top, right, bottom = box = tuple(word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+    text = word['text']
+    enclosed = text == '(Refrain)'
+    if ((not enclosed and text.rstrip(':').lower() != 'refrain') or left < staff['x0'] or right > staff['x1']
+            or not 5 * gap < right - left < 16 * gap):
+        return None
+    rows = staff['rows']
+    start = max(0, round(left - (7 if enclosed else 5) * gap))
+    edges = staff.get('double_barlines', ())
+    before = max((x for x in edges if 0 < left - x < 4.5 * gap), default=None)
+    after = min((x for x in edges if 0 < x - right < 6 * gap), default=None)
+    last = staff['x1'] - right < 5 * gap
+    # A singer can return to the refrain before a new verse or at the end of the line.
+    end = max(right, (after if after is not None else staff['x1']) - gap)
+    band = grey[round(rows[0]):round(rows[4]), start:round(end)]
+    if not band.size:
+        return None
+    ink = (band < 165).mean(axis=0)
+    if np.any(ink[round(left) - start:] > .4):
+        return None
+    if before is None and (last or enclosed):
+        # The scan can lose the last double bar on one staff. Check both strokes here.
+        full = np.flatnonzero(ink > .85)
+        if len(full) and .4 * gap < full[-1] - full[0] < gap and np.count_nonzero(np.diff(full) > 1) == 1:
+            before = start + float(full[-1])
+    if before is not None:
+        if enclosed and after is None:
+            # The system ends here. Both voices can release together at different horizontal positions.
+            return dict(_direction(text, 'refrain', box, i, staff['x1']), placement='below', final_release=True)
+        return dict(_direction(text, 'refrain', box, i, before), placement='below', after_note=True)
+    if enclosed or not 6 * gap < left - staff['x0'] < 11 * gap:
+        return None
+    if after is not None:
+        return dict(_direction(text, 'refrain', box, i, after), placement='below', before_note=True)
+    if (last and not edges and staff['x1'] - staff['x0'] < 26 * gap
+            and not any(s.get('number') == 0 for s in staves[i + 1:])):
+        # A short final system can contain only the clef, the key, and the return.
+        for j in reversed(range(i)):
+            prior = staves[j]
+            if prior.get('number') == 0 and prior.get('system') != staff.get('system'):
+                return dict(_direction(text, 'refrain', box, j, prior['x1']), placement='below',
+                            target_y=prior['rows'][4], final_release=True, after_note=True)
+    return None
+
+
+def _numbered_refrain(grey, staves, words, word):
+    """Read the ode number or separate a numbered title from the stem below it."""
+    left, top, right, bottom = (word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+    ode = re.fullmatch(r'Refrain([1-9])-?', word['text'])
+    for i, staff in enumerate(staves):
+        rows = staff['rows']
+        gap = (rows[4] - rows[0]) / 4
+        if (staff.get('number', 0) or not -gap < left - staff['x0'] < 10 * gap
+                or not top < bottom < rows[0] < top + 8 * gap):
+            continue
+        if ode:
+            before = sorted((w for w in words if w['x1'] < left and abs(w['top'] - top) < gap),
+                            key=lambda w: w['x0'])
+            if (len(before) != 2 or before[0]['text'] != 'Ode' or not re.fullmatch(r'[1-9]', before[1]['text'])
+                    or left - before[1]['x1'] > 2 * gap):
+                continue
+            # OCR can attach the separator to the title. Require a stroke between the two words.
+            a, b = round(before[1]['x1']), round(left)
+            stroke = grey[round(top):round(bottom), a:b] < 160
+            if not stroke.size or stroke.sum(axis=1).max() < .35 * gap:
+                continue
+            text = f"Ode {before[1]['text']} - Refrain {ode[1]}"
+            box = before[0]['x0'], min(top, before[0]['top']), right, bottom
+        else:
+            if not (2.3 * gap <= bottom - top < 4 * gap and left < staff['x0'] + 5 * gap):
+                continue
+            number = next((w for w in words if re.fullmatch(r'[1-9]:', w['text'])
+                           and 0 < w['x0'] - right < gap and abs(w['top'] - top) < gap), None)
+            if not number:
+                continue
+            right = number['x1']
+            ink = grey[round(top):round(bottom), round(left):round(right)] < 175
+            # A thin vertical stem has fewer dark pixels per row than the heading.
+            dense = np.flatnonzero(ink.sum(axis=1) > .35 * gap)
+            if not dense.size:
+                continue
+            first = np.split(dense, np.flatnonzero(np.diff(dense) > .35 * gap) + 1)[0]
+            end = round(top) + int(first[-1]) + 1
+            if not .8 * gap < end - top < 2.3 * gap:
+                continue
+            pad = round(.25 * gap)
+            crop = grey[max(0, round(top) - pad):end + pad, max(0, round(left) - pad):round(right) + pad]
+            tokens = _caption_words(crop)
+            if ([w[0] for w in tokens] != ['Refrain', number['text']] or min(w[3] for w in tokens) < 75):
+                continue
+            box = left, top, right, end
+            text = 'Refrain ' + number['text']
+        return dict(_direction(text, 'refrain', box, i, staff['x0']), placement='above')
+    return None
+
+
+def refrain_headings(grey, staves, words):
+    """Read the caption over an opening or a double bar. Keep its number or singer group."""
+    from .expression import normalize
+
+    for word in words:
+        if word['text'] not in ('Refrain', 'Refrain:', 'REFRAIN', 'REFRAIN:', '(Refrain)'):
+            if 'efr' in word['text'].lower() and (cue := _numbered_refrain(grey, staves, words, word)):
+                yield cue
+            continue
+        left, top, right, bottom = (word[k] for k in ('x0', 'top', 'x1', 'bottom'))
+        height = bottom - top
+        y = (top + bottom) / 2
+        for i, staff in enumerate(staves):
+            rows = staff['rows']
+            gap = (rows[4] - rows[0]) / 4
+            # Each part can have a separate return in parentheses under the empty staff.
+            below = (y - rows[4]) / gap
+            under = (1 < below < 7 if word['text'] == '(Refrain)'
+                     else not staff.get('number', 0) and 3 < below < 7)
+            if under and .8 * gap < height < 2.3 * gap:
+                if cue := _refrain_gap(grey, staves, i, word, gap):
+                    yield cue
+                    break
+            over_repeat = word['text'] == '(Refrain)' and any(
+                kind == 'repeat_forward' and abs(x - left) < gap for x, kind in staff.get('repeat_edges', ()))
+            limit = 2.8 if over_repeat else 2.3
+            if (staff.get('number', 0) or not .8 * gap < height < limit * gap
+                    or not 1.5 * gap < rows[0] - y < 8 * gap or bottom >= rows[0]):
+                continue
+            center = (left + right) / 2
+            inner = any(abs(edge - left) < gap and edge > staff['x0'] + 14 * gap
+                        for edge in staff.get('double_barlines', ()))
+            opening = any(kind == 'repeat_forward' and 0 < left - x < 4 * gap
+                          for x, kind in staff.get('repeat_edges', ()))
+            width = 12 if opening or word['text'] != 'Refrain' else 3.5
+            centered = (word['text'] == 'REFRAIN:' and abs(center - (staff['x0'] + staff['x1']) / 2) < gap
+                        and not any(w is not word and abs((w['top'] + w['bottom']) / 2 - y) < gap for w in words))
+            if not inner and not centered and (rows[0] - y >= 5.5 * gap or not -gap < left - staff['x0'] < width * gap):
+                continue
+            if any(w['text'].isalpha() and len(w['text']) > 1 and 0 <= left - w['x1'] < 1.4 * height
+                   and abs((w['top'] + w['bottom']) / 2 - y) < .5 * height for w in words):
+                break
+            text = word['text']
+            for suffix in sorted(words, key=lambda w: w['x0']):
+                if not (0 <= suffix['x0'] - right < 1.4 * height
+                        and abs((suffix['top'] + suffix['bottom']) / 2 - y) < .5 * height):
+                    continue
+                right = suffix['x1']
+                text += ' ' + suffix['text']
+            if text == 'REFRAIN':
+                # Two detached dots can lie beyond the last capital.
+                edge = round(right + gap)
+                if np.any(grey[round(top):round(bottom), round(right):edge] < 175):
+                    pad = round(.45 * gap)
+                    raw = grey[max(0, round(top) - pad):round(bottom) + pad, max(0, round(left) - pad):edge + pad]
+                    tokens = _caption_words(raw)
+                    if len(tokens) == 1 and tokens[0][0] == 'REFRAIN:' and tokens[0][3] >= 70:
+                        text = 'REFRAIN:'
+                        right = round(left) - pad + tokens[0][2]
+            # The narrow I in a group name can disappear between two small capitals.
+            if '(' in text and normalize(text, direction=True) != 'refrain':
+                pad = round(.5 * gap)
+                crop = grey[max(0, round(top) - pad):round(bottom) + pad,
+                            max(0, round(left) - pad):round(right) + pad]
+                tokens = _caption_words(crop)
+                if len(tokens) != 2 or min(w[3] for w in tokens) < 70 or tokens[0][0] != word['text']:
+                    break
+                text = ' '.join(w[0] for w in tokens)
+            if normalize(text, direction=True) == 'refrain':
+                box = left, top, right, bottom
+                target = center if inner else staff['x0']
+                yield dict(_direction(text, 'refrain', box, i, target), placement='above')
+            break
+
+
 def read(grey, staves, space, words, captions=None):
     """Apply a verse direction at the release and a singer heading at the next attack."""
     from .expression import normalize
 
     yield from endings(grey, staves) if captions is None else captions
     yield from pass_headings(grey, staves, words)
+    yield from refrain_headings(grey, staves, words)
     if opening := _opening_return(grey, staves, words):
         yield opening
     if staves and (prompt := spoken_start(grey, staves, words)):

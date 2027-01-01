@@ -106,6 +106,43 @@ def _repeated_quarters(row: list[dict], space: float, signed: bool = False):
             yield high, low
 
 
+def _closing_third(layers: dict, row: list[dict], bars: list[float], space: float) -> None:
+    """Check for a short upstem where two voices converge on a third."""
+    columns = _columns(row, space)
+    if len(columns) < 2 or any(len(c) != 2 for c in columns[-2:]):
+        return
+    first, second = (sorted(c, key=lambda h: h['cy']) for c in columns[-2:])
+    if any(h['hollow'] or h.get('dot') or any(h['tails'].values()) or len(h['stems']) != 1
+           for h in first + second):
+        return
+    high, low = second
+    stems = [h['stems'][0] for h in first + second]
+    if ([s['direction'] for s in stems] != ['up', 'down', 'down', 'down']
+            or stems[2].get('x') is None or stems[2]['x'] != stems[3].get('x')
+            or round(high['place']) - round(low['place']) != 2
+            or first[1]['cy'] - first[0]['cy'] <= 1.4 * space):
+        return
+    # The lower stroke starts near the lower head. The upper stroke must reach the upper head.
+    x, y = high['cx'], high['cy']
+    if not any(s['slim'] and abs(s['x'] - stems[3]['x']) < .2 * space
+               and abs(s['y0'] - low['cy']) < .45 * space and s['y1'] - low['cy'] > 1.4 * space
+               for s in layers['strokes']):
+        return
+    matches = [s for s in layers['strokes'] if s['slim'] and .2 * space < s['x'] - x < .75 * space
+               and s['x'] - stems[3]['x'] > .3 * space and 1.9 * space < y - s['y0'] < 3.8 * space
+               and y - .5 * space < s['y1'] < low['cy'] + .6 * space
+               and all(abs(s['x'] - edge) > .5 * space for edge in bars)]
+    if len(matches) != 1:
+        return
+    stroke, = matches
+    cx, end, pad = round(stroke['x']), round(stroke['y0']), max(1, round(.15 * space))
+    ink = layers['bare'][end:round(y - .3 * space), max(0, cx - pad):cx + pad + 1]
+    if ink.size and ink.any(axis=1).mean() >= .95:
+        high['stems'] = [dict(direction='up', x=cx, end=end, length=y - end,
+                              slim=stroke['y1'] - end, marks=[], beam_only=False)]
+        high['tails'] = {'up': 0}
+
+
 def _opposed_quarters(layers: dict, row: list[dict], bars: list[float], space: float, *, signed=False) -> None:
     """Check both strokes before assigning a separate stem to the upper quarter note."""
     strokes = layers['strokes']
@@ -675,9 +712,11 @@ def recover(layers: dict, heads: list[dict], bars: dict, rests: list[dict] | Non
         _half_upstems(layers['bare'], heads, staves)
     added = []
     for i, staff in enumerate(staves):
-        if (layers.get('strokes') and layers.get('bare') is not None and staff['space'] >= 8
-                and sum(s['system'] == staff['system'] for s in staves) == 1):
-            _opposed_quarters(layers, [h for h in heads if h['staff'] == i], bars.get(i, []), staff['space'])
+        if layers.get('strokes') and layers.get('bare') is not None and staff['space'] >= 8:
+            row = [h for h in heads if h['staff'] == i]
+            _closing_third(layers, row, bars.get(i, []), staff['space'])
+            if sum(s['system'] == staff['system'] for s in staves) == 1:
+                _opposed_quarters(layers, row, bars.get(i, []), staff['space'])
         if staff['number'] != 0 or i + 1 >= len(staves) or staves[i + 1]['system'] != staff['system']:
             continue
         if i + 2 < len(staves) and staves[i + 2]['system'] == staff['system']:

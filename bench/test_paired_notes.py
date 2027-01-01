@@ -14,6 +14,28 @@ def _head(x, place, stem, hollow=True, staff=0):
 
 
 class PairedNotesTests(unittest.TestCase):
+    def test_two_stems_at_the_end_of_a_phrase(self):
+        notes = [_head(x, p, direction, False) for x, p, direction in
+                 ((85, 1, 'up'), (85, -3, 'down'), (180, 0, 'down'), (181, -2, 'down'))]
+        for h in notes[-2:]:
+            h['stems'][0]['x'] = 174
+        bare = np.zeros((220, 270), np.uint8)
+        strokes = [dict(x=174, y0=115, y1=165, slim=True), dict(x=187, y0=55, y1=125, slim=True)]
+        bare[115:165, 173:176] = 1
+        bare[55:78, 186:189] = 1
+
+        def voice(edges, traces):
+            scan = dict(bare=bare, strokes=traces)
+            paired_notes._closing_third(scan, notes, edges, 20)
+            return notes[2]['stems'][0]['direction']
+
+        self.assertEqual(voice([], strokes), 'down')
+        bare[78:101, 186:189] = 1
+        self.assertEqual(voice([190], strokes), 'down')
+        self.assertEqual(voice([], strokes[1:]), 'down')
+        self.assertEqual(voice([], strokes), 'up')
+        self.assertEqual(notes[3]['stems'][0]['direction'], 'down')
+
     def test_missing_repeated_third_needs_two_flags_and_a_matching_chord(self):
         staff = self.layers['staves'][0]
         upper = [[_head(80, p, side, False) for p, side in ((0, 'up'), (-2, 'down'))]]

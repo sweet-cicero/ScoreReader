@@ -13,6 +13,191 @@ class MarginalNavigationTest(unittest.TestCase):
         self.grey = np.full((470, 940), 255, np.uint8)
         self.staff = dict(rows=[80, 90, 100, 110, 120], x0=20, x1=520, space=10)
 
+    def test_parenthesized_return_under_the_blank_end_of_each_staff(self):
+        word = dict(text='(Refrain)', x0=295, x1=375, top=127, bottom=142)
+        staff = dict(self.staff, number=1)
+        self.grey[80:121, 237:239] = 0
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [staff], [word])), [])
+        self.grey[80:121, 243:245] = 0
+        cue, = scan_navigation.refrain_headings(self.grey, [staff], [word])
+        self.assertEqual((cue['text'], cue['target_x'], cue['placement']), ('(Refrain)', 520, 'below'))
+        self.assertTrue(cue['final_release'])
+        notes = [dict(x=205 + 2 * v, onset=0, length=1, voice=v, step='D', midi=74 - 12 * v,
+                      alter=0, octave=5 - v) for v in (1, 2)]
+        bars = [dict(notes=notes, clef='G', key=0, system=0)]
+        mark, = markings.attach([dict(staff, system=0)], {0: bars}, [cue])
+        self.assertEqual((mark['onset'], mark['voice']), (1, 1))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+        self.grey[80:121, 410:412] = 0
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [staff], [word])), [])
+
+    def test_refrain_after_a_double_bar(self):
+        word = dict(text='Refrain', x0=291, x1=358, top=39, bottom=54)
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], [word])), [])
+        staff = dict(self.staff, double_barlines=[289])
+        cue, = scan_navigation.refrain_headings(self.grey, [staff], [word])
+        self.assertEqual((cue['text'], cue['target_x'], cue['placement']), ('Refrain', 324.5, 'above'))
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [staff],
+                         [dict(word, text='Final', x0=240, x1=286), word])), [])
+        opening = dict(word, text='(Refrain)', x0=103, x1=188)
+        caption, = scan_navigation.refrain_headings(self.grey, [staff], [opening])
+        self.assertEqual((caption['text'], caption['target_x']), ('(Refrain)', 20))
+
+    @patch('scorereader.ocr._line', return_value=[('REFRAIN:', 3, 75, 85)])
+    def test_recover_a_colon_after_the_refrain_heading(self, read):
+        word = dict(text='REFRAIN', x0=94, x1=164, top=44, bottom=57)
+        for y in (48, 54):
+            self.grey[y:y + 2, 168:170] = 0
+        caption, = scan_navigation.refrain_headings(self.grey, [self.staff], [word])
+        self.assertEqual(caption['text'], 'REFRAIN:')
+        read.assert_called_once()
+
+    @patch('scorereader.ocr.available', return_value=True)
+    @patch('scorereader.ocr._line', return_value=[('Refrain:', 3, 90, 91)])
+    def test_confirm_the_full_heading_before_the_margin_cut(self, read, available):
+        staff = dict(space=12, left=172, lines=[[(172, 145)]])
+        for i in range(7):
+            self.grey[100:118, 113 + 15 * i:121 + 15 * i] = 0
+        cue = scan_navigation.margin_refrain(self.grey, staff)
+        self.assertEqual((cue['text'], cue['target_x']), ('Refrain:', 172))
+        read.return_value = [('rain:', 4, 60, 94)]
+        self.assertIsNone(scan_navigation.margin_refrain(self.grey, staff))
+        self.grey[:, :167] = 255
+        self.assertIsNone(scan_navigation.margin_refrain(self.grey, staff))
+        self.assertEqual(read.call_count, 2)
+
+    @patch('scorereader.ocr.available', return_value=True)
+    @patch('scorereader.ocr._line', return_value=[('Refrain', 5, 54, 86)])
+    def test_compact_refrain_with_only_the_initial_in_the_margin(self, read, available):
+        staff = dict(space=12, left=32, lines=[[(32, 134)]])
+        for i in range(7):
+            self.grey[80:93, 18 + 7 * i:22 + 7 * i] = 0
+        self.grey[70:105, 120:140] = 0
+        cue = scan_navigation.margin_refrain(self.grey, staff)
+        self.assertEqual((cue['text'], cue['x'], cue['target_x']), ('Refrain', 41, 32))
+        read.return_value = [('Retrain', 5, 54, 94)]
+        self.assertIsNone(scan_navigation.margin_refrain(self.grey, staff))
+        read.return_value = [('Refrain', 5, 54, 60)]
+        self.assertIsNone(scan_navigation.margin_refrain(self.grey, staff))
+        self.grey[:, :30] = 255
+        self.assertIsNone(scan_navigation.margin_refrain(self.grey, staff))
+        self.assertEqual(read.call_count, 5)
+
+    @patch('scorereader.ocr._line', side_effect=OSError)
+    def test_ignore_an_unconfirmed_suffix_if_ocr_stops(self, read):
+        words = [dict(text='REFRAIN:', x0=24, x1=92, top=34, bottom=49),
+                 dict(text='(CHOR)', x0=99, x1=165, top=34, bottom=49)]
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], words)), [])
+        read.assert_called_once()
+
+    def test_read_a_refrain_heading_at_the_first_beat(self):
+        words = [dict(text='Refrain', x0=24, x1=92, top=34, bottom=49),
+                 dict(text='2:', x0=99, x1=114, top=34, bottom=49)]
+        cue, = scan_navigation.refrain_headings(self.grey, [self.staff], words)
+        self.assertEqual((cue['mark'], cue['text'], cue['target_x']), ('refrain', 'Refrain 2:', 20))
+        self.assertEqual(expression.normalize(cue['text'], direction=True), 'refrain')
+        # The two voices start together. The lower notehead is slightly farther left.
+        notes = [dict(x=x - v, onset=i, length=1, voice=v, step='D', midi=74 - 12 * v, alter=0, octave=5 - v)
+                 for i, x in enumerate((42, 78)) for v in (1, 2)]
+        bars = [dict(notes=notes, clef='G', key=0, system=0)]
+        mark, = markings.attach([dict(self.staff, system=0)], {0: bars}, [cue])
+        self.assertEqual((mark['onset'], mark['voice'], mark['placement']), (0, 1, 'above'))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
+    def test_refrain_in_an_empty_measure(self):
+        staff = dict(self.staff, double_barlines=[204, 346], system=0)
+        word = dict(text='Refrain', x0=226, x1=308, top=158, bottom=176)
+        cue, = scan_navigation.refrain_headings(self.grey, [staff], [word])
+        self.assertEqual((cue['placement'], cue['target_x'], cue['after_note']), ('below', 204, True))
+        bars = [dict(notes=[dict(x=x, onset=0, length=2, voice=1, step='D', midi=62, alter=0, octave=4)],
+                     clef='G', key=0, system=0) for x in (145, 365)]
+        mark, = markings.attach([staff], {0: bars}, [cue])
+        self.assertEqual((mark['bar'], mark['onset'], mark['placement']), (0, 2, 'below'))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+        self.grey[80:120, 262:264] = 0
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [staff], [word])), [])
+
+    def test_refrain_after_the_clef_or_the_last_note(self):
+        word = dict(text='REFRAIN:', x0=102, x1=212, top=158, bottom=176)
+        staff = dict(self.staff, double_barlines=[238])
+        cue, = scan_navigation.refrain_headings(self.grey, [staff], [word])
+        self.assertEqual((cue['target_x'], cue['before_note']), (238, True))
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], [word])), [])
+        last = dict(word, x0=392, x1=502)
+        self.grey[80:120, 370:372] = 0
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], [last])), [])
+        self.grey[80:120, 376:378] = 0
+        cue, = scan_navigation.refrain_headings(self.grey, [self.staff], [last])
+        self.assertTrue(cue['after_note'])
+        self.assertLess(cue['target_x'], last['x0'])
+
+    def test_short_empty_system_with_only_a_refrain(self):
+        prior = dict(self.staff, number=0, system=0)
+        last = dict(self.staff, number=0, system=1, rows=[310, 320, 330, 340, 350], x1=244)
+        word = dict(text='REFRAIN:', x0=108, x1=230, top=390, bottom=409)
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [last], [word])), [])
+        cue, = scan_navigation.refrain_headings(self.grey, [prior, last], [word])
+        self.assertEqual((cue['staff'], cue['target_x'], cue['final_release']), (0, 520, True))
+        self.assertEqual((cue['x'], cue['y']), (169, 399.5))
+
+    def test_centered_refrain_and_heading_over_an_opening_repeat(self):
+        staff = dict(self.staff, rows=[130, 140, 150, 160, 170])
+        word = dict(text='REFRAIN:', x0=211, x1=330, top=46, bottom=66)
+        cue, = scan_navigation.refrain_headings(self.grey, [staff], [word])
+        self.assertEqual((cue['target_x'], cue['text']), (20, 'REFRAIN:'))
+        self.assertEqual(list(scan_navigation.refrain_headings(
+            self.grey, [staff], [dict(word, x0=173, x1=292)])), [])
+        other = dict(word, text='Verse', x0=36, x1=112)
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [staff], [other, word])), [])
+        title = dict(text='(Refrain)', x0=77, x1=173, top=64, bottom=89)
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [staff], [title])), [])
+        repeat = dict(staff, repeat_edges=[(80, 'repeat_forward')])
+        cue, = scan_navigation.refrain_headings(self.grey, [repeat], [title])
+        self.assertEqual(cue['text'], '(Refrain)')
+
+    @patch('scorereader.ocr._line', return_value=[('Refrain', 2, 69, 90), ('2:', 78, 94, 92)])
+    def test_recheck_a_numbered_heading_above_a_stem(self, read):
+        title = dict(text='RefraIn', x0=48, x1=117, top=42, bottom=75)
+        number = dict(title, text='2:', x0=124, x1=142)
+        self.grey[42:58, 48:142:4] = 0
+        self.grey[62:85, 63:65] = 0
+        cue, = scan_navigation.refrain_headings(self.grey, [self.staff], [title, number])
+        self.assertEqual((cue['text'], cue['target_x'], cue['box']), ('Refrain 2:', 20, [48, 42, 142, 58]))
+        read.return_value = [('Verse', 2, 64, 88), ('2:', 72, 94, 92)]
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], [title, number])), [])
+
+    def test_ode_and_refrain_numbers_share_a_heading(self):
+        words = [dict(text=t, x0=l, x1=r, top=30, bottom=45)
+                 for t, l, r in [('Ode', 24, 58), ('6', 63, 71), ('Refrain2-', 84, 162)]]
+        self.grey[37:39, 75:81] = 0
+        cue, = scan_navigation.refrain_headings(self.grey, [self.staff], words)
+        self.assertEqual((cue['text'], cue['target_x']), ('Ode 6 - Refrain 2', 20))
+        self.assertEqual(expression.normalize(cue['text'], direction=True), 'refrain')
+        self.grey[:] = 255
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], words)), [])
+
+    def test_ignore_a_refrain_in_lyrics_and_prose(self):
+        word = dict(text='Refrain', x0=24, x1=92, top=34, bottom=49)
+        for line in ([dict(word, top=136, bottom=151)], [dict(word, x0=105, x1=173)],
+                     [word, dict(word, text='from', x0=99, x1=136)],
+                     [dict(word, text='No', x0=2, x1=19), word]):
+            self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], line)), [])
+        self.assertEqual(expression.vector([word], [self.staff]), [])
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [dict(self.staff, number=1)], [word])), [])
+
+    @patch('scorereader.ocr._line', return_value=[('REFRAIN:', 5, 65, 92), ('(CHOIR)', 78, 139, 86)])
+    def test_confirm_the_singer_name_in_small_capitals(self, read):
+        words = [dict(text='REFRAIN:', x0=24, x1=92, top=34, bottom=49),
+                 dict(text='(CHOR)', x0=99, x1=165, top=34, bottom=49)]
+        cue, = scan_navigation.refrain_headings(self.grey, [self.staff], words)
+        self.assertEqual(cue['text'], 'REFRAIN: (CHOIR)')
+        read.assert_called_once()
+        read.return_value = [('REFRAIN:', 1, 70, 91)]
+        self.assertEqual(list(scan_navigation.refrain_headings(self.grey, [self.staff], words)), [])
+
     def test_read_aloud_before_the_first_measure(self):
         from scorereader.music import direction_text
 

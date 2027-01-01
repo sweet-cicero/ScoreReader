@@ -620,6 +620,8 @@ def clean_page(grey: np.ndarray, staves: list[dict], systems: list[list[int]]) -
             directions.append(cue)
         if len(places) < len(strips) and (arrow := scan_navigation.continue_arrow(grey, staff)):
             directions.append(arrow)
+        if caption := scan_navigation.margin_refrain(grey, staff):
+            directions.append(caption)
         if repeat := scan_navigation.margin_repeat(grey, staff):
             directions.append(repeat)
         for cue in directions:

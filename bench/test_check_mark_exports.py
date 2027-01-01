@@ -235,6 +235,29 @@ class MarkExports(unittest.TestCase):
             for wrong in (dict(label, rest=False), dict(label, onset=0)):
                 self.assertEqual(compare([wrong], page, abc)[1][0]['missing'], ['xml', 'abc'])
 
+    def test_identify_a_silent_scanned_system_from_all_its_rests(self):
+        label = dict(mark='refrain', staff=1, bar=0, onset=0, placement='above', voice=1, text='REFRAIN:')
+
+        def silent(x):
+            return dict(key=0, clef='G', notes=[dict(x=x, onset=0, length=4, voice=1, rest=True)])
+
+        earlier = dict(key=0, clef='G', notes=[_note(0, 4, 1, 'D', 4)])
+        bars = [earlier, silent(81), silent(198), silent(81), silent(219)]
+        bars[1]['markings'] = [label]
+        parts = [bars]
+        staves = [dict(system=i, number=0) for i in range(3)]
+        page = dict(parts=parts, musicxml=musicxml(parts), layers=dict(staves=staves), bars={1: [20, 140, 260]},
+                    rests=[dict(staff=1, x=81), dict(staff=1, x=198)])
+        abc = parse_abc(to_abc(parts), strict_meter=False)
+        del bars[1]['markings']
+        self.assertEqual(compare([label], page, abc)[0]['both'], 1)
+        self.assertEqual(compare([dict(label, bar=1)], page, abc)[1][0]['missing'], ['xml', 'abc'])
+        page['rests'][1]['staff'] = 2
+        self.assertEqual(compare([label], page, abc)[0]['unrouted'], 1)
+        page['rests'][1]['staff'] = 1
+        bars[4] = silent(198)
+        self.assertEqual(compare([label], page, abc)[0]['unrouted'], 1)
+
     def test_silent_staff_and_numbered_pass(self):
         label = dict(_label('repeat', text='4:', pass_number=4), staff=0, placement='above', voice=1)
         bar = dict(key=0, clef='G', notes=[], rests=[dict(onset=0, length=2, voice=1)], markings=[label], system=0)

@@ -23,6 +23,28 @@ from scorereader.dynamics import HAIRPINS
 from scorereader.markings import DIRECTIONS
 
 
+def _silent_scan_offset(page, staff, part):
+    """Locate a silent staff by its printed rests. Require one unique sequence of measures."""
+    bars = page.get('bars')
+    if not isinstance(bars, dict):
+        return None
+    edges = bars.get(staff, ())
+    if len(edges) < 2:
+        return None
+    positions = {r['x'] for r in (page.get('rests') or ()) if r.get('staff') == staff and 'x' in r}
+    expected = [{x for x in positions if left < x < right} for left, right in zip(edges, edges[1:])]
+    if not all(expected):
+        return None
+    actual = []
+    for bar in part:
+        if any(not n.get('rest') for n in bar['notes']):
+            actual.append(set())
+        else:
+            actual.append({r['x'] for r in (*bar['notes'], *bar.get('rests', ())) if 'x' in r})
+    offsets = [j for j in range(len(actual) - len(expected) + 1) if actual[j:j + len(expected)] == expected]
+    return offsets[0] if len(offsets) == 1 else None
+
+
 def _staff_routes(page):
     """Use notes with known staff and bar numbers. Do not infer a route from the mark under test."""
     if page.get('byzantine'):
@@ -49,6 +71,8 @@ def _staff_routes(page):
         first = next((j for j, bar in enumerate(part) if bar.get('system') == system), None)
         if first is None and system == 0 and part and 'system' not in part[0]:
             first = 0
+        if first is None and 'layers' in page and not page.get('vec_staves'):
+            first = _silent_scan_offset(page, k, part)
         if first is not None:
             routes[k].add((i, first))
     return routes

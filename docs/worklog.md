@@ -5,6 +5,22 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Refrain headings in scans
+
+A refrain can appear beside the clef or after the last note.
+The reader checks the complete heading when a margin cuts through a word.
+It keeps the colon when the image confirms it.
+It also checks for a short upward stem when two voices end a phrase together.
+
+A system that contains only rests can still have a printed instruction.
+The export check uses all the rests to identify that system.
+It rejects an uncertain assignment.
+
+Eight digital pages in three files also contain scanned staves.
+The reader and both exports matched all 36 additional directions on these pages.
+This includes the six refrain headings that the first check missed.
+Both voice settings kept the 33 previous markings.
+
 ## December 31, 2026. Singer instructions and opening staves in scans
 
 The reader can assign two verse numbers to the same chord.
