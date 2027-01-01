@@ -1,9 +1,16 @@
 """Verify the event checks for the optional standalone test."""
 from copy import deepcopy
+import io
+import json
+from xml.etree import ElementTree
 
 import pytest
 
-from bench.packaged_markings import check_events
+from bench import packaged_markings
+from bench.engraved_markings import _score
+from bench.packaged_markings import check_events, check_files
+from bench.test_abc_roundtrip import musicxml_to_parts
+from scorereader.abc_export import to_abc
 
 
 def _page():
@@ -40,3 +47,45 @@ def test_do_not_count_a_duplicate_or_misplaced_accidental():
     record['notes'][3]['accidental'] = 'flat'
     with pytest.raises(AssertionError):
         check_events(record, 'accidentals', {1: 'flat'})
+
+
+@pytest.mark.parametrize('file', ['notes', 'page', 'score'])
+def test_reject_a_dynamic_on_a_different_pitch(tmp_path, file):
+    marks = {0: 'p'}
+    score = _score('levels', marks)
+    parts = musicxml_to_parts(io.StringIO(score))[0]
+    abc = to_abc(parts)
+    record = _page()
+    record['dynamics'] = [dict(mark='p', staff=0, bar=0, onset=0, voice=1, placement='below')]
+    for note in record['notes']:
+        note.update(step='C', alter=0, octave=5)
+    data = tmp_path / 'Level-p1.notes.json'
+    data.write_text(json.dumps(record), encoding='utf-8')
+    for stem in ('Level', 'Level-p1'):
+        (tmp_path / f'{stem}.musicxml').write_text(score, encoding='utf-8')
+        (tmp_path / f'{stem}.abc').write_text(abc, encoding='utf-8')
+    assert check_files(tmp_path, 'Level', 'levels', marks, score, 7) == 1
+    if file == 'notes':
+        record['notes'][0]['step'] = 'D'
+        data.write_text(json.dumps(record), encoding='utf-8')
+    else:
+        stem = 'Level-p1' if file == 'page' else 'Level'
+        changed = score.replace('<step>C</step>', '<step>D</step>', 1)
+        (tmp_path / f'{stem}.musicxml').write_text(changed, encoding='utf-8')
+    with pytest.raises(AssertionError):
+        check_files(tmp_path, 'Level', 'levels', marks, score, 7)
+
+
+def test_markings_cover_both_stem_directions_and_all_three_positions():
+    cases = list(packaged_markings.positioned_exercises('Leipzig'))
+    assert len({row[0] for row in cases}) == len(cases) == 63
+    positions = set()
+    for _, _, kind, marks, score, beats in cases:
+        notes = ElementTree.fromstring(score).findall('.//note')
+        assert len(notes) == beats == 7
+        note, = {(n.findtext('pitch/step') + n.findtext('pitch/octave'), n.findtext('stem')) for n in notes}
+        positions.add(note)
+        if kind == 'words' and 'ritardando' in marks.values():
+            assert marks == {3: 'ritardando'}
+    assert positions == {('G4', 'up'), ('B4', 'down'), ('E5', 'down')}
+    assert sum(mark != 'stop' for _, _, _, marks, _, _ in cases for mark in marks.values()) == 108

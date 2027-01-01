@@ -78,7 +78,11 @@ Run the test from the repository root with the normal test environment.
 python -m bench.check_standalone out/standalone/ScoreReader/ScoreReader --markings
 ```
 
-The test generates 145 pages in five music fonts.
-It checks 220 printed markings against the source exercises and reads both export formats from disk.
-It checks both ends of each hairpin. It also checks the score and page files separately.
+The test generates 460 pages in five music fonts.
+It checks 760 printed markings against the source exercises.
+The set includes 315 pages with repeated notes at G4, B4 and E5.
+These pages test marks near both upward and downward stems.
+The test compares the pitch, voice and time of each note with the source.
+It checks both ends of each hairpin.
+It reads the page and combined score files separately in MusicXML and ABC.
 These exercises include rare symbols. Report their results separately from the hymn measurements.

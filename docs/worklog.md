@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Pitch checks for the standalone marking test
+
+The earlier test accepted an incorrect pitch at a piano marking.
+Three tests changed the pitch in the reader data, the page MusicXML file and the combined MusicXML file.
+The new check rejected each change.
+
+The optional standalone test now includes three more staff positions.
+It checks each note against the source exercise in the reader data and both export formats.
+The Linux package matched all 760 markings on 460 generated pages in five fonts.
+These results cover the generated exercises only.
+
 ## December 31, 2026. Ornaments above a high note
 
 A symbol above the staff can resemble another note or an upward stem.
