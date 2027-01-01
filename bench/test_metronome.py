@@ -385,6 +385,31 @@ class MetronomeTest(unittest.TestCase):
             mark, = metronome.scan(dict(ink=ink, space=19.8), [staff])
             self.assertEqual(mark['text'], '𝅗𝅥 = 104-112')
 
+    def test_square_equals_sign_between_a_beat_and_a_speed(self):
+        import numpy as np
+
+        ink = np.zeros((220, 410), np.uint8)
+        ink[21:72, 99:105] = 1
+        ink[59:73, 80:105] = 1
+        ink[46:62, 115:131] = 1
+        ink[42:67, 139:145] = 1
+        ink[42:67, 150:188] = 1
+        staff = dict(x0=18, x1=390, rows=[105, 125, 145, 165, 185])
+
+        def scan():
+            with patch('scorereader.ocr._line', return_value=[('108', 2, 49, 95)]):
+                return metronome.scan(dict(ink=ink, space=20), [staff])
+
+        ink[53:56, 115:120] = 0
+        ink[53:56, 126:131] = 0
+        self.assertFalse(scan())
+        ink[28:78, 63:70] = 1
+        ink[27:77, 194:201] = 1
+        mark, = scan()
+        self.assertEqual(mark['text'], '♩ = 108')
+        ink[46:62, 115:131] = 1
+        self.assertFalse(scan())
+
     def test_detached_stem_and_joined_equals_sign(self):
         import numpy as np
 

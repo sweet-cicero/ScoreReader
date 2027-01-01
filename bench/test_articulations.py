@@ -648,6 +648,32 @@ class ArticulationTest(unittest.TestCase):
                 cv2.line(self.bare, (x + 10, 94), (x + 34, 54), 1, 2)
                 self.assertEqual(self.read(), [(580, 'caesura')])
 
+    def test_caesura_after_the_clef_belongs_to_the_preceding_system(self):
+        from bench.audit_markings import check_exports, check_split
+        from scorereader import markings
+
+        opening = dict(self.staff, number=0, system=0)
+        continuation = dict(self.staff, rows=[320, 340, 360, 380, 400], number=0, system=1)
+        bare = np.zeros((500, 860), np.uint8)
+        second = dict(cx=220, cy=350, staff=1, stems=[])
+        heads = [self.heads[-1], second]
+
+        def pauses(staff):
+            found = detect(dict(bare=bare), [opening, staff], heads)
+            return [m for m in found if m['mark'] == 'caesura']
+
+        cv2.line(bare, (134, 315), (158, 275), 1, 2)
+        self.assertEqual(pauses(continuation), [])
+        cv2.line(bare, (144, 315), (168, 275), 1, 2)
+        self.assertEqual(pauses(dict(continuation, number=1, system=0)), [])
+        cue, = pauses(continuation)
+        bars = [dict(notes=[dict(x=x, onset=0, length=2, voice=1, step='D', midi=62, alter=0, octave=4)],
+                     clef='G', key=0, system=i) for i, x in enumerate((700, 220))]
+        mark, = markings.attach([opening, continuation], {0: bars[:1], 1: bars[1:]}, [cue])
+        self.assertEqual((mark['staff'], mark['bar'], mark['onset'], mark['placement']), (0, 0, 0, 'above'))
+        self.assertEqual(check_exports([bars], {}), {})
+        self.assertEqual(check_split([bars], {}), {})
+
     def test_caesura_angles(self):
         for x in (375, 384):
             cv2.line(self.bare, (x, 117), (x + 10, 79), 1, 2)

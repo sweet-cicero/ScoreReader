@@ -1421,6 +1421,13 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
             target = _near_head(own, cx, cy, sp, mark)
             if target is None:
                 target = _spaced_pause(own, staff, cx, cy)
+            if (target is None and mark == 'caesura' and cy < top and 'number' in staff
+                    and any(s.get('number') == staff['number'] and s.get('system') != staff.get('system')
+                            and by_staff[j] for j, s in enumerate(staves[:i]))):
+                # The first note locates the system break. The pause follows the preceding system.
+                first = min(own, key=lambda h: h['cx'])
+                if sp < first['cx'] - cx < 6 * sp:
+                    target = first
             if mark == 'breath-mark' and not _isolated_comma(bare, cx, cy, sp, top):
                 continue
             if target is not None and not in_words(cx, cy, mark):

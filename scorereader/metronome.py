@@ -471,12 +471,23 @@ def _joined_equals(ink, space, rects):
     """Detect two thick bars that touch at a few pixels."""
     _, _, ws, hs, areas = rects.T
     joined = rects[(ws > 0.65 * space) & (ws < 1.6 * space) & (hs > 0.36 * space) & (hs >= 3)
-                   & (hs < 0.95 * ws) & (areas > 0.55 * ws * hs)]
+                   & (hs < 1.1 * ws) & (areas > 0.55 * ws * hs)]
     for x, top, w, h, _ in joined:
         rows = ink[top:top + h, x:x + w].mean(axis=1)
-        if (rows[h // 3:2 * h // 3].min() < 0.25
-                and rows[:h // 3].max() > 0.8 and rows[2 * h // 3:].max() > 0.8):
-            yield x, top + h / 2, w
+        if rows[:h // 3].max() <= 0.8 or rows[2 * h // 3:].max() <= 0.8:
+            continue
+        middle = rows[h // 3:2 * h // 3].min()
+        y = top + h / 2
+        if h < 0.95 * w:
+            if middle < 0.25:
+                yield x, y, w
+        elif middle < 0.5 and w < space:
+            # A thick pen can make the two bars nearly square. Require parentheses around the equation.
+            sides = rects[(ws < 1.2 * space) & (hs > 1.8 * space) & (hs < 3.4 * space)
+                          & (abs(rects[:, 1] + hs / 2 - y) < 0.5 * space)]
+            if (any(1.5 * space < x - a < 4 * space for a in sides[:, 0])
+                    and any(2.4 * space < a - x < 6 * space for a in sides[:, 0])):
+                yield x, y, w
 
 
 def _bracketed_beats(ink, space, rects):

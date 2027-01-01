@@ -5,6 +5,18 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Pauses at a system break and metronome marks
+
+A caesura beside a clef can end the preceding phrase.
+The reader checks the last system for a release before the new entry.
+It can also read a short equals sign between the beat symbol and the speed.
+
+A focused comparison covered 33 scanned pages.
+The reader and both exports matched all 49 additional markings.
+The set includes two caesuras and one metronome mark.
+The check also verified 67 accidentals with the revised staff assignment.
+The original reference matched 66 of the 67 accidentals.
+
 ## December 31, 2026. Refrain headings in scans
 
 A refrain can appear beside the clef or after the last note.
