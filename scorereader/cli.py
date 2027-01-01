@@ -1575,12 +1575,13 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
     # Pre-classify vector Byzantine / digital prose pages sequentially (preserving `byz_state`),
     # then run independent scanned-page `prepare()` + `read_layers()` + `word_bands()` + `page_starts()`
     # in parallel across multi-page hymns when SCOREREADER_THREADS != 1.
-    stage_meta: list[tuple[dict | None, bool, bool]] = []
+    stage_meta: list[tuple[dict | None, bool, bool, dict | None]] = []
     byz_state_vec = None
     has_byzantine = False
     prep_tasks: list[tuple[int, Path, int]] = []
     for idx_v, (source, page, stem, result, meta) in enumerate(vec_west):
         byz_res = None
+        initial_state = byz_state_vec
         pure_bz_cand = False
         if result is None and drawing == 'auto':
             if meta is None or meta['byz_family'] is not None:
@@ -1594,7 +1595,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
             result is None and byz_res is None and not pure_bz_cand and drawing == 'auto'
             and (meta['digital_prose'] if meta is not None else _is_digital_prose_page(source, page))
         )
-        stage_meta.append((byz_res, pure_bz_cand, is_prose))
+        stage_meta.append((byz_res, pure_bz_cand, is_prose, initial_state))
         if result is None and byz_res is None and not pure_bz_cand and not is_prose:
             prep_tasks.append((idx_v, source, page))
 
@@ -1611,13 +1612,18 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
 
     previews = _scan_previews(prep_tasks, _prepare_scanned_page)
     # Short hymns can reuse both previews. For longer hymns, retain only the key votes.
-    stream = len(prep_tasks) + sum(pure for _, pure, prose in stage_meta if not prose) > 2
+    stream = len(prep_tasks) + sum(pure for _, pure, prose, _ in stage_meta if not prose) > 2
 
     looked, shown = [], []
     dividers = set()
     byz_state = None
     for idx_v, (source, page, stem, result, meta) in enumerate(vec_west):
-        byz_res, pure_bz_cand, is_prose = stage_meta[idx_v]
+        byz_res, pure_bz_cand, is_prose, initial_state = stage_meta[idx_v]
+        # A scan can change the mode, pitch, or ison before a digital page.
+        # Reuse the first reading once the two page states agree again.
+        reread = byz_res is not None and byz_state != initial_state and notation == 'auto' and not has_western
+        if reread:
+            byz_res = drawn_byzantine(source, page, stem, state_before=byz_state)
         if byz_res is not None:
             byz_state = byz_res.get('byzantine_state') or byz_state
         ready = None
@@ -1630,7 +1636,7 @@ def read_hymn(sources: list[Path], out: Path, name: str | None = None, pages: st
         if is_prose:
             ready = {'grey': None, 'stem': stem, 'staves': [], 'digital_prose': True}
         elif result is None and byz_res is None:
-            if pure_bz_cand:
+            if pure_bz_cand or reread:
                 _, ready, st_shown = _prepare_scanned_page((idx_v, source, page))
             else:
                 index, ready, st_shown = next(previews)

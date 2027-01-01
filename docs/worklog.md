@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## December 31, 2026. Byzantine mode across a scan and a digital page
+
+The automatic book reader can prepare a digital page before it reads the preceding scan.
+If the scan changes the mode, the reader now checks the digital page again.
+
+A 29-page book had four missing flats at the start of its second page.
+Automatic and explicit Byzantine reading now give identical MusicXML and ABC files.
+The comparison included the page files and the complete score.
+It passed with lyric recognition on and off.
+Each reading had 4,689 notes and matched all 19 labeled directions.
+
 ## December 31, 2026. Pauses at a system break and metronome marks
 
 A caesura beside a clef can end the preceding phrase.
