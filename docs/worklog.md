@@ -5,6 +5,18 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Upward stems above ledger notes
+
+A short upward stem can put a dot or stroke less than three staff spaces from its notehead.
+The reader now checks for the end of the stem at a shorter distance.
+It still requires a separate mark beyond that end.
+
+The first test used 52 exercises with both stem directions in two music fonts.
+The reader and both exports passed 48 pages, up from 43.
+They kept all 26 pages with the usual stem direction.
+Four pages with a downward stem still had differences.
+These counts measure the exercises only.
+
 ## January 1, 2027. Articulation placement inside the staff
 
 A dot above a low note can be below the middle staff line.

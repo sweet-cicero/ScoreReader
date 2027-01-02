@@ -1178,7 +1178,8 @@ def _separate_upstem(bare: np.ndarray, heads: list[dict], x: int, y: int, w: int
     """Check the gap and the vertical stroke below a dot or tenuto."""
     cx, cy = x + w / 2, y + h / 2
     for head in heads:
-        if not (abs(head['cx'] - cx) < sp and 3 * sp < head['cy'] - cy < 5 * sp):
+        # A ledger note can have an upward stem of only two and a half spaces.
+        if not (abs(head['cx'] - cx) < sp and 2.75 * sp < head['cy'] - cy < 5 * sp):
             continue
         stems = head.get('stems', ())
         if len(stems) != 1 or head.get('hollow') or head.get('dot') or any(head.get('tails', {}).values()):

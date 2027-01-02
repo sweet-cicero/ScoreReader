@@ -837,6 +837,23 @@ class ArticulationTest(unittest.TestCase):
                 ink[y - 22:y - 7, 216:225] = 1
                 self.assertEqual(detect(dict(bare=ink), [self.staff], [head]), [])
 
+    def test_articulations_above_a_short_ledger_stem(self):
+        for name in ('staccato', 'tenuto'):
+            with self.subTest(mark=name):
+                head = dict(staff=0, cx=220, cy=80, stems=[dict(direction='up', x=231, end=30)])
+                ink = np.zeros_like(self.bare)
+                if name == 'staccato':
+                    cv2.circle(ink, (231, 23), 4, 1, -1)
+                else:
+                    ink[22:24, 206:234] = 1
+                self.assertEqual(detect(dict(bare=ink), [self.staff], [head]), [])
+                ink[30:80, 230:233] = 1
+                mark, = detect(dict(bare=ink), [self.staff], [head])
+                self.assertEqual((mark['mark'], mark['target_x']), (name, 220))
+                # A short broken stroke can leave an ink spot near the tip.
+                ink[41:48, 230:233] = 0
+                self.assertEqual(detect(dict(bare=ink), [self.staff], [head]), [])
+
     def test_single_dot_over_an_upstem(self):
         # The stem search can include a separate dot in the length of the stem.
         for tip in (72, 85):
