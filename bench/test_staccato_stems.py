@@ -59,6 +59,29 @@ class StaccatoStemTest(unittest.TestCase):
         marks = detect(dict(bare=ink), [dict(self.staff, x0=5, x1=370)], notes)
         self.assertEqual([(m['mark'], m['target_x']) for m in marks], [('staccato', 140)])
 
+    def test_short_downstem_needs_a_separate_round_dot(self):
+        ink = np.zeros((240, 380), np.uint8)
+        for note in self.row:
+            cv2.ellipse(ink, (note['cx'], 140), (13, 10), -20, 0, 360, 1, -1)
+        cv2.ellipse(ink, (140, 120), (4, 5), 0, 0, 360, 1, -1)
+        self.row[-1]['stems'].pop()
+        self.row[-1]['tails'].pop('up')
+        down, up = self.row[1]['stems']
+        up.update(end=115, length=25)
+        down.update(length=50, end=190, slim=38)
+
+        def count(bare):
+            row = without_dot_stems(copy.deepcopy(self.row), [self.staff], 1, bare)
+            return len(row[1]['stems'])
+
+        self.assertEqual(count(ink), 1)
+        self.assertEqual(count(np.zeros_like(ink)), 2)
+        down.update(length=42, end=182)
+        self.assertEqual(count(ink), 2)
+        down.update(length=50, end=190)
+        ink[120:140, 140] = 1
+        self.assertEqual(count(ink), 2)
+
     def test_keep_one_voice(self):
         fragment = dict(staff=0, cx=49, cy=172, from_handdet=True, local_ink_w=0.25, tails={'down': 0},
                         stems=[dict(direction='down', x=48, end=204, handdet_stem=True)])

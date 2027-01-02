@@ -5,6 +5,18 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Staccato dots above short downward stems
+
+A staccato dot above a D4 note caused the reader to add an upward stem and an extra note.
+The reader now checks for a clear gap above the notehead.
+It also checks the lengths and directions of the other stems.
+
+The test used 130 exercises with 390 articulations in five music fonts.
+The new reader found all seven pitches on the affected page and placed the dot above the first note.
+That page still lacked a tenuto.
+The number of pages with differences stayed at nine.
+The comparison of 2,315 scanned pages found no change to the stem assignments.
+
 ## January 1, 2027. Upward stems above ledger notes
 
 A short upward stem can put a dot or stroke less than three staff spaces from its notehead.

@@ -1113,7 +1113,9 @@ def _center_stem(head: dict, space: float) -> bool:
         return False
     down, up = sorted(stems, key=lambda s: s['direction'])
     return (down['direction'] == 'down' and up['direction'] == 'up'
-            and down.get('slim', 0) >= 2 * space and down['x'] < head['cx'] - 0.4 * space
+            and (down.get('slim', 0) >= 2 * space
+                 or (down.get('length', 0) >= 2.4 * space and down.get('slim', 0) >= 1.8 * space))
+            and down['x'] < head['cx'] - 0.4 * space
             and abs(up['x'] - head['cx']) < 0.24 * space and not up.get('marks')
             and 0 < up.get('length', 0) <= 2 * space and 0 < up.get('inked', 0) <= 1.4 * space)
 
@@ -1240,7 +1242,10 @@ def without_dot_stems(heads: list[dict], staves: list[dict], width: int, bare: n
         if not dots or len(dots) != sum(len(h['stems']) == 2 for h in row):
             continue
         # A single dot needs a visible gap above the head and a consistent row of downward stems.
-        if width < 4 or len(row) == 3 or len(dots) == 1:
+        # The rounded head can hide part of a short downward stem.
+        short = any(s['direction'] == 'down' and s.get('slim', 0) < 2 * space
+                    for h in dots for s in h['stems'])
+        if width < 4 or len(row) == 3 or len(dots) == 1 or short:
             if (bare is None or any(not any(s['direction'] == 'down' for s in h['stems']) for h in row)
                     or not all(_detached_dot(bare, h, space) for h in dots)):
                 continue
