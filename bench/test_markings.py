@@ -100,6 +100,27 @@ class MarkingsTest(unittest.TestCase):
                     record, = attach(staves, {0: [dict(notes=notes)]}, [pause])
                     self.assertEqual(record['voice'], voice if staves is self.staves else 2)
 
+    def test_scanned_articulation_between_the_note_and_middle_line(self):
+        for mark in ('staccato', 'tenuto', 'accent'):
+            for place, y, side in ((-4, 125, 'above'), (4, 115, 'below')):
+                with self.subTest(mark=mark, place=place):
+                    note = dict(x=91, onset=0, length=1, voice=1, place=place)
+                    symbol = dict(mark=mark, x=91, y=y, staff=0, target_x=91)
+                    record, = attach(self.staves, {0: [dict(notes=[note])]}, [symbol])
+                    self.assertEqual(record['placement'], side)
+                    self.assertEqual(note['mark_placement'], {mark: side})
+
+    def test_articulation_with_a_chord_or_explicit_placement(self):
+        low = dict(x=91, onset=0, length=1, voice=1, place=-4)
+        high = dict(low, voice=2, place=4)
+        symbol = dict(mark='tenuto', x=91, y=125, staff=0, target_x=91)
+        for staves, notes, mark in (
+                (self.staves, [low, high], symbol),
+                (self.staves, [low], dict(symbol, placement='below')),
+                ([dict(lines=self.staves[0]['rows'], x0=10, x1=300)], [low], symbol)):
+            record, = attach(staves, {0: [dict(notes=[dict(n) for n in notes])]}, [mark])
+            self.assertEqual(record['placement'], 'below')
+
     def test_accent_over_a_slur(self):
         # The lower voice holds the chord while the upper voice sings two notes.
         notes = [dict(x=55, onset=0, length=1, voice=1), dict(x=56, onset=0, length=2, voice=2),

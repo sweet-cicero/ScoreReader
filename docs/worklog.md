@@ -5,6 +5,21 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Articulation placement inside the staff
+
+A dot above a low note can be below the middle staff line.
+The reader now compares each scanned staccato, accent or tenuto with its notehead.
+It keeps the previous placement for a chord or an explicit instruction.
+
+A test used 52 printed exercises with 156 markings in two fonts.
+The earlier reader passed 37 pages. The new reader passed 43.
+The test also checked MusicXML and ABC against the source exercises.
+All 26 pages with the usual stem directions passed.
+Nine pages with reversed stems still had missing dots or strokes.
+
+The placement check covered 481 articulations on 2,315 eligible scanned pages.
+All 481 previous placements agreed with the position of the marked notehead.
+
 ## January 1, 2027. Larger standalone test for score markings
 
 The optional marking test now covers every staff position from C4 through A5.

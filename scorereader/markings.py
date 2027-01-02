@@ -822,6 +822,13 @@ def attach(staves: list[dict], staff_bars: dict[int, list[dict]], symbols: list[
                 continue
             bi, event = match
             onset, voice = event['onset'], int(event.get('voice', 1))
+            # Inside a staff, a dot or stroke above a low note can lie below the middle line.
+            if (mark in ('staccato', 'tenuto', 'accent') and 'rows' in staves[i]
+                    and 'target_x' in symbol and 'placement' not in symbol and event.get('place') is not None
+                    and not any(n is not event and not n.get('rest') and n['onset'] == onset for n in bars[bi]['notes'])):
+                head_y = staves[i]['rows'][2] - event['place'] * space / 2
+                if abs(symbol['y'] - head_y) >= 0.5 * space:
+                    side = 'above' if symbol['y'] < head_y else 'below'
             # An opening tempo above the clef also sets the duration of a silent upper voice.
             if (voice > 1 and not bi and not onset and not i and side == 'above' and 'rows' in staves[i]
                     and (mark == 'metronome' or mark in _ITALIAN_TEMPOS)
