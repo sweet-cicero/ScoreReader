@@ -1726,7 +1726,7 @@ def _one_above_four(upper: np.ndarray, lower: np.ndarray) -> bool:
                 and not left[round(0.55 * height):round(0.8 * height)].any())
 
 
-def _seven(crop: np.ndarray) -> bool:
+def _seven(crop: np.ndarray, *, touches_line: bool = False) -> bool:
     """Check the wide top and the narrow diagonal that ends near the center of a seven."""
     h, w = crop.shape
     if h < 10 or w < 7 or not 0.5 < w / h < 1.1:
@@ -1738,8 +1738,10 @@ def _seven(crop: np.ndarray) -> bool:
         return False
     # A two has a wide base. A nine returns to the left edge.
     xs = np.nonzero(foot)[1]
-    return (len(xs) > 0 and xs.min() > 0.1 * w and xs.max() < 0.83 * w
-            and np.ptp(xs) < 0.55 * w and crop.any(axis=1).mean() > 0.9
+    # The last row can include ink from the middle staff line. Keep both outside limits on the full foot.
+    span = np.nonzero(foot[:-1])[1] if touches_line else xs
+    return (len(span) > 0 and xs.min() > 0.1 * w and xs.max() < 0.83 * w
+            and np.ptp(span) < 0.55 * w and crop.any(axis=1).mean() > 0.9
             and np.nonzero(middle)[1].mean() - xs.mean() > 0.075 * w)
 
 
@@ -1772,7 +1774,7 @@ def _digit_scores(mask: np.ndarray, allowed: tuple[str, ...]) -> dict[str, float
     scores: dict[str, float] = {}
     for digit in allowed:
         if digit == '7':
-            if _seven(crop_bin):
+            if _seven(crop_bin, touches_line=bool(mask[-1].any())):
                 scores[digit] = 0.95
             continue
         if digit == '12' and aspect < 0.95:

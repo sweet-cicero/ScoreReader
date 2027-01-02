@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Time signatures that touch the middle staff line
+
+The lowest row of a seven can touch the middle staff line.
+One row of extra ink made the foot look as wide as the base of a two.
+The reader now measures the width above that row when the digit reaches the cut.
+It still checks both outer edges of the full foot.
+
+Twelve generated pages in one music font had 2/4 instead of 7/4.
+The new reader and both exports passed all 12 checks.
+The tests also cover a wider base and a digit with white space below it.
+
 ## January 1, 2027. Loops in printed dynamic letters
 
 The upper loop of an italic f can resemble a small note or a grace note.

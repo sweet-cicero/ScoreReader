@@ -65,6 +65,22 @@ def test_one_quarter_time():
     assert read(ink) != (1, 4, None)
 
 
+def test_seven_touches_the_middle_staff_line():
+    # A single row of ink from the staff line extends the foot of the seven.
+    ink = np.zeros((40, 30), np.uint8)
+    ink[:7, :] = 1
+    cv2.line(ink, (27, 5), (10, 33), 1, 6)
+    ink[30:, 7:16] = 1
+    ink[-1, 7:25] = 1
+    allowed = ('2', '7')
+    assert '7' in meter._digit_scores(ink, allowed)
+    # With white space under the digit, the extra ink belongs to the digit.
+    separated = np.pad(ink, ((0, 2), (0, 0)))
+    assert '7' not in meter._digit_scores(separated, allowed)
+    ink[-2, 7:25] = 1
+    assert '7' not in meter._digit_scores(ink, allowed)
+
+
 def test_seven_quarter_and_eighth_signatures():
     staff = dict(space=20, rows=[10, 30, 50, 70, 90], thick=1)
     sign = dict(x0=10, x1=55)
