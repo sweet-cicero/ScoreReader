@@ -2338,6 +2338,17 @@ class ScanTest(unittest.TestCase):
         self.assertEqual([(m['mark'], m['y']) for m in marks], [('staccato', 71), ('ritardando', 57)])
         self.assertEqual(marks[-1]['voice'], 1)
 
+    def test_tempo_letters_above_a_note_on_the_top_line(self):
+        ink = np.zeros((210, 300), np.uint8)
+        staves = [dict(x0=20, x1=270, rows=[100, 120, 140, 160, 180])]
+        for x in (60, 78, 96, 114, 132, 150):
+            ink[48:72, x:x + 7] = 1
+        ink[72:83, 132:139] = 1
+        ink[87:125, 124:143] = 1
+        self.assertIn((60, 48, 97, 35), expression._crops(ink, 20, staves))
+        ink[83:87, 132:139] = 1
+        self.assertNotIn((60, 48, 97, 35), expression._crops(ink, 20, staves))
+
     def test_rit_and_a_stem_in_one_crop(self):
         ink = np.zeros((180, 220), np.uint8)
         staves = [dict(x0=20, x1=200, rows=[80, 100, 120, 140, 160])]

@@ -76,6 +76,20 @@ class TempoTest(unittest.TestCase):
             restore_words(printed, [word])
             self.assertEqual(word['text'], text + '.')
 
+    def test_final_period_after_a_clipped_navigation_letter(self):
+        ink = np.zeros((80, 140), np.uint8)
+        cv2.ellipse(ink, (82, 36), (16, 17), 0, 35, 325, 1, 4)
+        word = dict(text='D.C', top=16, bottom=56, x0=10, x1=81)
+        restore_words(ink, [word])
+        self.assertEqual(word['text'], 'D.C')
+        cv2.circle(ink, (106, 51), 3, 1, -1)
+        restore_words(ink, [word])
+        self.assertEqual(word['text'], 'D.C.')
+        ink[:, 60:100] = 0
+        partial = dict(word, text='D.C')
+        restore_words(ink, [partial])
+        self.assertEqual(partial['text'], 'D.C')
+
     def test_period_at_the_baseline(self):
         ink = np.zeros((60, 110), np.uint8)
         cv2.line(ink, (60, 10), (60, 43), 1, 5)

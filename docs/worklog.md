@@ -5,6 +5,18 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Tempo and navigation text near high notes
+
+A note on the top line can join the letters above it in one text box.
+The reader now checks for a gap between the letters and the note.
+It checks for a final period beyond a clipped D.C. or D.S.
+It also checks for a tenuto above a ledger note that looks like a repeat count.
+
+The previous reader failed five of the 50 generated pages under review.
+The text changes restored two periods after D.C. and one a tempo instruction.
+They also removed a false repeat count.
+The reader and both exports passed 49 pages. One fermata was still missing.
+
 ## January 1, 2027. Time signatures that touch the middle staff line
 
 The lowest row of a seven can touch the middle staff line.

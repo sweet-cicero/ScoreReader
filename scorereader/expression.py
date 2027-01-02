@@ -3006,6 +3006,27 @@ def _stacked_boxes(crop, space: float, x: int, y: int):
             yield x + a, y + b, w, h
 
 
+def _above_notes(crop, space: float, line: int):
+    """Separate a row of letters from noteheads that touch the top staff line."""
+    import cv2
+    import numpy as np
+
+    # A descender can come close enough to a note to join both in the same text box.
+    gap = np.flatnonzero(~crop[:line].any(axis=1))
+    gap = gap[(line - 1.25 * space < gap) & (gap < line - 0.4 * space)]
+    if len(gap) < 0.1 * space:
+        return None
+    x, y, w, h = cv2.boundingRect(crop[:gap[-1]])
+    if gap[-1] + 1 - y - h < 0.1 * space:
+        return None
+    if not (0.7 * space <= h <= 2.5 * space and w >= 3 * space):
+        return None
+    letters = cv2.connectedComponentsWithStats(crop[y:y + h, x:x + w])[2][1:]
+    if sum(height >= 0.6 * h for _, _, _, height, _ in letters) < 4:
+        return None
+    return x, y, w, h
+
+
 def _crops(ink, space: float, staves: list[dict], stacked: list | None = None):
     import cv2
     import numpy as np
@@ -3043,6 +3064,15 @@ def _crops(ink, space: float, staves: list[dict], stacked: list | None = None):
                     if d >= 3 * space or any(s['x0'] <= x <= s['x1'] and part[1] + part[3] < s['rows'][0]
                                             and y + h >= s['rows'][0] for s in staves):
                         stacked.append(part)
+        if 3.5 * space < h <= 5 * space and 3 * space <= w <= 18 * space:
+            for staff in staves:
+                line = round(staff['rows'][0]) - y
+                if 1.5 * space < line < h and staff['x0'] <= x <= staff['x1']:
+                    upper = _above_notes(ink[y:y + h, x:x + w], space, line)
+                    if upper:
+                        dx, dy, w, h = upper
+                        x, y = x + dx, y + dy
+                        break
         # The digits and a complete tempo phrase can form one wide text row.
         if not (0.48 * space <= h <= 3.5 * space and 1.2 * space <= w <= 36 * space and 0.95 <= w / h <= 18):
             continue

@@ -110,6 +110,19 @@ class FalseCountTest(unittest.TestCase):
         cv2.putText(grey, '7X', (30, 70), cv2.FONT_HERSHEY_SIMPLEX, 1, 0, 2)
         self.assertFalse(scan_counts.clipped_copy(part, count, grey, 20))
 
+    def test_tenuto_and_ledger_note_in_the_same_repeat_box(self):
+        staff = dict(rows=[100, 120, 140, 160, 180])
+        mark = dict(mark='repeat', staff=0, text='X 2', box=[30, 61, 70, 92], y=76)
+        ink = np.zeros((200, 120), np.uint8)
+        ink[61:64, 36:64] = 1
+        cv2.ellipse(ink, (50, 80), (13, 10), -20, 0, 360, 1, -1)
+        self.assertFalse(scan_counts.ledger_note(mark, [staff], ink))
+        ink[79:82, 30:70] = 1
+        self.assertTrue(scan_counts.ledger_note(mark, [staff], ink))
+        ink[61:64] = 0
+        ink[61:67, 40:46] = 1
+        self.assertFalse(scan_counts.ledger_note(mark, [staff], ink))
+
     def test_hollow_and_solid_notes_above_the_staff(self):
         staff = dict(rows=[100, 120, 140, 160, 180])
         for text, width in [('X 1', -1), ('x 3', -1), ('77X', 3)]:

@@ -30,14 +30,16 @@ def _final_period(ink, word: dict) -> bool:
     """Check the baseline of the last letter. A lyric comma extends below this line."""
     left, top, right, bottom = (round(word[k]) for k in ('x0', 'top', 'x1', 'bottom'))
     h = bottom - top
-    crop = ink[top:bottom, max(left, right - h):right + round(0.5 * h)]
+    # A crop through the middle of the last capital can leave the period outside the normal search area.
+    reach = 0.8 if word['text'].lower() in ('d.c', 'd.s') else 0.5
+    crop = ink[top:bottom, max(left, right - h):right + round(reach * h)]
     if not crop.size:
         return False
     parts = cv2.connectedComponentsWithStats(crop)[2][1:].tolist()
     edge = min(h, right - left)
     return any(0.12 * h < w < 0.33 * h and 0.7 * k <= w <= 1.4 * k and area > 0.5 * w * k
                and y > 0.45 * h and x + w >= edge - 0.1 * h
-               and any(0 <= x - a - width < 0.42 * h and height > 0.55 * h
+               and any(a <= edge and 0 <= x - a - width < 0.42 * h and height > 0.55 * h
                        and abs(y + k - b - height) < 0.1 * h for a, b, width, height, _ in parts)
                for x, y, w, k, area in parts)
 

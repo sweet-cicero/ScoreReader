@@ -32,8 +32,18 @@ def ledger_note(mark: dict, staves: list[dict], ink) -> bool:
     if not np.any((abs(lines) >= 0.75) & (abs(lines - np.rint(lines)) < 0.25)):
         return False
     parts = cv2.connectedComponentsWithStats(crop)[2][1:]
-    return any(w >= 0.8 * width and h >= 0.8 * height and area >= 0.25 * crop.size
-               for _, _, w, h, area in parts)
+    if any(w >= 0.8 * width and h >= 0.8 * height and area >= 0.25 * crop.size
+           for _, _, w, h, area in parts):
+        return True
+    # A separate tenuto above a ledger note can increase the height of the OCR box.
+    if len(parts) != 2:
+        return False
+    stroke, head = sorted(parts.tolist(), key=lambda part: part[1])
+    a, b, w, h, area = stroke
+    _, top_y, head_width, head_height, head_area = head
+    return (w >= 0.6 * width and h <= 0.25 * space and w >= 4 * h and area >= 0.75 * w * h
+            and abs(a + w / 2 - width / 2) <= 0.2 * space and b + h < top_y
+            and head_width >= 0.8 * width and head_height >= 0.6 * height and head_area >= 0.25 * crop.size)
 
 
 def restore_cue_comma(ink, words: list[dict], staff: dict) -> None:
