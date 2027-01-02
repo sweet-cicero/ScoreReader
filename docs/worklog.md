@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Text recognition on a busy computer
+
+The offline reader missed two printed group names on one page of a 97-page book.
+A separate reading with the same program recovered both names.
+The reader and both exports then matched the earlier version on all 94 music pages.
+The cause of the first failure remains uncertain.
+
+A test simulated a delay of 18 seconds on the affected page.
+The earlier 12-second limit excluded both words on the first attempt and the retry.
+The reader now keeps the first limit at 12 seconds and allows 24 seconds for each batch on the retry.
+That test recovered both words. If the text program never replies, the reader still omits them.
+Keep the first result in the library measurements.
+
 ## January 1, 2027. Caesuras above ledger notes
 
 An upward stem can put the two slashes of a caesura above the usual search area.

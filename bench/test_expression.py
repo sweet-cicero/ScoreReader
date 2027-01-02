@@ -2301,6 +2301,22 @@ class ScanTest(unittest.TestCase):
         self.assertEqual((mark['x'], mark['y'], mark['target_x']), (406, 58, 440))
         self.assertEqual(mark['box'][3], 88)
 
+    def test_slow_text_recognition_has_more_time_on_retry(self):
+        import subprocess
+
+        ink = np.zeros((180, 200), np.uint8)
+        boxes = [(20, y, 120, 30) for y in (10, 50, 90, 130)]
+        timeout = subprocess.TimeoutExpired('ocr', 12)
+        row = b'5\t1\t1\t1\t1\t1\t16\t16\t144\t36\t75\tcresc.\n'
+        success = subprocess.CompletedProcess('ocr', 0, stdout=row)
+        for count, starts in ((1, [10]), (4, [10, 90])):
+            with self.subTest(crops=count), patch('subprocess.run', side_effect=[timeout] + [success] * len(starts)) as run:
+                words = expression._scan_words(ink, boxes[:count], 'ocr')
+                self.assertEqual([w['top'] for w in words], starts)
+                first, *retries = run.call_args_list
+                for retry in retries:
+                    self.assertGreater(retry.kwargs['timeout'], first.kwargs['timeout'])
+
     def test_batch_timeout(self):
         import subprocess
 

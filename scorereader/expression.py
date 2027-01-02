@@ -3372,13 +3372,15 @@ def _scan_words(ink, boxes: list[tuple], program: str, *, split_on_timeout: bool
         top = i * pitch + pad
         crop = np.where(ink[y:y + h, x:x + w], 0, 255).astype(np.uint8)
         page[top:top + height, pad:pad + widths[i]] = cv2.resize(crop, (widths[i], height))
+    # A busy computer can delay the second attempt even with fewer crops.
+    timeout = _OCR_TIMEOUT if split_on_timeout else 2 * _OCR_TIMEOUT
     try:
         proc = subprocess.run([program, 'stdin', 'stdout', '--psm', '6', '-l', 'eng',
                                '-c', 'tessedit_create_tsv=1'],
                               input=_encode_tesseract_input(page), capture_output=True,
-                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=_OCR_TIMEOUT)
+                              env=dict(os.environ, OMP_THREAD_LIMIT='1'), timeout=timeout)
     except subprocess.TimeoutExpired:
-        # A busy system can delay OCR startup even for one crop. Limit each crop to one retry.
+        # Limit each crop to one retry.
         if not split_on_timeout:
             return []
         if len(boxes) == 1:
