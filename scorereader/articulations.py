@@ -1141,9 +1141,41 @@ def _tall_dot(sw: float, sh: float, count: int, fill: float) -> bool:
             and count >= 30 and 0.58 <= fill <= 0.88)
 
 
+def _touching_dot(bare: np.ndarray, head: dict, sp: float) -> tuple[float, float] | None:
+    """Separate a round dot from a high notehead where the ink narrows between them."""
+    stems = head.get('stems', ())
+    if head.get('hollow') or len(stems) != 1 or stems[0].get('direction') != 'down':
+        return None
+    x, y = head['cx'], head['cy']
+    left, top = max(0, round(x - 0.75 * sp)), max(0, round(y - 1.6 * sp))
+    band = bare[top:round(y - 0.25 * sp), left:round(x + 0.75 * sp)]
+    widths = band.sum(axis=1)
+    rows = np.flatnonzero(widths)
+    if not len(rows) or rows[0] == 0 or len(rows) != len(widths) - rows[0]:
+        return None
+    start = rows[0]
+    # The ink gets narrower under the dot. It then widens to the full notehead.
+    for end in range(start + 2, len(widths) - 1):
+        if not 0.5 * sp < y - top - end < 0.9 * sp:
+            continue
+        if widths[end] >= widths[end + 1] or widths[end] > 0.8 * widths[start:end].max():
+            continue
+        if widths[end + 1:].max() < 0.85 * sp:
+            continue
+        piece = band[start:end + 1]
+        cols = np.flatnonzero(piece.any(axis=0))
+        w, h = int(cols[-1] - cols[0] + 1), len(piece)
+        count = int(piece.sum())
+        cx, cy = left + cols[0] + w / 2, top + start + h / 2
+        if (abs(cx - x) < 0.25 * sp and _staccato_shape(w / sp, h / sp, count, count / (w * h))
+                and not _inside_arc(bare, cx, cy, sp, False)):
+            return float(cx), float(cy)
+    return None
+
+
 def _separate_upstem(bare: np.ndarray, heads: list[dict], x: int, y: int, w: int, h: int,
                      sp: float) -> dict | None:
-    """Check the gap and stem below a dot or tenuto above the staff."""
+    """Check the gap and the vertical stroke below a dot or tenuto."""
     cx, cy = x + w / 2, y + h / 2
     for head in heads:
         if not (abs(head['cx'] - cx) < sp and 3 * sp < head['cy'] - cy < 5 * sp):
@@ -1155,7 +1187,7 @@ def _separate_upstem(bare: np.ndarray, heads: list[dict], x: int, y: int, w: int
         sx, tip = stem.get('x'), stem.get('end')
         if stem.get('direction') != 'up' or sx is None or tip is None:
             continue
-        if not (y - 0.2 * sp <= tip <= y + h + 0.5 * sp and 0.3 * sp < sx - head['cx'] < 0.85 * sp):
+        if not (y - 0.2 * sp <= tip <= y + h + sp and 0.3 * sp < sx - head['cx'] < 0.85 * sp):
             continue
         # A dot aligns with the stem. A tenuto spans the notehead.
         center = sx if w < sp else head['cx']
@@ -1163,10 +1195,10 @@ def _separate_upstem(bare: np.ndarray, heads: list[dict], x: int, y: int, w: int
             continue
         # The stem search can include the detached mark. Locate the actual start of the vertical stroke.
         pad = round(0.27 * sp)
-        band = bare[y + h:y + h + round(1.5 * sp), max(0, round(sx) - pad):round(sx) + pad + 1]
+        band = bare[y + h:y + h + round(2 * sp), max(0, round(sx) - pad):round(sx) + pad + 1]
         ink = band.sum(axis=1)
         rows = np.flatnonzero(ink)
-        if not len(rows) or not 0 < rows[0] <= 0.5 * sp:
+        if not len(rows) or not 0 < rows[0] <= sp:
             continue
         run = ink[rows[0]:rows[0] + round(sp)]
         if len(run) == round(sp) and np.all((run > 0) & (run < w * 0.65) & (run <= 0.25 * sp)):
@@ -1385,13 +1417,20 @@ def _heavy_tenutos(bare: np.ndarray, stats: np.ndarray, staff: dict, heads: list
 
 
 def _top_tenuto(heads: list[dict], cx: float, cy: float, top: float, sp: float) -> dict | None:
-    """Match a wide tenuto half a space above the staff to the note in the top space."""
-    if not 0.4 * sp < top - cy < 0.6 * sp:
+    """Match a separate stroke to the highest note in the column."""
+    height = (top - cy) / sp
+    # A ledger line sits a whole number of spaces above the staff.
+    if not 0.4 < height < 1.95 or abs(height - round(height)) < 0.1:
         return None
-    # Ledger lines lie farther from the staff. A higher note in this column can obscure the stroke.
     column = [h for h in heads if abs(h['cx'] - cx) < 0.6 * sp]
     head = min(column, key=lambda h: h['cy'], default=None)
-    if head is None or abs(head['cx'] - cx) >= 0.16 * sp or not 0.35 * sp < head['cy'] - top < 0.65 * sp:
+    if head is None or abs(head['cx'] - cx) >= 0.16 * sp:
+        return None
+    position = (head['cy'] - top) / sp
+    if 0.35 < position < 1.15:
+        if height >= 0.6:
+            return None
+    elif not (-1.15 < position < 0.15 and 0.75 < (head['cy'] - cy) / sp < 0.95):
         return None
     if any(stem.get('direction') == 'down' for stem in head.get('stems', ())):
         return head
@@ -1578,7 +1617,8 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 dot = _staccato_shape(sw, sh, count, fill)
                 if not dot and not _tall_dot(sw, sh, count, fill):
                     continue
-                if rel < -0.3:
+                # A low note can have its stem and dot in the top space.
+                if rel < 0.65:
                     aligned = _separate_upstem(bare, own, x, y, w, h, sp)
                 if not dot and not aligned and not any(
                         head.get('staccato_stem') and abs(head['cx'] - cx) < 0.24 * sp
@@ -1648,6 +1688,14 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
         seen = {(i, m['target_x']) for m in out if m['staff'] == i and m['mark'] == 'tenuto'}
         out.extend(_heavy_tenutos(bare, stats[keep], staff, own, words, i, seen))
         _quarter_dots(stats[keep], staff, own, out, i)
+        dotted = {m['target_x'] for m in out if m['staff'] == i and m['mark'] == 'staccato'}
+        for head in own:
+            if head['cx'] in dotted or not top - 1.25 * sp < head['cy'] <= top + 0.15 * sp:
+                continue
+            point = _touching_dot(bare, head, sp)
+            if point and not in_words(*point, 'staccato'):
+                out.append(dict(mark='staccato', x=point[0], y=point[1], staff=i, target_x=float(head['cx'])))
+                dotted.add(head['cx'])
         if len(own) >= 3:
             _accent_rows(labels, stats, keep, staff, own, i, out)
     known = {(m['staff'], m['target_x']) for m in out if m['mark'] == 'tenuto'}

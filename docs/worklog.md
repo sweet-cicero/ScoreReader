@@ -5,6 +5,20 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Articulations at the edges of the staff
+
+A dot over a low note can sit inside the top space.
+The reader checks for a separate stem up to one space below the mark.
+It uses the highest note in the column to distinguish a wide tenuto from a ledger line.
+When a dot touches a high note, the reader checks for a narrow connection and a wider notehead.
+
+A test used 45 generated pages at nine heights in five fonts.
+The previous reader failed 22 pages. The new reader passed 44 of 45 pages.
+All 135 expected articulations appeared at the correct notes.
+One page still had an extra repeat instruction over a tenuto.
+A comparison of 2,308 stored scan images found no changes to articulations.
+Seven other staff layouts require a separate check.
+
 ## January 1, 2027. Ornaments above the top line and the first ledger line
 
 An ornament can look like a stem or an extra note above the staff.

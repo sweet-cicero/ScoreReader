@@ -820,6 +820,23 @@ class ArticulationTest(unittest.TestCase):
         cv2.ellipse(self.bare, (505, 75), (26, 40), 0, 180, 360, 1, 2)
         self.assertEqual(self.read(), [])
 
+    def test_staccato_dot_touches_the_top_of_a_high_note(self):
+        for y in (100, 90, 80):
+            with self.subTest(y=y):
+                head = dict(staff=0, cx=220, cy=y, stems=[dict(direction='down', x=208, end=y + 70)])
+                ink = np.zeros_like(self.bare)
+                cv2.ellipse(ink, (220, y), (12, 12), 0, 0, 360, 1, -1)
+                ink[y:y + 70, 207:210] = 1
+                self.assertEqual(detect(dict(bare=ink), [self.staff], [head]), [])
+                cv2.ellipse(ink, (220, y - 17), (4, 5), 0, 0, 360, 1, -1)
+                mark, = detect(dict(bare=ink), [self.staff], [head])
+                self.assertEqual((mark['mark'], mark['target_x']), ('staccato', 220))
+                row = dict(x0=210, x1=240, top=y - 24, bottom=y - 10)
+                self.assertEqual(detect(dict(bare=ink, words=[row]), [self.staff], [head]), [])
+                # A uniform stroke above a note has no separate dot.
+                ink[y - 22:y - 7, 216:225] = 1
+                self.assertEqual(detect(dict(bare=ink), [self.staff], [head]), [])
+
     def test_single_dot_over_an_upstem(self):
         # The stem search can include a separate dot in the length of the stem.
         for tip in (72, 85):
@@ -853,6 +870,32 @@ class ArticulationTest(unittest.TestCase):
                 cv2.rectangle(ink, (230, 95), (232, 165), 1, -1)
                 mark, = detect(dict(bare=ink), [self.staff], [head])
                 self.assertEqual((mark['mark'], mark['target_x']), ('tenuto', 220))
+
+    def test_mark_above_a_low_quarter_note(self):
+        for y, cy, tip in ((200, 110, 130), (190, 110, 106), (180, 90, 110)):
+            with self.subTest(y=y):
+                head = dict(staff=0, cx=220, cy=y, stems=[dict(direction='up', x=231, end=tip)])
+                ink = np.zeros_like(self.bare)
+                cv2.circle(ink, (231, cy), 4, 1, -1)
+                ink[y - 70:y, 230:233] = 1
+                mark, = detect(dict(bare=ink), [self.staff], [head])
+                self.assertEqual((mark['mark'], mark['target_x']), ('staccato', 220))
+                ink[:y - 70] = 0
+                ink[cy - 1:cy + 1, 206:234] = 1
+                if cy < self.staff['rows'][0]:
+                    mark, = detect(dict(bare=ink), [self.staff], [head])
+                    self.assertEqual((mark['mark'], mark['target_x']), ('tenuto', 220))
+
+    def test_tenuto_over_the_top_two_lines_and_the_first_ledger(self):
+        for y, cy in ((120, 90), (100, 83), (80, 63)):
+            with self.subTest(y=y):
+                head = dict(staff=0, cx=220, cy=y, stems=[dict(direction='down', x=209, end=y + 70)])
+                ink = np.zeros_like(self.bare)
+                ink[cy - 1:cy + 1, 206:234] = 1
+                mark, = detect(dict(bare=ink), [self.staff], [head])
+                self.assertEqual((mark['mark'], mark['target_x']), ('tenuto', 220))
+                ledger = np.roll(ink, y - 20 - cy, axis=0)
+                self.assertEqual(detect(dict(bare=ledger), [self.staff], [head]), [])
 
     def test_tenuto_above_a_note_in_the_top_space(self):
         head = dict(staff=0, cx=220, cy=110, stems=[dict(direction='down', x=209, end=180)])
