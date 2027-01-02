@@ -1639,18 +1639,26 @@ def _leading_tip(ink: np.ndarray, x: float, y: float, space: float) -> dict | No
 
 
 def without_level_letters(heads: list[dict], marks: list[dict]) -> list[dict]:
-    """Exclude a filled head inside a printed dynamic if the stem belongs to the letter or an adjacent note."""
-    boxes = [m['level_box'] for m in marks if 'level_box' in m]
+    """Exclude a loop inside a printed dynamic if its stem belongs to a letter or an adjacent note."""
+    boxes = [(m.get('mark', ''), m['level_box']) for m in marks if 'level_box' in m]
     if not boxes:
         return heads
 
     def is_letter(head):
-        if abs(head['place']) < 6 or head['hollow'] or len(head['stems']) != 1:
+        if abs(head['place']) < 4.75 or len(head['stems']) != 1:
             return False
         stem = head['stems'][0]
-        for left, top, right, bottom in boxes:
+        for name, (left, top, right, bottom) in boxes:
             if not (left <= head['x0'] and head['x1'] <= right and top <= head['y0'] and head['y1'] <= bottom
                     and left <= stem['x'] <= right):
+                continue
+            # The upper loop of an italic f can look like a small note in the first space below the staff.
+            height = bottom - top
+            if ('f' in name and head['place'] < 0 and stem.get('direction') == 'down'
+                    and head['y1'] <= top + 0.3 * height and bottom - 0.2 * height <= stem['end'] <= bottom
+                    and (not head['hollow'] or head['y1'] - head['y0'] < 0.2 * height)):
+                return True
+            if abs(head['place']) < 6 or head['hollow']:
                 continue
             if top <= stem['end'] <= bottom:
                 return True

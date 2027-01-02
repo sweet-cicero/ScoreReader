@@ -472,6 +472,22 @@ def test_ignore_a_notehead_and_stem_inside_a_printed_level() -> None:
     assert without_level_letters([head], [dict(mark='sfz', x=88, y=58)]) == [head]
 
 
+def test_upper_loop_of_a_forte_letter_below_the_staff() -> None:
+    from scorereader.scan_dynamics import without_level_letters
+
+    stem = dict(direction='down', x=122, end=216)
+    loop = dict(x0=129, x1=143, y0=170, y1=181, place=-5, hollow=False, stems=[stem])
+    open_loop = dict(loop, hollow=True, place=-9, y0=173, y1=180)
+    keep = [dict(loop, place=-4), dict(loop, y1=195), dict(loop, y0=189, y1=201),
+            dict(loop, stems=[dict(stem, end=200)]), dict(loop, stems=[dict(stem, direction='up')]),
+            dict(loop, stems=[stem, dict(stem, direction='up')]), dict(open_loop, y1=188)]
+    for name in ('mf', 'ff', 'sfz'):
+        level = dict(mark=name, level_box=(100, 170, 155, 220))
+        assert without_level_letters([loop, open_loop, *keep], [level]) == keep
+        other = dict(level, mark='pp')
+        assert without_level_letters([loop, open_loop], [other]) == [loop, open_loop]
+
+
 def test_letter_below_the_stem_of_a_printed_note() -> None:
     from scorereader.scan_dynamics import without_level_letters
 

@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Loops in printed dynamic letters
+
+The upper loop of an italic f can resemble a small note or a grace note.
+The reader checks the loop and the full downward stroke inside a recognized group of letters.
+It keeps notes on the staff, independent stems and larger hollow heads.
+
+The previous reader failed five of 45 generated pages with p, mf, ff and sfz.
+The new reader and both exports matched all 180 markings on all 45 pages.
+These exercises use five fonts and nine note positions.
+The checks also compare the notes and the grace notes with the original MusicXML.
+
 ## January 1, 2027. Articulations at the edges of the staff
 
 A dot over a low note can sit inside the top space.
