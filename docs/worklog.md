@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Larger standalone test for score markings
+
+The optional marking test now covers every staff position from C4 through A5.
+It adds 945 pages at nine positions in five music fonts.
+The earlier reader passed 895 of these pages.
+The corrected reader passed all 945.
+
+The Linux application matched 2,380 markings and 9,795 notes on all 1,405 generated pages.
+The test checked the reader, MusicXML and ABC against the source exercises.
+The application also matched the Python reader on all 38 kit pages.
+The kit measured 95% note accuracy on scans and 100% on the three digital pages.
+These results do not establish full accuracy on hymns.
+
 ## January 1, 2027. Width of the dot inside a fermata
 
 A dot in a narrow fermata measured 11 pixels across and seven pixels high.

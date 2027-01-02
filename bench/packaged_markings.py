@@ -17,9 +17,10 @@ from bench.test_abc_roundtrip import (
 
 
 def positioned_exercises(font: str):
-    """Repeat each group at three staff positions. Include words at the opening and within the bar."""
+    """Repeat the exercises at each staff position from C4 to A5. The main set covers C5."""
     later = {'ritardando', 'accelerando', 'a tempo', 'D.C.', 'D.S.', 'Fine', 'crescendo', 'diminuendo'}
-    for pitch, stem in (('G4', 'up'), ('B4', 'down'), ('E5', 'down')):
+    for pitch in ('C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'D5', 'E5', 'F5', 'G5', 'A5'):
+        stem = 'up' if pitch[1] == '4' and pitch != 'B4' else 'down'
         prefix = f'{font}-{pitch}'
         for kind, marks in _GROUPS.items():
             score = _score(kind, marks, pitch=pitch, stem=stem)

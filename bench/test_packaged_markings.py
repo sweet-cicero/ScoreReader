@@ -76,16 +76,22 @@ def test_reject_a_dynamic_on_a_different_pitch(tmp_path, file):
         check_files(tmp_path, 'Level', 'levels', marks, score, 7)
 
 
-def test_markings_cover_both_stem_directions_and_all_three_positions():
+def test_markings_cover_both_stem_directions_from_low_c_to_high_a():
     cases = list(packaged_markings.positioned_exercises('Leipzig'))
-    assert len({row[0] for row in cases}) == len(cases) == 63
-    positions = set()
+    assert len({row[0] for row in cases}) == len(cases) == 252
+    positions = {}
     for _, _, kind, marks, score, beats in cases:
         notes = ElementTree.fromstring(score).findall('.//note')
         assert len(notes) == beats == 7
         note, = {(n.findtext('pitch/step') + n.findtext('pitch/octave'), n.findtext('stem')) for n in notes}
-        positions.add(note)
+        trial = (kind, tuple(sorted(marks.items())))
+        positions.setdefault(note, set()).add(trial)
         if kind == 'words' and 'ritardando' in marks.values():
             assert marks == {3: 'ritardando'}
-    assert positions == {('G4', 'up'), ('B4', 'down'), ('E5', 'down')}
-    assert sum(mark != 'stop' for _, _, _, marks, _, _ in cases for mark in marks.values()) == 108
+    assert set(positions) == {
+        ('C4', 'up'), ('D4', 'up'), ('E4', 'up'), ('F4', 'up'), ('G4', 'up'), ('A4', 'up'),
+        ('B4', 'down'), ('D5', 'down'), ('E5', 'down'), ('F5', 'down'), ('G5', 'down'), ('A5', 'down'),
+    }
+    assert len(positions['G4', 'up']) == 21
+    assert all(trials == positions['G4', 'up'] for trials in positions.values())
+    assert sum(mark != 'stop' for _, _, _, marks, _, _ in cases for mark in marks.values()) == 432
