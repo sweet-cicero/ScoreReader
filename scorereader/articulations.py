@@ -1443,6 +1443,23 @@ def _top_tenuto(heads: list[dict], cx: float, cy: float, top: float, sp: float) 
     return None
 
 
+def _inside_tenuto(heads: list[dict], cx: float, cy: float, top: float, sp: float) -> dict | None:
+    """Check for a wide stroke in the space above a note with a downward stem."""
+    position = (cy - top) / sp
+    if not 0 < position < 4 or abs(position % 1 - 0.5) > 0.12:
+        return None
+    column = [h for h in heads if abs(h['cx'] - cx) < 0.6 * sp]
+    if len(column) != 1:
+        return None
+    head = column[0]
+    if abs(head['cx'] - cx) > 0.16 * sp or not 0.85 * sp < head['cy'] - cy < 1.65 * sp:
+        return None
+    stems = head.get('stems', ())
+    if len(stems) == 1 and stems[0].get('direction') == 'down':
+        return head
+    return None
+
+
 def _tenuto_fragment(bare: np.ndarray, staff: dict, x: int, y: int, w: int, h: int, fill: float) -> bool:
     """Reject staff lines, page edges, and text strokes that overlap a note column."""
     sp = staff['space']
@@ -1606,6 +1623,10 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                     aligned = _separate_upstem(bare, own, x, y, w, h, sp)
                     if aligned is None:
                         aligned = _top_tenuto(own, cx, cy, top, sp)
+                elif sw > 1.3 and fill >= 0.7 and (sw < 1.5 or sh >= 0.17):
+                    # A curved slur rarely fills an entire horizontal row.
+                    if (labels[y:y + h, x:x + w] == k).mean(axis=1).max() >= 0.95:
+                        aligned = _inside_tenuto(own, cx, cy, top, sp)
                 if not aligned and _tenuto_fragment(bare, staff, x, y, w, h, fill):
                     continue
                 # A ledger line can sit two or more spaces from the staff.

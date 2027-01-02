@@ -914,6 +914,30 @@ class ArticulationTest(unittest.TestCase):
                 ledger = np.roll(ink, y - 20 - cy, axis=0)
                 self.assertEqual(detect(dict(bare=ledger), [self.staff], [head]), [])
 
+    def test_wide_tenuto_inside_the_staff(self):
+        for cy, y in ((150, 130), (160, 130), (200, 170)):
+            for w, h in ((28, 2), (37, 5)):
+                with self.subTest(note=cy, width=w):
+                    head = dict(staff=0, cx=220, cy=cy, stems=[dict(direction='down', x=209, end=cy + 50)])
+                    ink = np.zeros_like(self.bare)
+                    left = 220 - w // 2
+                    ink[y - h // 2:y - h // 2 + h, left:left + w] = 1
+                    if h == 5:
+                        # The ends of a handwritten stroke can taper.
+                        ink[y - 2, left:left + 24] = 0
+                        ink[y + 2, left + 13:left + w] = 0
+                    mark, = detect(dict(bare=ink), [self.staff], [head])
+                    self.assertEqual((mark['mark'], mark['target_x']), ('tenuto', 220))
+
+    def test_thin_horizontal_fragments_near_a_low_note(self):
+        head = dict(staff=0, cx=220, cy=190, stems=[dict(direction='down', x=209, end=240)])
+        ink = np.zeros_like(self.bare)
+        ink[169:171, 206:234] = 1
+        for dx, dy in ((0, -10), (8, 0)):
+            self.assertEqual(detect(dict(bare=np.roll(ink, (dy, dx), (0, 1))), [self.staff], [head]), [])
+        for heads in ([dict(head, stems=[])], [dict(head, cy=140)], [head, dict(head, cy=155)]):
+            self.assertEqual(detect(dict(bare=ink), [self.staff], heads), [])
+
     def test_tenuto_above_a_note_in_the_top_space(self):
         head = dict(staff=0, cx=220, cy=110, stems=[dict(direction='down', x=209, end=180)])
         for width, height in ((28, 2), (36, 5)):

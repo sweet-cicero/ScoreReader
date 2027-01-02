@@ -5,6 +5,18 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Tenuto strokes inside the staff
+
+A wide tenuto can sit in a space between two staff lines.
+The reader now checks the distance from the mark to a single note with a downward stem.
+It also checks the width of the stroke and its alignment with the notehead.
+
+The test compared the reader, MusicXML and ABC with 130 exercises in five fonts.
+The number of pages with differences decreased from nine to one.
+All eight corrected pages used a downward stem.
+One accent above an upward stem was still missing.
+A separate comparison found no change to the detected marks on 2,315 scanned pages.
+
 ## January 1, 2027. Staccato dots above short downward stems
 
 A staccato dot above a D4 note caused the reader to add an upward stem and an extra note.
