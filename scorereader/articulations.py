@@ -811,13 +811,14 @@ def _v_breaths(bare: np.ndarray, staff: dict) -> list[tuple[float, float]]:
     return found
 
 
-def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
+def _pauses(bare: np.ndarray, staff: dict, *, high: bool = False) -> list[tuple[str, float, float]]:
     """Match the two slashes together. A staff line can divide either slash."""
     sp = staff['space']
     top = staff['rows'][0]
     x0 = max(0, round(staff['x0'] - sp))
-    y0 = max(0, round(top - 5 * sp))
-    patch = bare[y0:round(top + 3 * sp), x0:round(staff['x1'] + sp)]
+    y0 = max(0, round(top - (7 if high else 5) * sp))
+    y1 = round(top + (-2 if high else 3) * sp)
+    patch = bare[y0:y1, x0:round(staff['x1'] + sp)]
     scale = 12 / sp
     if min(patch.shape) < 3 * sp:
         return []
@@ -838,6 +839,8 @@ def _pauses(bare: np.ndarray, staff: dict) -> list[tuple[str, float, float]]:
                       ('breath-mark', cv2.resize(comma, (12, 18)), 0.755, 0, 0),
                       ('breath-mark', cv2.resize(comma, (10, 15)), 0.77, 0, 0)])
     for mark, template, threshold, run, gap in templates:
+        if high and mark != 'caesura':
+            continue
         cutoff = 0.72 if mark == 'breath-mark' else threshold
         # A wide caesura at the last barline can fill the one-space margin.
         # Pad the template search without reading marks from the next staff.
@@ -1526,6 +1529,17 @@ def detect(layers: dict, staves: list[dict], heads: list[dict]) -> list[dict]:
                 & (width >= 0.18 * sp) & (width <= 2.25 * sp)
                 & (height >= 0.07 * sp) & (height <= 2.75 * sp))
         pauses = _pauses(bare, staff)
+        # A ledger note can lift the slashes beyond the normal search area.
+        tips = [(h['cx'], s['end']) for h in own if h['cy'] < top
+                for s in h.get('stems', ()) if s.get('direction') == 'up' and s.get('end', top) < top - 2.5 * sp]
+        if tips:
+            for mark, cx, cy in _pauses(bare, staff, high=True):
+                if mark != 'caesura' or cy >= top - 3.75 * sp:
+                    continue
+                if not any(abs(x - cx) < sp and 0.8 * sp < y - cy < 2 * sp for x, y in tips):
+                    continue
+                if not any(abs(px - cx) < 0.4 * sp and abs(py - cy) < 0.4 * sp for _, px, py in pauses):
+                    pauses.append((mark, cx, cy))
         for mark, cx, cy in pauses:
             target = _near_head(own, cx, cy, sp, mark)
             if target is None:

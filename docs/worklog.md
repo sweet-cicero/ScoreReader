@@ -5,6 +5,17 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Caesuras above ledger notes
+
+An upward stem can put the two slashes of a caesura above the usual search area.
+The reader now checks higher on the page if a ledger note has a high stem.
+It accepts only a pair of slashes above a nearby stem tip.
+
+The test used 130 pages with 390 fermatas, breath marks and caesuras in five fonts.
+Seven caesuras were missing before this change.
+The reader and both exports now match all 390 markings.
+The separate scan comparison found no change to the marks on 2,315 pages.
+
 ## January 1, 2027. Tenuto strokes inside the staff
 
 A wide tenuto can sit in a space between two staff lines.

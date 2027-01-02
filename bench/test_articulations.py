@@ -618,6 +618,25 @@ class ArticulationTest(unittest.TestCase):
         cv2.rectangle(self.bare, (322, 198), (358, 202), 1, -1)
         self.assertEqual(self.read(), [(220, 'tenuto')])
 
+    def test_caesura_above_an_upward_ledger_stem(self):
+        staff = dict(self.staff, rows=[180, 200, 220, 240, 260])
+        first = dict(staff=0, cx=220, cy=160, stems=[dict(direction='up', x=231, end=110)])
+        second = dict(staff=0, cx=300, cy=160, stems=[dict(direction='up', x=311, end=110)])
+        ink = np.zeros_like(self.bare)
+        for x in (280, 292):
+            cv2.line(ink, (x, 102), (x + 19, 62), 1, 2)
+
+        def read(last):
+            marks = detect(dict(bare=ink), [staff], [first, last])
+            return [(m['mark'], m['target_x']) for m in marks]
+
+        self.assertEqual(read(second), [('caesura', 220)])
+        self.assertEqual(read(dict(second, stems=[])), [])
+        self.assertEqual(read(dict(second, cx=360)), [])
+        ink.fill(0)
+        cv2.line(ink, (280, 102), (299, 62), 1, 2)
+        self.assertEqual(read(second), [])
+
     def test_caesura_above_a_false_head(self):
         self.heads.append(dict(cx=625, cy=110, staff=0, stems=[]))
         for x in (619, 631):
