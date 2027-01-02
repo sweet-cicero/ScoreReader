@@ -259,7 +259,9 @@ def _hand_holds(stats, labels, staves, space, holds, dots=None):
             # Beyond the tips, exclude small ink spots and the broad strokes of lyrics.
             if pixels < 0.55 * dw * dh or (delta > 1.2 * high and not 0.10 * width <= dw <= 0.45 * space):
                 continue
-            if (0.48 * high <= delta <= high + 0.47 * space and 0.39 <= dw / dh <= 1.5
+            # Allow half a pixel of rounding for a solid dot near the center of the arc.
+            rounding = 0.5 if not inside and offset <= 0.1 and pixels >= 0.7 * dw * dh else 0
+            if (0.48 * high <= delta <= high + 0.47 * space and 0.39 * dh <= dw <= 1.5 * dh + rounding
                     and 0.085 * width <= dw <= 0.4 * width):
                 extra.append(dict(x=center, x0=a, x1=a + width, top=min(b, dy), bottom=max(b + high, dy + dh),
                                   dome=dome, dot=[dx, dy, dx + dw - 1, dy + dh - 1]))

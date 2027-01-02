@@ -137,6 +137,17 @@ class FermataTest(unittest.TestCase):
         cv2.circle(grey, (300, 231), 4, 34, -1)
         self.assertEqual([h['dome'] for h in fermatas(layers)], [True])
 
+    def test_rounding_at_the_width_of_a_fermata_dot(self):
+        ink = np.zeros((200, 220), np.uint8)
+        cv2.ellipse(ink, (110, 86), (19, 36), 0, 180, 360, 1, 5)
+        staff = dict(x0=5, x1=210, rows=[96, 116, 136, 156, 176])
+        layers = dict(bare=ink, space=20, staves=[staff])
+        cv2.ellipse(ink, (110, 81), (5, 3), 0, 0, 360, 1, -1)
+        hold, = fermatas(layers)
+        self.assertEqual(hold['dot'], [105, 78, 115, 84])
+        cv2.ellipse(ink, (110, 81), (7, 3), 0, 0, 360, 1, -1)
+        self.assertEqual(fermatas(layers), [])
+
     def test_narrow_handwritten_dome_above_staff(self):
         ink = np.zeros((250, 410), np.uint8)
         cv2.ellipse(ink, (210, 100), (12, 20), 0, 180, 360, 1, 4)

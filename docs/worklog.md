@@ -5,6 +5,19 @@ cannot do yet, and what comes next. A round is one pull request of rules, and it
 request. [README.md](../README.md) says what ScoreReader is and how it works; the figures of each round are written
 down here.
 
+## January 1, 2027. Width of the dot inside a fermata
+
+A dot in a narrow fermata measured 11 pixels across and seven pixels high.
+That width exceeded the limit by half a pixel.
+The reader now allows this rounding for a solid dot near the center of an arc outside the staff.
+It still rejects a longer stroke.
+
+An additional test used nine note positions in five fonts.
+The previous reader failed 50 of 945 generated pages.
+The changes for ornaments, articulations, dynamics, meter, text and fermatas cleared all 50 failures.
+All 945 pages and all 1,620 expected markings passed the reader and export checks.
+These results apply to the generated pages only.
+
 ## January 1, 2027. Tempo and navigation text near high notes
 
 A note on the top line can join the letters above it in one text box.
